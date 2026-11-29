@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -10,10 +9,12 @@ import (
 const (
 	defaultLockoutThreshold = 5
 	defaultLockoutDuration  = 15 * time.Minute
-	// lockoutMaxEntries は lockout の表に持つ行数の上限。超えたら古い未ロックの行から追い出す。
-	// ロック中の行は追い出さない（大量の失敗でロックを外されないように）。
+	// lockoutMaxEntries は lockout の表 1 つあたりの行数の上限（ロック中の行も数える）。
+	// 満杯のときは新しい行を作らない。既にある行（ロックしていない本物のアカウントの行も）は
+	// 追い出さない。追い出すと、知らない名前で表を埋めて失敗の回数を消し、総当たりを続けられるため。
 	lockoutMaxEntries = 10000
-	// lockoutPruneInterval は期限切れの行を掃除する間隔。
+	// lockoutPruneInterval は期限切れの行を掃除する間隔。表が満杯でもこの間隔より短くは掃除しない
+	// （満杯の状態で 1 回の要求ごとに表の全件を走査させない）。
 	lockoutPruneInterval = time.Minute
 )
 
@@ -26,12 +27,26 @@ type lockoutState struct {
 }
 
 // LockoutManager はユーザー単位の失敗回数とロック状態を保持する。
+//
+// 行は 2 つの表に分けて持つ。
+//   - users: 利用者の一覧にある名前（本物のアカウント）の行
+//   - unknown: 利用者の一覧に無い名前の行
+//
+// 知らない名前をいくら送られても users の行は増えも減りもしないので、本物のアカウントの
+// 失敗の回数が消されることはない。どちらの表も、満杯のときは新しい行を作らない（追い出さない）。
+// 知らない名前も同じ形のキーで数える（知っている名前とロックの掛かり方を変えない）。
 type LockoutManager struct {
 	mu        sync.RWMutex
 	threshold int
 	duration  time.Duration
 	users     map[string]lockoutState
+	unknown   map[string]lockoutState
 	lastPrune time.Time
+	// maxEntries は表 1 つあたりの行数の上限。0 なら lockoutMaxEntries。
+	maxEntries int
+	// userExists は名前が利用者の一覧にあるかを返す。nil なら全ての名前を一覧にあるものとして扱う。
+	// m.mu を持たずに呼ぶ（利用者の一覧の側のロックと順序が絡まないように）。
+	userExists func(username string) bool
 }
 
 var (
@@ -46,9 +61,47 @@ func DefaultLockoutManager() *LockoutManager {
 			threshold: defaultLockoutThreshold,
 			duration:  defaultLockoutDuration,
 			users:     map[string]lockoutState{},
+			unknown:   map[string]lockoutState{},
+			userExists: func(username string) bool {
+				_, ok := DefaultStore().GetUser(username)
+				return ok
+			},
 		}
 	})
 	return lockoutMgr
+}
+
+// tableFor は username の行を置く表を返す（m.mu 保持下で呼ぶこと。known は m.mu の外で求めた値）。
+func (m *LockoutManager) tableFor(known bool) map[string]lockoutState {
+	if m.users == nil {
+		m.users = map[string]lockoutState{}
+	}
+	if m.unknown == nil {
+		m.unknown = map[string]lockoutState{}
+	}
+	if known {
+		return m.users
+	}
+	return m.unknown
+}
+
+// isKnownUser は username が利用者の一覧にあるかを返す（m.mu を持たずに呼ぶこと）。
+func (m *LockoutManager) isKnownUser(username string) bool {
+	if m.userExists == nil {
+		return true
+	}
+	u := strings.TrimSpace(strings.ToLower(username))
+	if u == "" {
+		return false
+	}
+	return m.userExists(u)
+}
+
+func (m *LockoutManager) capacity() int {
+	if m.maxEntries > 0 {
+		return m.maxEntries
+	}
+	return lockoutMaxEntries
 }
 
 // IsLocked は現在ロック中かを返す。
@@ -57,10 +110,16 @@ func DefaultLockoutManager() *LockoutManager {
 // フォールバックも判定する。IP が trustedProxy 経由で偽装されても（あるいは
 // 取得できなくても）ユーザー単独キーでロックが成立するため、IP 単独依存をやめる。
 func (m *LockoutManager) IsLocked(username, ip string, now time.Time) bool {
+	keys := lockoutKeys(username, ip)
+	if len(keys) == 0 {
+		return false
+	}
+	known := m.isKnownUser(username)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, key := range lockoutKeys(username, ip) {
-		if m.lockedLocked(key, now) {
+	table := m.tableFor(known)
+	for _, key := range keys {
+		if lockedLocked(table, key, now) {
 			return true
 		}
 	}
@@ -68,11 +127,11 @@ func (m *LockoutManager) IsLocked(username, ip string, now time.Time) bool {
 }
 
 // lockedLocked は単一キーのロック状態を判定する（m.mu 保持下で呼ぶこと）。
-func (m *LockoutManager) lockedLocked(key string, now time.Time) bool {
+func lockedLocked(table map[string]lockoutState, key string, now time.Time) bool {
 	if key == "" {
 		return false
 	}
-	state, ok := m.users[key]
+	state, ok := table[key]
 	if !ok {
 		return false
 	}
@@ -86,7 +145,7 @@ func (m *LockoutManager) lockedLocked(key string, now time.Time) bool {
 		state.Failures = 0
 		state.LockedAt = time.Time{}
 		state.LockedTo = time.Time{}
-		m.users[key] = state
+		table[key] = state
 		return false
 	}
 	return !state.LockedTo.IsZero()
@@ -102,13 +161,16 @@ func (m *LockoutManager) RegisterFailure(username, ip string, now time.Time) (lo
 	if len(keys) == 0 {
 		return false, m.threshold
 	}
+	known := m.isKnownUser(username)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.pruneLocked(now, len(keys))
+	m.pruneLocked(now)
+	table := m.tableFor(known)
 	locked = false
 	remaining = m.threshold
-	for _, key := range keys {
-		l, rem := m.registerFailureLocked(key, ip, now)
+	// ユーザー単独キーを先に記録する（表の空きが 1 行だけのとき、IP を変えても効く方を優先する）。
+	for i := len(keys) - 1; i >= 0; i-- {
+		l, rem := m.registerFailureLocked(table, keys[i], ip, now)
 		if l {
 			locked = true
 		}
@@ -119,49 +181,36 @@ func (m *LockoutManager) RegisterFailure(username, ip string, now time.Time) (lo
 	return locked, remaining
 }
 
-// pruneLocked は期限を過ぎた行を消し、行数を上限以下に保つ（m.mu 保持下で呼ぶこと）。
-// 消すのは、ロックの時間を過ぎた行と、未ロックで最後の失敗から duration を過ぎた行。
-// それでも incoming 件を足すと上限を超えるときは、未ロックの行を最後の失敗が古い順に追い出す。
-func (m *LockoutManager) pruneLocked(now time.Time, incoming int) {
-	over := len(m.users)+incoming > lockoutMaxEntries
-	if !over && !m.lastPrune.IsZero() && now.Sub(m.lastPrune) < lockoutPruneInterval {
+// pruneLocked は期限を過ぎた行を消す（m.mu 保持下で呼ぶこと）。
+// 消すのは、ロックの時間を過ぎた行と、未ロックで最後の失敗から duration を過ぎた行だけ。
+// 期限内の行は、表が満杯でも消さない。掃除は lockoutPruneInterval に 1 回まで。
+func (m *LockoutManager) pruneLocked(now time.Time) {
+	if !m.lastPrune.IsZero() && now.Sub(m.lastPrune) < lockoutPruneInterval {
 		return
 	}
 	m.lastPrune = now
-	for k, s := range m.users {
-		if !s.LockedTo.IsZero() {
-			if now.After(s.LockedTo) {
-				delete(m.users, k)
+	for _, table := range []map[string]lockoutState{m.users, m.unknown} {
+		for k, s := range table {
+			if !s.LockedTo.IsZero() {
+				if now.After(s.LockedTo) {
+					delete(table, k)
+				}
+				continue
 			}
-			continue
+			if now.Sub(s.LastError) > m.duration {
+				delete(table, k)
+			}
 		}
-		if now.Sub(s.LastError) > m.duration {
-			delete(m.users, k)
-		}
-	}
-	excess := len(m.users) + incoming - lockoutMaxEntries
-	if excess <= 0 {
-		return
-	}
-	type candidate struct {
-		key  string
-		last time.Time
-	}
-	unlocked := make([]candidate, 0, len(m.users))
-	for k, s := range m.users {
-		if s.LockedTo.IsZero() {
-			unlocked = append(unlocked, candidate{k, s.LastError})
-		}
-	}
-	sort.Slice(unlocked, func(i, j int) bool { return unlocked[i].last.Before(unlocked[j].last) })
-	for i := 0; i < excess && i < len(unlocked); i++ {
-		delete(m.users, unlocked[i].key)
 	}
 }
 
 // registerFailureLocked は単一キーへ失敗を記録する（m.mu 保持下で呼ぶこと）。
-func (m *LockoutManager) registerFailureLocked(key, ip string, now time.Time) (locked bool, remaining int) {
-	state := m.users[key]
+// 行がまだ無く表が満杯のときは、行を作らない（既にある行は追い出さない）。
+func (m *LockoutManager) registerFailureLocked(table map[string]lockoutState, key, ip string, now time.Time) (locked bool, remaining int) {
+	state, exists := table[key]
+	if !exists && len(table) >= m.capacity() {
+		return false, m.threshold
+	}
 	if !state.LockedTo.IsZero() && now.Before(state.LockedTo) {
 		return true, 0
 	}
@@ -174,11 +223,18 @@ func (m *LockoutManager) registerFailureLocked(key, ip string, now time.Time) (l
 	if state.Failures >= m.threshold {
 		state.LockedAt = now
 		state.LockedTo = now.Add(m.duration)
-		m.users[key] = state
+		table[key] = state
 		return true, 0
 	}
-	m.users[key] = state
+	table[key] = state
 	return false, m.threshold - state.Failures
+}
+
+// entryCount は 2 つの表の行数の合計を返す（テストと監視用）。
+func (m *LockoutManager) entryCount() (users, unknown int) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return len(m.users), len(m.unknown)
 }
 
 // RegisterSuccess は成功時に失敗回数をリセットする（複合キー・ユーザー単独キー両方）。
@@ -190,6 +246,7 @@ func (m *LockoutManager) RegisterSuccess(username, ip string) {
 	m.mu.Lock()
 	for _, key := range keys {
 		delete(m.users, key)
+		delete(m.unknown, key)
 	}
 	m.mu.Unlock()
 }
@@ -203,9 +260,11 @@ func (m *LockoutManager) Unlock(username string) {
 	}
 	prefix := u + "\x00"
 	m.mu.Lock()
-	for k := range m.users {
-		if strings.HasPrefix(k, prefix) {
-			delete(m.users, k)
+	for _, table := range []map[string]lockoutState{m.users, m.unknown} {
+		for k := range table {
+			if strings.HasPrefix(k, prefix) {
+				delete(table, k)
+			}
 		}
 	}
 	m.mu.Unlock()

@@ -50,10 +50,12 @@ func TestLoginRejectsOversizedUsernameWithoutRecording(t *testing.T) {
 
 	lm := DefaultLockoutManager()
 	lm.mu.RLock()
-	for k := range lm.users {
-		if strings.HasPrefix(k, username) {
-			lm.mu.RUnlock()
-			t.Fatal("oversized username was stored in the lockout table")
+	for _, table := range []map[string]lockoutState{lm.users, lm.unknown} {
+		for k := range table {
+			if strings.HasPrefix(k, username) {
+				lm.mu.RUnlock()
+				t.Fatal("oversized username was stored in the lockout table")
+			}
 		}
 	}
 	lm.mu.RUnlock()
