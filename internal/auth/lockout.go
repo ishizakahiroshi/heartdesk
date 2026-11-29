@@ -34,6 +34,8 @@ type lockoutState struct {
 //
 // 知らない名前をいくら送られても users の行は増えも減りもしないので、本物のアカウントの
 // 失敗の回数が消されることはない。どちらの表も、満杯のときは新しい行を作らない（追い出さない）。
+// 例外は、利用者の一覧で実在を確かめた名前のユーザー単独キーで、これは満杯でも作る
+// （行の数は利用者の一覧の件数までなので、上限を掛けなくても増え続けない）。
 // 知らない名前も同じ形のキーで数える（知っている名前とロックの掛かり方を変えない）。
 type LockoutManager struct {
 	mu        sync.RWMutex
@@ -87,14 +89,24 @@ func (m *LockoutManager) tableFor(known bool) map[string]lockoutState {
 
 // isKnownUser は username が利用者の一覧にあるかを返す（m.mu を持たずに呼ぶこと）。
 func (m *LockoutManager) isKnownUser(username string) bool {
+	known, _ := m.lookupUser(username)
+	return known
+}
+
+// lookupUser は username を置く表（known）と、利用者の一覧で実在を確かめたか（listed）を返す
+// （m.mu を持たずに呼ぶこと）。userExists が nil のときは known=true・listed=false。
+func (m *LockoutManager) lookupUser(username string) (known, listed bool) {
 	if m.userExists == nil {
-		return true
+		return true, false
 	}
 	u := strings.TrimSpace(strings.ToLower(username))
 	if u == "" {
-		return false
+		return false, false
 	}
-	return m.userExists(u)
+	if m.userExists(u) {
+		return true, true
+	}
+	return false, false
 }
 
 func (m *LockoutManager) capacity() int {
@@ -161,7 +173,8 @@ func (m *LockoutManager) RegisterFailure(username, ip string, now time.Time) (lo
 	if len(keys) == 0 {
 		return false, m.threshold
 	}
-	known := m.isKnownUser(username)
+	known, listed := m.lookupUser(username)
+	hasUser := strings.TrimSpace(username) != ""
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pruneLocked(now)
@@ -170,7 +183,11 @@ func (m *LockoutManager) RegisterFailure(username, ip string, now time.Time) (lo
 	remaining = m.threshold
 	// ユーザー単独キーを先に記録する（表の空きが 1 行だけのとき、IP を変えても効く方を優先する）。
 	for i := len(keys) - 1; i >= 0; i-- {
-		l, rem := m.registerFailureLocked(table, keys[i], ip, now)
+		// 利用者の一覧で実在を確かめた名前の、IP によらないキー（keys の最後）は上限を掛けずに作る。
+		// この行の数は利用者の一覧の件数で決まり、外から増やせない。上限は IP ごとの複合キーにだけ掛かるので、
+		// ほかの本物のアカウントの複合キーで表が満杯でも、ロックが効かなくなることはない。
+		bounded := !(listed && hasUser && i == len(keys)-1)
+		l, rem := m.registerFailureLocked(table, keys[i], ip, now, bounded)
 		if l {
 			locked = true
 		}
@@ -205,10 +222,10 @@ func (m *LockoutManager) pruneLocked(now time.Time) {
 }
 
 // registerFailureLocked は単一キーへ失敗を記録する（m.mu 保持下で呼ぶこと）。
-// 行がまだ無く表が満杯のときは、行を作らない（既にある行は追い出さない）。
-func (m *LockoutManager) registerFailureLocked(table map[string]lockoutState, key, ip string, now time.Time) (locked bool, remaining int) {
+// bounded が真で、行がまだ無く表が満杯のときは、行を作らない（既にある行は追い出さない）。
+func (m *LockoutManager) registerFailureLocked(table map[string]lockoutState, key, ip string, now time.Time, bounded bool) (locked bool, remaining int) {
 	state, exists := table[key]
-	if !exists && len(table) >= m.capacity() {
+	if bounded && !exists && len(table) >= m.capacity() {
 		return false, m.threshold
 	}
 	if !state.LockedTo.IsZero() && now.Before(state.LockedTo) {
@@ -237,7 +254,12 @@ func (m *LockoutManager) entryCount() (users, unknown int) {
 	return len(m.users), len(m.unknown)
 }
 
-// RegisterSuccess は成功時に失敗回数をリセットする（複合キー・ユーザー単独キー両方）。
+// RegisterSuccess は成功時に失敗回数をリセットする。
+//
+// 成功した IP の行だけでなく、その利用者のほかの IP の複合キーも消す（Unlock と同じ消し方）。
+// 成功した IP の行だけを消すと、「IP を替えて失敗 → 別の IP で成功」を繰り返して自分の行を
+// 表に溜め、ほかの本物のアカウントの行を作れなくできた。ユーザー単独キーは従来どおり消すので、
+// ほかの IP の行を消しても総当たりに使える回数は増えない。
 func (m *LockoutManager) RegisterSuccess(username, ip string) {
 	keys := lockoutKeys(username, ip)
 	if len(keys) == 0 {
@@ -248,18 +270,18 @@ func (m *LockoutManager) RegisterSuccess(username, ip string) {
 		delete(m.users, key)
 		delete(m.unknown, key)
 	}
+	m.deleteUserRowsLocked(username)
 	m.mu.Unlock()
 }
 
-// Unlock は管理者手動解除。指定ユーザーに紐づく全 IP のロックエントリのみを削除する。
-// （従来は全ユーザーのエントリを削除していたバグを修正）
-func (m *LockoutManager) Unlock(username string) {
+// deleteUserRowsLocked は username に紐づく全 IP の行（複合キー・ユーザー単独キー）を消す
+// （m.mu 保持下で呼ぶこと）。username が空なら何もしない。
+func (m *LockoutManager) deleteUserRowsLocked(username string) {
 	u := strings.TrimSpace(strings.ToLower(username))
 	if u == "" {
 		return
 	}
 	prefix := u + "\x00"
-	m.mu.Lock()
 	for _, table := range []map[string]lockoutState{m.users, m.unknown} {
 		for k := range table {
 			if strings.HasPrefix(k, prefix) {
@@ -267,6 +289,16 @@ func (m *LockoutManager) Unlock(username string) {
 			}
 		}
 	}
+}
+
+// Unlock は管理者手動解除。指定ユーザーに紐づく全 IP のロックエントリのみを削除する。
+// （従来は全ユーザーのエントリを削除していたバグを修正）
+func (m *LockoutManager) Unlock(username string) {
+	if strings.TrimSpace(username) == "" {
+		return
+	}
+	m.mu.Lock()
+	m.deleteUserRowsLocked(username)
 	m.mu.Unlock()
 }
 
