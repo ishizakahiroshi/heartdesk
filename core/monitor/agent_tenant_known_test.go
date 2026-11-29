@@ -3,6 +3,7 @@ package monitor
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -119,6 +120,61 @@ func TestUnknownTenantDoesNotLoadOrCacheConfig(t *testing.T) {
 		if strings.HasPrefix(tenant, "zz") {
 			t.Fatalf("unknown tenant %q was loaded into the config cache", tenant)
 		}
+	}
+}
+
+// 埋め込み側の ConfigLoader がテナントの正本のときは、tenants.toml・ディレクトリ・agent の接頭辞が
+// 無くても、その loader が読めるテナントは設定まで届く。読めないテナントはキャッシュに入らない。
+func TestEmbedderLoaderTenantsAreKnown(t *testing.T) {
+	t.Setenv("HEARTDESK_CONFIG_DIR", t.TempDir())
+	t.Setenv("HEARTDESK_BASE_DIR", t.TempDir())
+	t.Setenv("HEARTDESK_TENANT_ID", "")
+	var mu sync.Mutex
+	calls := map[string]int{}
+	loader := func(tenant string) (*config.AppConfig, error) {
+		mu.Lock()
+		calls[tenant]++
+		mu.Unlock()
+		if tenant == config.DefaultTenantID || tenant == "t301" {
+			return &config.AppConfig{TenantID: tenant}, nil
+		}
+		return nil, errors.New("tenant not served")
+	}
+	config.SetRuntimeLoader(loader)
+	config.SetRuntimeLoaderServesTenants(true)
+	t.Cleanup(func() {
+		config.SetRuntimeLoader(nil)
+		config.ReloadConfigCache()
+	})
+
+	for i := 0; i < 3; i++ {
+		if code := postLicenseVerify(t, "t301-vps-a"); code != http.StatusUnauthorized {
+			t.Fatalf("verify t301: status = %d, want 401", code)
+		}
+		if code := postLicenseVerify(t, "zz7-vps-a"); code != http.StatusUnauthorized {
+			t.Fatalf("verify zz7: status = %d, want 401", code)
+		}
+	}
+	if !config.IsAppConfigCached("t301") {
+		t.Fatal("tenant served by the embedding loader did not reach the config cache")
+	}
+	if config.IsAppConfigCached("zz7") {
+		t.Fatal("tenant the embedding loader does not serve was cached")
+	}
+	mu.Lock()
+	t301Calls := calls["t301"]
+	mu.Unlock()
+	if t301Calls > 2 {
+		t.Fatalf("embedding loader called %d times for a cached tenant, want at most 2", t301Calls)
+	}
+
+	// 印のない loader（標準の読み込み）では、従来どおり目印の無いテナントは知らないものとする。
+	config.SetRuntimeLoader(loader)
+	if config.RuntimeLoaderServesTenants() {
+		t.Fatal("SetRuntimeLoader kept the previous mark")
+	}
+	if isKnownAgentTenant("t301") {
+		t.Fatal("tenant without markers is known without the embedding loader mark")
 	}
 }
 

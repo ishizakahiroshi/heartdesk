@@ -52,6 +52,8 @@ type MonitorIdentityConfig = monitor.MonitorIdentityConfig
 // snapshot of internal configuration keys; it never changes the process env.
 // Config and Environment are copied. ConfigLoader is called for tenant cache
 // misses and must return a fresh, immutable configuration for the requested ID.
+// It must return an error for tenant IDs it does not serve: the unauthenticated
+// agent endpoints treat a tenant it can load as configured.
 type Options struct {
 	BaseDir, ConfigDir, DataDir, TenantID, DefaultTenantID          string
 	SelfServiceName, ExtractJobID                                   string
@@ -346,6 +348,9 @@ func New(options Options) (*Runtime, error) {
 		}
 		return cloneConfig(value)
 	})
+	// The embedding application's ConfigLoader decides which tenants exist, so the
+	// unauthenticated agent endpoints accept the tenants it can load.
+	config.SetRuntimeLoaderServesTenants(opts.ConfigLoader != nil)
 	if opts.Routing != nil {
 		if err := routing.Configure(*opts.Routing); err != nil {
 			return nil, err

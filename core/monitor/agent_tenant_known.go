@@ -20,6 +20,8 @@ import (
 //   - 設定ディレクトリに tenants/<id>/ が実在するもの
 //   - 既定・稼働中テナントの設定（agent / agent_keys / aggregator_agent_keys / agent_allowed_ips）に
 //     "<id>-" で始まる agent_id があるもの（集約構成）
+//   - 埋め込み側の Options.ConfigLoader がテナントの正本のとき、その loader が読めるもの
+//     （読めないテナントはエラーを返す約束。キャッシュの外で読み、失敗はキャッシュに入れない）
 //
 // tenantID は validateAgentIDTenant を通した値であること。
 func isKnownAgentTenant(tenantID string) bool {
@@ -51,6 +53,15 @@ func isKnownAgentTenant(tenantID string) bool {
 		if configHasAgentPrefix(cfg, prefix) {
 			return true
 		}
+	}
+	if config.RuntimeLoaderServesTenants() {
+		if config.IsAppConfigCached(tenantID) {
+			return true
+		}
+		// キャッシュの書き込みロックを持たずに読む（読めないテナントで他の要求を待たせない）。
+		// 読めたら、呼び出し側の CachedAppConfigForTenant が初回だけもう一度読んで保持する。
+		cfg, err := config.LoadAppConfigForTenant(tenantID)
+		return err == nil && cfg != nil
 	}
 	return false
 }

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "c61ceb55bb4ffd53d3332e762517305407318822",
+    "commit": "40e2b015b5114a5317b0d9c3aafc4860f96a8b1b",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 433,
-    "analyzed": 378,
+    "discovered": 434,
+    "analyzed": 379,
     "unresolved": 21,
     "unknown": 3,
     "unclaimed": 31,
@@ -519,6 +519,35 @@
     },
     {
       "path": "app/card_validation_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "app/config_loader_tenant_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
