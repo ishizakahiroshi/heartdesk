@@ -136,17 +136,27 @@ func normalizeAgentEvent(record agentReportRecord, collectorName string, ev map[
 	}
 
 	out := make(agentEventRecord, len(ev)+5)
+	// 読み手は json:"ip" のタグで読み、encoding/json はキーの大文字小文字を区別しない
+	// （判定は strings.EqualFold と同じ）。綴りの違う ip のキーはそのまま残さず、
+	// 1 つの "ip" にまとめる。完全一致の "ip" があればそれを、無ければ辞書順で最初のキーを使う。
+	ipKey := ""
 	for k, v := range ev {
+		if strings.EqualFold(k, "ip") {
+			if ipKey == "" || k == "ip" || (ipKey != "ip" && k < ipKey) {
+				ipKey = k
+			}
+			continue
+		}
 		out[k] = v
 	}
 	out["agent_id"] = record.AgentID
 	out["agent_type"] = record.AgentType
 	out["source"] = source
 	out["ts"] = ts
-	if _, has := ev["ip"]; has {
+	if ipKey != "" {
 		// 報告の ip は画面の属性や JS 文字列へ入るので、IP として読める値だけを残す。
 		// 読めない値はイベントを捨てずに空にする（nginx の "-" などで記録が消えないように）。
-		out["ip"] = sanitizeAgentEventIP(ev["ip"])
+		out["ip"] = sanitizeAgentEventIP(ev[ipKey])
 	}
 
 	dedupeKey := eventString(ev, "dedupe_key")

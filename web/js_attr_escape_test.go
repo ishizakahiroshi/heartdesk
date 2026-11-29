@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -21,7 +22,98 @@ var (
 	onAttr       = regexp.MustCompile(`on[a-z]+=`)
 	safeJsExpr   = regexp.MustCompile(`^(escapeJsAttr\(.*\)|ipJs\d*)$`)
 	ipJsAssign   = regexp.MustCompile(`\bipJs\d*\s*=\s*([^,;]+)`)
+	// 属性の中の JS 文字列を開いて値をつなぐ所（上の 2 つの形の始まり）。始まりの数だけ
+	// 上の形で読めないときは、連結（a + b）や行をまたぐ組み立てで検査を素通りしている。
+	jsAttrSingleOpen = regexp.MustCompile(`\\'' \+`)
+	jsAttrDoubleOpen = regexp.MustCompile(`'" \+`)
 )
+
+// handlerLines は on* 属性や RowToggleAttrs( を含む行を返す。行末が + で終わる（次の行へ式が続く）
+// ときは、続く行をつないで 1 つの式として返す。
+func handlerLines(src string) []struct {
+	no   int
+	text string
+} {
+	lines := strings.Split(src, "\n")
+	var out []struct {
+		no   int
+		text string
+	}
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		if !onAttr.MatchString(line) && !strings.Contains(line, "RowToggleAttrs(") {
+			continue
+		}
+		text := line
+		j := i
+		for strings.HasSuffix(strings.TrimSpace(lines[j]), "+") && j+1 < len(lines) {
+			j++
+			text = strings.TrimRight(text, " \t\r") + " " + strings.TrimSpace(lines[j])
+		}
+		out = append(out, struct {
+			no   int
+			text string
+		}{i + 1, text})
+	}
+	return out
+}
+
+// inlineHandlerProblems は 1 つの JS ファイルの中の、on* 属性の JS 文字列へ入る値の問題を返す。
+// checked は形どおりに読めた値の数。
+func inlineHandlerProblems(path, src string) (problems []string, checked int) {
+	for i, line := range strings.Split(src, "\n") {
+		for _, m := range ipJsAssign.FindAllStringSubmatch(line, -1) {
+			if !strings.HasPrefix(strings.TrimSpace(m[1]), "escapeJsAttr(") {
+				problems = append(problems, fmt.Sprintf("%s:%d: ipJs must be assigned from escapeJsAttr: %s", path, i+1, strings.TrimSpace(m[0])))
+			}
+		}
+	}
+	// 属性値を組み立てる行と、loginHistoryRowToggleAttrs などへ渡す式の行を見る。
+	for _, hl := range handlerLines(src) {
+		pairs := []struct{ open, full *regexp.Regexp }{{jsAttrSingleOpen, jsAttrSingle}, {jsAttrDoubleOpen, jsAttrDouble}}
+		for _, p := range pairs {
+			matches := p.full.FindAllStringSubmatch(hl.text, -1)
+			for _, m := range matches {
+				checked++
+				expr := strings.TrimSpace(m[1])
+				if !safeJsExpr.MatchString(expr) {
+					problems = append(problems, fmt.Sprintf("%s:%d: value in an inline handler JS string must use escapeJsAttr: %s", path, hl.no, expr))
+				}
+			}
+			// 始まりがあるのに上の形で読めない所は、1 つの escapeJsAttr(...) の値にまとめる。
+			if opens := len(p.open.FindAllStringIndex(hl.text, -1)); opens > len(matches) {
+				problems = append(problems, fmt.Sprintf("%s:%d: inline handler JS string is built in a form this check cannot read (%d unread); pass a single escapeJsAttr(...) value", path, hl.no, opens-len(matches)))
+			}
+		}
+	}
+	return problems, checked
+}
+
+// 検査そのものが、連結や行をまたぐ組み立てを見逃さないこと（合成の JS で確かめる）。
+func TestInlineHandlerCheckCatchesUnreadableForms(t *testing.T) {
+	bad := map[string]string{
+		"concat-single": `html += '<a onclick="f(\'' + escapeJsAttr(a) + b + '\')">x</a>';`,
+		"concat-double": `html += "<a onclick=\"f('" + escapeJsAttr(a) + b + "')\">x</a>";`,
+		"split-line":    "html += '<a onclick=\"f(\\'' +\n    escapeHtml(a) + '\\')\">x</a>';",
+		"plain-escape":  `html += '<a onclick="f(\'' + escapeHtml(a) + '\')">x</a>';`,
+	}
+	for name, src := range bad {
+		if problems, _ := inlineHandlerProblems(name+".js", src); len(problems) == 0 {
+			t.Errorf("%s: not reported", name)
+		}
+	}
+	good := map[string]string{
+		"single":     `html += '<a onclick="f(\'' + escapeJsAttr(a) + '\')">x</a>';`,
+		"double":     `html += "<a onclick=\"f('" + escapeJsAttr(a) + "')\">x</a>";`,
+		"split-line": "html += '<a onclick=\"f(\\'' +\n    escapeJsAttr(a) + '\\')\">x</a>';",
+	}
+	for name, src := range good {
+		problems, checked := inlineHandlerProblems(name+".js", src)
+		if len(problems) != 0 || checked != 1 {
+			t.Errorf("%s: problems=%v checked=%d, want none and 1", name, problems, checked)
+		}
+	}
+}
 
 func TestInlineHandlerStringsUseEscapeJsAttr(t *testing.T) {
 	checked := 0
@@ -36,25 +128,10 @@ func TestInlineHandlerStringsUseEscapeJsAttr(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		for i, line := range strings.Split(string(raw), "\n") {
-			for _, m := range ipJsAssign.FindAllStringSubmatch(line, -1) {
-				if !strings.HasPrefix(strings.TrimSpace(m[1]), "escapeJsAttr(") {
-					t.Errorf("%s:%d: ipJs must be assigned from escapeJsAttr: %s", path, i+1, strings.TrimSpace(m[0]))
-				}
-			}
-			// 属性値を組み立てる行と、loginHistoryRowToggleAttrs などへ渡す式の行を見る。
-			if !onAttr.MatchString(line) && !strings.Contains(line, "RowToggleAttrs(") {
-				continue
-			}
-			for _, re := range []*regexp.Regexp{jsAttrSingle, jsAttrDouble} {
-				for _, m := range re.FindAllStringSubmatch(line, -1) {
-					checked++
-					expr := strings.TrimSpace(m[1])
-					if !safeJsExpr.MatchString(expr) {
-						t.Errorf("%s:%d: value in an inline handler JS string must use escapeJsAttr: %s", path, i+1, expr)
-					}
-				}
-			}
+		problems, n := inlineHandlerProblems(path, string(raw))
+		checked += n
+		for _, p := range problems {
+			t.Error(p)
 		}
 		return nil
 	})
