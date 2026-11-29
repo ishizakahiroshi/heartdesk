@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"sync"
 )
 
@@ -18,13 +19,33 @@ import (
 // 確かめ方が緩い構成でも、要求の数でメモリが増え続けないようにする。
 const appConfigCacheMax = 1024
 
+// appConfigCall は 1 つのテナントの読み込み中の呼び出し。同じテナントを同時に求めた
+// 呼び出しは、これの終わりを待って同じ結果を使う（読み込みは 1 回だけ）。
+type appConfigCall struct {
+	done chan struct{}
+	cfg  *AppConfig
+	err  error
+}
+
+var errAppConfigLoadIncomplete = errors.New("config load did not complete")
+
 var (
 	appConfigCacheMu    sync.RWMutex
 	appConfigCache      = map[string]*AppConfig{}
+	appConfigInflight   = map[string]*appConfigCall{}
+	appConfigGen        uint64
 	runtimeLoader       func(string) (*AppConfig, error)
 	runtimeTenantExists func(string) bool
 	runtimeLoaderMu     sync.RWMutex
 )
+
+// resetAppConfigCacheLocked はキャッシュと読み込み中の記録を捨てる。appConfigCacheMu を持って呼ぶ。
+// 世代を進めるので、捨てる前に始まった読み込みの結果は新しいキャッシュへ入らない。
+func resetAppConfigCacheLocked() {
+	appConfigCache = map[string]*AppConfig{}
+	appConfigInflight = map[string]*appConfigCall{}
+	appConfigGen++
+}
 
 // SetRuntimeLoader installs the embedding application's tenant loader at startup.
 // It clears the hook set by SetRuntimeTenantExists.
@@ -35,7 +56,7 @@ func SetRuntimeLoader(loader func(string) (*AppConfig, error)) {
 	runtimeLoaderMu.Unlock()
 	appConfigCacheMu.Lock()
 	defer appConfigCacheMu.Unlock()
-	appConfigCache = map[string]*AppConfig{}
+	resetAppConfigCacheLocked()
 }
 
 // SetRuntimeTenantExists installs the embedding application's tenant existence check
@@ -83,29 +104,53 @@ func CachedAppConfigForTenant(tenantID string) (*AppConfig, error) {
 
 	appConfigCacheMu.RLock()
 	cfg, ok := appConfigCache[key]
-	full := len(appConfigCache) >= appConfigCacheMax && key != DefaultTenantID
 	appConfigCacheMu.RUnlock()
 	if ok {
 		return cfg, nil
 	}
-	if full {
-		// 満杯のときはキャッシュのロックを持たずに読み、保持しない（他のテナントの要求を待たせない）。
-		return LoadAppConfigForTenant(key)
-	}
 
 	appConfigCacheMu.Lock()
-	defer appConfigCacheMu.Unlock()
 	// ロック取得中に他 goroutine が埋めた可能性を再確認（double-checked locking）。
 	if cfg, ok := appConfigCache[key]; ok {
+		appConfigCacheMu.Unlock()
 		return cfg, nil
 	}
+	// 同じテナントを読み込み中なら、その結果を待つ（読み込みは 1 回だけ）。
+	if c, ok := appConfigInflight[key]; ok {
+		appConfigCacheMu.Unlock()
+		<-c.done
+		return c.cfg, c.err
+	}
+	if len(appConfigCache) >= appConfigCacheMax && key != DefaultTenantID {
+		// 満杯のときは読んだ設定を返すだけで保持しない。
+		appConfigCacheMu.Unlock()
+		return LoadAppConfigForTenant(key)
+	}
+	c := &appConfigCall{done: make(chan struct{}), err: errAppConfigLoadIncomplete}
+	appConfigInflight[key] = c
+	gen := appConfigGen
+	appConfigCacheMu.Unlock()
+
+	// 読み込み（ディスク I/O・埋め込み側の loader）はキャッシュのロックの外で行う。
+	// 読み込みが遅くても、キャッシュ済みの他テナントの要求と ReloadConfigCache を待たせない。
+	defer func() {
+		appConfigCacheMu.Lock()
+		if appConfigInflight[key] == c {
+			delete(appConfigInflight, key)
+		}
+		// 読み込み中に ReloadConfigCache / SetRuntimeLoader が走っていたら、古い結果は保持しない。
+		if c.err == nil && gen == appConfigGen && (len(appConfigCache) < appConfigCacheMax || key == DefaultTenantID) {
+			appConfigCache[key] = c.cfg
+		}
+		appConfigCacheMu.Unlock()
+		close(c.done)
+	}()
 	loaded, err := LoadAppConfigForTenant(key)
 	if err != nil {
+		c.cfg, c.err = nil, err
 		return nil, err
 	}
-	if len(appConfigCache) < appConfigCacheMax || key == DefaultTenantID {
-		appConfigCache[key] = loaded
-	}
+	c.cfg, c.err = loaded, nil
 	return loaded, nil
 }
 
@@ -121,6 +166,6 @@ func appConfigCacheLen() int {
 // 設定ファイル変更を反映したい場合（SIGHUP 等）に呼ぶ。
 func ReloadConfigCache() {
 	appConfigCacheMu.Lock()
-	appConfigCache = map[string]*AppConfig{}
+	resetAppConfigCacheLocked()
 	appConfigCacheMu.Unlock()
 }

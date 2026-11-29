@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "ff0295f8ce64193535a31a34eda70f73bb706659",
+    "commit": "d425977c89924d12177200fc7dcada6432ceafc3",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 436,
-    "analyzed": 381,
+    "discovered": 437,
+    "analyzed": 382,
     "unresolved": 21,
     "unknown": 3,
     "unclaimed": 31,
@@ -7442,6 +7442,35 @@
     },
     {
       "path": "internal/config/provider_cap_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/config/provider_lock_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
