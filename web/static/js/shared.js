@@ -513,7 +513,7 @@ function renderDiskResources(data) {
 			if (typeof _scCategoryData !== 'undefined') _scCategoryData = scCats;
 			Object.keys(scCats).sort().forEach(function(cat) {
 				if (typeof openStatusCodeCategoryModal === 'function') {
-					scLineRes += '<span class="sc sc-' + cat.charAt(0) + '" style="cursor:pointer;margin-right:6px;" onclick="openStatusCodeCategoryModal(\'' + escapeJsString(cat) + '\')">' +
+					scLineRes += '<span class="sc sc-' + cat.charAt(0) + '" style="cursor:pointer;margin-right:6px;" onclick="openStatusCodeCategoryModal(\'' + escapeJsAttr(cat) + '\')">' +
 						escapeHtml(cat) + ': ' + Number(scCats[cat].total).toLocaleString() + '</span>';
 				} else {
 					scLineRes += '<span class="sc sc-' + cat.charAt(0) + '" style="margin-right:6px;">' +
@@ -3521,10 +3521,10 @@ function renderNcLoginSummary(content) {
 		var failLabel = row.fail > 0
 			? ('<span class="result-badge result-fail">認証 ' + row.auth_fail + '</span> <span class="result-badge result-warning">リクエスト ' + row.request_fail + '</span>')
 			: '<span class="result-badge result-success">失敗なし</span>';
-		var ipEsc = escapeHtml(row.ip);
-		html += '<tr class="nc-summary-row" data-ip="' + ipEsc + '" data-fail-kind="' + escapeHtml(failKindVal) + '" data-ua-type="' + escapeHtml(allUaTypes.join(' ')) + '" data-country="' + escapeHtml(flags[row.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (bannedJail ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[row.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('detail', 'renderNcLoginDetail(this.closest(\'.async-content\'), \'' + ipEsc + '\')') + '>';
+		var ipEsc = escapeHtml(row.ip), ipJs = escapeJsAttr(row.ip);
+		html += '<tr class="nc-summary-row" data-ip="' + ipEsc + '" data-fail-kind="' + escapeHtml(failKindVal) + '" data-ua-type="' + escapeHtml(allUaTypes.join(' ')) + '" data-country="' + escapeHtml(flags[row.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (bannedJail ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[row.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('detail', 'renderNcLoginDetail(this.closest(\'.async-content\'), \'' + ipJs + '\')') + '>';
 		html += '<td class="cb-col" onclick="event.stopPropagation();"><input type="checkbox" name="ban_ips[]" value="' + ipEsc + '" data-section="nclogin"' + (disableCb ? ' disabled' : '') + '></td>';
-		html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipEsc + '\')">' + ipEsc + '</code>' + ipBadges(row.ip) + '</td>';
+		html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipJs + '\')">' + ipEsc + '</code>' + ipBadges(row.ip) + '</td>';
 		html += '<td class="col-country nowrap">' + escapeHtml(flags[row.ip] || '') + '</td>';
 		html += '<td>' + failLabel + '</td>';
 		html += '<td class="nowrap"><strong>' + formatCount(row.total) + '件</strong>（成功 ' + formatCount(row.success) + ' 件｜失敗 ' + formatCount(row.fail) + ' 件）</td>';
@@ -3585,7 +3585,7 @@ function renderNcLoginDetail(content, filterIp) {
 				: '<span class="result-badge result-fail">認証</span>';
 		}
 		var route = ((l.method || '') + ' ' + (l.url || '')).trim();
-		html += '<tr data-ip="' + escapeHtml(l.ip) + '" data-result="' + escapeHtml(l.result || '') + '" data-fail-kind="' + escapeHtml(failureKind) + '" data-user="' + escapeHtml(userFilterVal) + '" data-ua-type="' + escapeHtml(uaType) + '" data-country="' + escapeHtml(flags[l.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (bannedJail ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[l.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('summary', 'renderNcLoginSummary(this.closest(\'.async-content\'))', { title: trTitle }) + '><td class="cb-col" onclick="event.stopPropagation();"><input type="checkbox" name="ban_ips[]" value="' + escapeHtml(l.ip) + '" data-section="nclogin"' + (disableCb ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(l.time, '-')) + '</td><td>' + resultBadge + '</td><td>' + failureBadge + '</td><td>' + escapeHtml(l.user) + ncNameBadge + '</td><td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + escapeJsString(l.ip) + '\')">' + escapeHtml(l.ip) + '</code>' + ipBadges(l.ip) + '</td><td class="col-country nowrap">' + escapeHtml(flags[l.ip] || '') + '</td><td>' + uaBadge + '</td><td class="fail-reason">' + (isFail ? (l.reason ? escapeHtml(l.reason) : '—') : '') + '</td><td class="nc-login-route" title="' + escapeHtml(route || '-') + '">' + escapeHtml(route || '-') + '</td></tr>';
+		html += '<tr data-ip="' + escapeHtml(l.ip) + '" data-result="' + escapeHtml(l.result || '') + '" data-fail-kind="' + escapeHtml(failureKind) + '" data-user="' + escapeHtml(userFilterVal) + '" data-ua-type="' + escapeHtml(uaType) + '" data-country="' + escapeHtml(flags[l.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (bannedJail ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[l.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('summary', 'renderNcLoginSummary(this.closest(\'.async-content\'))', { title: trTitle }) + '><td class="cb-col" onclick="event.stopPropagation();"><input type="checkbox" name="ban_ips[]" value="' + escapeHtml(l.ip) + '" data-section="nclogin"' + (disableCb ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(l.time, '-')) + '</td><td>' + resultBadge + '</td><td>' + failureBadge + '</td><td>' + escapeHtml(l.user) + ncNameBadge + '</td><td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + escapeJsAttr(l.ip) + '\')">' + escapeHtml(l.ip) + '</code>' + ipBadges(l.ip) + '</td><td class="col-country nowrap">' + escapeHtml(flags[l.ip] || '') + '</td><td>' + uaBadge + '</td><td class="fail-reason">' + (isFail ? (l.reason ? escapeHtml(l.reason) : '—') : '') + '</td><td class="nc-login-route" title="' + escapeHtml(route || '-') + '">' + escapeHtml(route || '-') + '</td></tr>';
 	}
 	html += '</tbody></table></form>';
 	content.innerHTML = html;
@@ -3907,14 +3907,14 @@ function renderSshLoginSummary(content) {
 		var wl = isWhitelisted(row.ip);
 		var banned = BANNED_IPS[row.ip] || '';
 		var disableCb = wl || !!banned;
-		var ipEsc = escapeHtml(row.ip);
+		var ipEsc = escapeHtml(row.ip), ipJs = escapeJsAttr(row.ip);
 		var users = Object.keys(row.users).sort();
 		var methods = Object.keys(row.methods).sort();
 		var userLabel = users.length ? users.slice(0, 2).join(', ') : '--';
 		if (users.length > 2) userLabel += ' +' + (users.length - 2);
-		html += '<tr data-ip="' + ipEsc + '" data-result="' + (row.fail > 0 ? 'fail' : 'success') + '" data-type="' + (row.sftp > 0 ? 'sftp ssh' : 'ssh') + '" data-user="' + escapeHtml(users.join(' ')) + '" data-method="' + escapeHtml(methods.join(' ')) + '" data-country="' + escapeHtml(flags[row.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (banned ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[row.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('detail', 'renderSshLoginDetail(this.closest(\'.async-content\'), \'' + ipEsc + '\')') + '>';
+		html += '<tr data-ip="' + ipEsc + '" data-result="' + (row.fail > 0 ? 'fail' : 'success') + '" data-type="' + (row.sftp > 0 ? 'sftp ssh' : 'ssh') + '" data-user="' + escapeHtml(users.join(' ')) + '" data-method="' + escapeHtml(methods.join(' ')) + '" data-country="' + escapeHtml(flags[row.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (banned ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[row.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('detail', 'renderSshLoginDetail(this.closest(\'.async-content\'), \'' + ipJs + '\')') + '>';
 		html += '<td class="cb-col" onclick="event.stopPropagation();"><input type="checkbox" name="ban_ips[]" value="' + ipEsc + '" data-section="ssh-login"' + (disableCb ? ' disabled' : '') + '></td>';
-		html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipEsc + '\')">' + ipEsc + '</code>' + ipBadges(row.ip) + '</td>';
+		html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipJs + '\')">' + ipEsc + '</code>' + ipBadges(row.ip) + '</td>';
 		html += '<td class="col-country nowrap">' + escapeHtml(flags[row.ip] || '') + '</td>';
 		html += '<td><span class="result-badge result-success">成功 ' + formatCount(row.success) + '</span> <span class="result-badge result-fail">失敗 ' + formatCount(row.fail) + '</span></td>';
 		html += '<td>' + (row.sftp > 0 ? '<span class="sc sc-3">SFTP</span>' : '<span class="sc sc-2">SSH</span>') + '</td>';
@@ -3956,10 +3956,10 @@ function renderSshLoginDetail(content, filterIp) {
 	for (var i = 0; i < rows.length; i++) {
 		var l = rows[i];
 		var wl = isWhitelisted(l.ip);
-		var ipEsc = escapeHtml(l.ip);
+		var ipEsc = escapeHtml(l.ip), ipJs = escapeJsAttr(l.ip);
 		var keyName = l.key_name || '';
 		var typeVal = (l.type || '').toLowerCase();
-		html += '<tr data-ip="' + ipEsc + '" data-result="' + escapeHtml(l.result || '') + '" data-type="' + escapeHtml(typeVal) + '" data-user="' + escapeHtml(l.user || '') + '" data-method="' + escapeHtml(l.method || '') + '" data-key="' + escapeHtml(keyName) + '" data-country="' + escapeHtml(flags[l.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (BANNED_IPS[l.ip] ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[l.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('summary', 'renderSshLoginSummary(this.closest(\'.async-content\'))') + '><td class="cb-col" onclick="event.stopPropagation();"><input type="checkbox" name="ban_ips[]" value="' + ipEsc + '" data-section="ssh-login"' + (wl ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(l.time, '-')) + '</td><td>' + loginResultBadge(l.result) + '</td><td><span class="sc sc-' + (l.type === 'SFTP' ? '3' : '2') + '">' + escapeHtml(l.type || '') + '</span></td><td><strong>' + escapeHtml(l.user || '') + '</strong></td><td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipEsc + '\')">' + ipEsc + '</code>' + ipBadges(l.ip) + '</td><td class="col-country nowrap">' + escapeHtml(flags[l.ip] || '') + '</td><td class="col-count">' + escapeHtml(l.dst_port || '-') + '</td><td>' + escapeHtml(l.method || '') + '</td><td><strong>' + escapeHtml(keyName) + '</strong></td></tr>';
+		html += '<tr data-ip="' + ipEsc + '" data-result="' + escapeHtml(l.result || '') + '" data-type="' + escapeHtml(typeVal) + '" data-user="' + escapeHtml(l.user || '') + '" data-method="' + escapeHtml(l.method || '') + '" data-key="' + escapeHtml(keyName) + '" data-country="' + escapeHtml(flags[l.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (BANNED_IPS[l.ip] ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[l.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('summary', 'renderSshLoginSummary(this.closest(\'.async-content\'))') + '><td class="cb-col" onclick="event.stopPropagation();"><input type="checkbox" name="ban_ips[]" value="' + ipEsc + '" data-section="ssh-login"' + (wl ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(l.time, '-')) + '</td><td>' + loginResultBadge(l.result) + '</td><td><span class="sc sc-' + (l.type === 'SFTP' ? '3' : '2') + '">' + escapeHtml(l.type || '') + '</span></td><td><strong>' + escapeHtml(l.user || '') + '</strong></td><td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipJs + '\')">' + ipEsc + '</code>' + ipBadges(l.ip) + '</td><td class="col-country nowrap">' + escapeHtml(flags[l.ip] || '') + '</td><td class="col-count">' + escapeHtml(l.dst_port || '-') + '</td><td>' + escapeHtml(l.method || '') + '</td><td><strong>' + escapeHtml(keyName) + '</strong></td></tr>';
 	}
 	html += '</tbody></table></div></form>';
 	content.innerHTML = html;
@@ -4022,7 +4022,7 @@ function renderAppLoginSummary(content) {
 		var wl = isWhitelisted(row.ip);
 		var banned = BANNED_IPS[row.ip] || '';
 		var disableCb = wl || !!banned;
-		var ipEsc = escapeHtml(row.ip);
+		var ipEsc = escapeHtml(row.ip), ipJs = escapeJsAttr(row.ip);
 		var appList = Object.keys(row.apps).sort();
 		var appLabelList = appList.map(function(app) { return loginAppLabel(app); });
 		var userList = Object.keys(row.users).sort();
@@ -4031,9 +4031,9 @@ function renderAppLoginSummary(content) {
 		Object.keys(row.devices).forEach(function(k) {
 			if (row.devices[k] > dominantCount) { dominantCount = row.devices[k]; dominantDevice = k; }
 		});
-		html += '<tr data-ip="' + ipEsc + '" data-result="' + (row.fail > 0 ? 'fail' : 'success') + '" data-app="' + escapeHtml(appList.join(' ')) + '" data-user="' + escapeHtml(userList.join(' ')) + '" data-device="' + escapeHtml(dominantDevice) + '" data-country="' + escapeHtml(flags[row.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (banned ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[row.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('detail', 'renderAppLoginDetail(this.closest(\'.async-content\'), \'' + ipEsc + '\')') + '>';
+		html += '<tr data-ip="' + ipEsc + '" data-result="' + (row.fail > 0 ? 'fail' : 'success') + '" data-app="' + escapeHtml(appList.join(' ')) + '" data-user="' + escapeHtml(userList.join(' ')) + '" data-device="' + escapeHtml(dominantDevice) + '" data-country="' + escapeHtml(flags[row.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (banned ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[row.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('detail', 'renderAppLoginDetail(this.closest(\'.async-content\'), \'' + ipJs + '\')') + '>';
 		html += '<td class="cb-col" onclick="event.stopPropagation();"><input type="checkbox" name="ban_ips[]" value="' + ipEsc + '" data-section="app-login"' + (disableCb ? ' disabled' : '') + '></td>';
-		html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipEsc + '\')">' + ipEsc + '</code>' + ipBadges(row.ip) + '</td>';
+		html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipJs + '\')">' + ipEsc + '</code>' + ipBadges(row.ip) + '</td>';
 		html += '<td class="col-country nowrap">' + escapeHtml(flags[row.ip] || '') + '</td>';
 		html += '<td><span class="result-badge result-success">成功 ' + formatCount(row.success) + '</span> <span class="result-badge result-fail">失敗 ' + formatCount(row.fail) + '</span></td>';
 		html += '<td>' + escapeHtml(appLabelList.join(', ') || '-') + '</td>';
@@ -4073,7 +4073,7 @@ function renderAppLoginDetail(content, filterIp) {
 	for (var i = 0; i < rows.length; i++) {
 		var l = rows[i];
 		var wl = isWhitelisted(l.ip);
-		var ipEsc = escapeHtml(l.ip);
+		var ipEsc = escapeHtml(l.ip), ipJs = escapeJsAttr(l.ip);
 		var user = l.user || '—';
 		var userCell = '<strong>' + escapeHtml(user) + '</strong>';
 		if (l.result === 'fail' && (l.reason || l.pw_stats)) {
@@ -4082,7 +4082,7 @@ function renderAppLoginDetail(content, filterIp) {
 			if (l.pw_stats) failMeta.push(l.pw_stats);
 			userCell += '<br><small class="muted">' + escapeHtml(failMeta.join(' / ')) + '</small>';
 		}
-		html += '<tr data-ip="' + ipEsc + '" data-result="' + escapeHtml(l.result || '') + '" data-app="' + escapeHtml(l.app || '') + '" data-user="' + escapeHtml(l.user || '') + '" data-device="' + escapeHtml(l.device || '') + '" data-country="' + escapeHtml(flags[l.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (BANNED_IPS[l.ip] ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[l.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('summary', 'renderAppLoginSummary(this.closest(\'.async-content\'))') + '><td class="cb-col" onclick="event.stopPropagation();"><input type="checkbox" name="ban_ips[]" value="' + ipEsc + '" data-section="app-login"' + (wl ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(l.time, '-')) + '</td><td>' + loginResultBadge(l.result) + '</td><td>' + escapeHtml(loginAppLabel(l.app_label || l.app || '')) + '</td><td>' + userCell + '</td><td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipEsc + '\')">' + ipEsc + '</code>' + ipBadges(l.ip) + '</td><td class="col-country nowrap">' + escapeHtml(flags[l.ip] || '') + '</td><td>' + deviceBadge(l) + '</td></tr>';
+		html += '<tr data-ip="' + ipEsc + '" data-result="' + escapeHtml(l.result || '') + '" data-app="' + escapeHtml(l.app || '') + '" data-user="' + escapeHtml(l.user || '') + '" data-device="' + escapeHtml(l.device || '') + '" data-country="' + escapeHtml(flags[l.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (BANNED_IPS[l.ip] ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[l.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('summary', 'renderAppLoginSummary(this.closest(\'.async-content\'))') + '><td class="cb-col" onclick="event.stopPropagation();"><input type="checkbox" name="ban_ips[]" value="' + ipEsc + '" data-section="app-login"' + (wl ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(l.time, '-')) + '</td><td>' + loginResultBadge(l.result) + '</td><td>' + escapeHtml(loginAppLabel(l.app_label || l.app || '')) + '</td><td>' + userCell + '</td><td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipJs + '\')">' + ipEsc + '</code>' + ipBadges(l.ip) + '</td><td class="col-country nowrap">' + escapeHtml(flags[l.ip] || '') + '</td><td>' + deviceBadge(l) + '</td></tr>';
 	}
 	html += '</tbody></table></div></form>';
 	content.innerHTML = html;
@@ -4142,16 +4142,16 @@ function renderPhpmyadminLoginSummary(content) {
 		var wl = isWhitelisted(row.ip);
 		var banned = BANNED_IPS[row.ip] || '';
 		var disableCb = wl || !!banned;
-		var ipEsc = escapeHtml(row.ip);
+		var ipEsc = escapeHtml(row.ip), ipJs = escapeJsAttr(row.ip);
 		var userList = Object.keys(row.users).sort();
 		var dominantDevice = 'unknown';
 		var dominantCount = -1;
 		Object.keys(row.devices).forEach(function(k) {
 			if (row.devices[k] > dominantCount) { dominantCount = row.devices[k]; dominantDevice = k; }
 		});
-		html += '<tr data-ip="' + ipEsc + '" data-result="' + (row.fail > 0 ? 'fail' : 'success') + '" data-user="' + escapeHtml(userList.join(' ')) + '" data-device="' + escapeHtml(dominantDevice) + '" data-country="' + escapeHtml(flags[row.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (banned ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[row.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('detail', 'renderPhpmyadminLoginDetail(this.closest(\'.async-content\'), \'' + ipEsc + '\')') + '>';
+		html += '<tr data-ip="' + ipEsc + '" data-result="' + (row.fail > 0 ? 'fail' : 'success') + '" data-user="' + escapeHtml(userList.join(' ')) + '" data-device="' + escapeHtml(dominantDevice) + '" data-country="' + escapeHtml(flags[row.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (banned ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[row.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('detail', 'renderPhpmyadminLoginDetail(this.closest(\'.async-content\'), \'' + ipJs + '\')') + '>';
 		html += '<td class="cb-col" onclick="event.stopPropagation();"><input type="checkbox" name="ban_ips[]" value="' + ipEsc + '" data-section="pma-login"' + (disableCb ? ' disabled' : '') + '></td>';
-		html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipEsc + '\')">' + ipEsc + '</code>' + ipBadges(row.ip) + '</td>';
+		html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipJs + '\')">' + ipEsc + '</code>' + ipBadges(row.ip) + '</td>';
 		html += '<td class="col-country nowrap">' + escapeHtml(flags[row.ip] || '') + '</td>';
 		html += '<td><span class="result-badge result-success">成功 ' + formatCount(row.success) + '</span> <span class="result-badge result-fail">失敗 ' + formatCount(row.fail) + '</span></td>';
 		html += '<td>' + escapeHtml(userList.slice(0, 2).join(', ') || '--') + (userList.length > 2 ? ' +' + (userList.length - 2) : '') + '</td>';
@@ -4189,9 +4189,9 @@ function renderPhpmyadminLoginDetail(content, filterIp) {
 	for (var i = 0; i < rows.length; i++) {
 		var l = rows[i];
 		var wl = isWhitelisted(l.ip);
-		var ipEsc = escapeHtml(l.ip);
+		var ipEsc = escapeHtml(l.ip), ipJs = escapeJsAttr(l.ip);
 		var user = l.user || '—';
-		html += '<tr data-ip="' + ipEsc + '" data-result="' + escapeHtml(l.result || '') + '" data-user="' + escapeHtml(l.user || '') + '" data-device="' + escapeHtml(l.device || '') + '" data-country="' + escapeHtml(flags[l.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (BANNED_IPS[l.ip] ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[l.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('summary', 'renderPhpmyadminLoginSummary(this.closest(\'.async-content\'))') + '><td class="cb-col" onclick="event.stopPropagation();"><input type="checkbox" name="ban_ips[]" value="' + ipEsc + '" data-section="pma-login"' + (wl ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(l.time, '-')) + '</td><td>' + loginResultBadge(l.result) + '</td><td><strong>' + escapeHtml(user) + '</strong></td><td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipEsc + '\')">' + ipEsc + '</code>' + ipBadges(l.ip) + '</td><td class="col-country nowrap">' + escapeHtml(flags[l.ip] || '') + '</td><td>' + deviceBadge(l) + '</td></tr>';
+		html += '<tr data-ip="' + ipEsc + '" data-result="' + escapeHtml(l.result || '') + '" data-user="' + escapeHtml(l.user || '') + '" data-device="' + escapeHtml(l.device || '') + '" data-country="' + escapeHtml(flags[l.ip] || '') + '"' + (wl ? ' data-wl="1"' : '') + (BANNED_IPS[l.ip] ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[l.ip] ? ' data-known="1"' : '') + loginHistoryRowToggleAttrs('summary', 'renderPhpmyadminLoginSummary(this.closest(\'.async-content\'))') + '><td class="cb-col" onclick="event.stopPropagation();"><input type="checkbox" name="ban_ips[]" value="' + ipEsc + '" data-section="pma-login"' + (wl ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(l.time, '-')) + '</td><td>' + loginResultBadge(l.result) + '</td><td><strong>' + escapeHtml(user) + '</strong></td><td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipJs + '\')">' + ipEsc + '</code>' + ipBadges(l.ip) + '</td><td class="col-country nowrap">' + escapeHtml(flags[l.ip] || '') + '</td><td>' + deviceBadge(l) + '</td></tr>';
 	}
 	html += '</tbody></table></div></form>';
 	content.innerHTML = html;
@@ -4260,7 +4260,7 @@ function renderLoginHistory(content, data) {
 			for (var i = 0; i < sshLogins.length; i++) {
 				var l = sshLogins[i];
 				var wl = isWhitelisted(l.ip);
-				html += '<tr data-ip="' + escapeHtml(l.ip) + '" data-type="' + escapeHtml((l.type || '').toLowerCase()) + '" data-user="' + escapeHtml(l.user || '') + '" data-method="' + escapeHtml(l.method || '') + '" data-key="' + escapeHtml(l.key_name || '') + '"' + (wl ? ' data-wl="1"' : '') + (BANNED_IPS[l.ip] ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[l.ip] ? ' data-known="1"' : '') + '><td class="cb-col"><input type="checkbox" name="ban_ips[]" value="' + escapeHtml(l.ip) + '" data-section="login"' + (wl ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(l.time, '-')) + '</td><td><span class="sc sc-' + (l.type === 'SFTP' ? '3' : '2') + '">' + escapeHtml(l.type) + '</span></td><td><strong>' + escapeHtml(l.user) + '</strong></td><td class="col-ip"><code class="ip-clickable" onclick="openIpModal(\'' + escapeJsString(l.ip) + '\')">' + escapeHtml(l.ip) + '</code>' + ipBadges(l.ip) + '</td><td>' + escapeHtml(l.method) + '</td><td><strong>' + escapeHtml(l.key_name || '') + '</strong></td></tr>';
+				html += '<tr data-ip="' + escapeHtml(l.ip) + '" data-type="' + escapeHtml((l.type || '').toLowerCase()) + '" data-user="' + escapeHtml(l.user || '') + '" data-method="' + escapeHtml(l.method || '') + '" data-key="' + escapeHtml(l.key_name || '') + '"' + (wl ? ' data-wl="1"' : '') + (BANNED_IPS[l.ip] ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[l.ip] ? ' data-known="1"' : '') + '><td class="cb-col"><input type="checkbox" name="ban_ips[]" value="' + escapeHtml(l.ip) + '" data-section="login"' + (wl ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(l.time, '-')) + '</td><td><span class="sc sc-' + (l.type === 'SFTP' ? '3' : '2') + '">' + escapeHtml(l.type) + '</span></td><td><strong>' + escapeHtml(l.user) + '</strong></td><td class="col-ip"><code class="ip-clickable" onclick="openIpModal(\'' + escapeJsAttr(l.ip) + '\')">' + escapeHtml(l.ip) + '</code>' + ipBadges(l.ip) + '</td><td>' + escapeHtml(l.method) + '</td><td><strong>' + escapeHtml(l.key_name || '') + '</strong></td></tr>';
 			}
 			html += '</tbody></table>';
 		} else { html += '<p class="empty">記録なし</p>'; }
@@ -4275,7 +4275,7 @@ function renderLoginHistory(content, data) {
 			for (var j = 0; j < ncLogins.length; j++) {
 				var nl = ncLogins[j];
 				var wlNc = isWhitelisted(nl.ip);
-				html += '<tr data-ip="' + escapeHtml(nl.ip) + '" data-user="' + escapeHtml(nl.user || '') + '" data-device="' + escapeHtml(nl.device || '') + '"' + (wlNc ? ' data-wl="1"' : '') + (BANNED_IPS[nl.ip] ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[nl.ip] ? ' data-known="1"' : '') + '><td class="cb-col"><input type="checkbox" name="ban_ips[]" value="' + escapeHtml(nl.ip) + '" data-section="login"' + (wlNc ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(nl.time, '-')) + '</td><td><strong>' + escapeHtml(nl.user) + '</strong></td><td class="col-ip"><code class="ip-clickable" onclick="openIpModal(\'' + escapeJsString(nl.ip) + '\')">' + escapeHtml(nl.ip) + '</code>' + ipBadges(nl.ip) + '</td><td>' + deviceBadge(nl) + '</td></tr>';
+				html += '<tr data-ip="' + escapeHtml(nl.ip) + '" data-user="' + escapeHtml(nl.user || '') + '" data-device="' + escapeHtml(nl.device || '') + '"' + (wlNc ? ' data-wl="1"' : '') + (BANNED_IPS[nl.ip] ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[nl.ip] ? ' data-known="1"' : '') + '><td class="cb-col"><input type="checkbox" name="ban_ips[]" value="' + escapeHtml(nl.ip) + '" data-section="login"' + (wlNc ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(nl.time, '-')) + '</td><td><strong>' + escapeHtml(nl.user) + '</strong></td><td class="col-ip"><code class="ip-clickable" onclick="openIpModal(\'' + escapeJsAttr(nl.ip) + '\')">' + escapeHtml(nl.ip) + '</code>' + ipBadges(nl.ip) + '</td><td>' + deviceBadge(nl) + '</td></tr>';
 			}
 			html += '</tbody></table>';
 		} else { html += '<p class="empty">記録なし</p>'; }
@@ -4290,7 +4290,7 @@ function renderLoginHistory(content, data) {
 			for (var di = 0; di < dashLogins.length; di++) {
 				var dl = dashLogins[di];
 				var dwl = isWhitelisted(dl.ip);
-				html += '<tr data-ip="' + escapeHtml(dl.ip) + '" data-user="' + escapeHtml(dl.user || '') + '" data-device="' + escapeHtml(dl.device || '') + '"' + (dwl ? ' data-wl="1"' : '') + (BANNED_IPS[dl.ip] ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[dl.ip] ? ' data-known="1"' : '') + '><td class="cb-col"><input type="checkbox" name="ban_ips[]" value="' + escapeHtml(dl.ip) + '" data-section="login"' + (dwl ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(dl.time, '-')) + '</td><td><strong>' + escapeHtml(dl.user) + '</strong></td><td class="col-ip"><code class="ip-clickable" onclick="openIpModal(\'' + escapeJsString(dl.ip) + '\')">' + escapeHtml(dl.ip) + '</code>' + ipBadges(dl.ip) + '</td><td>' + deviceBadge(dl) + '</td></tr>';
+				html += '<tr data-ip="' + escapeHtml(dl.ip) + '" data-user="' + escapeHtml(dl.user || '') + '" data-device="' + escapeHtml(dl.device || '') + '"' + (dwl ? ' data-wl="1"' : '') + (BANNED_IPS[dl.ip] ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[dl.ip] ? ' data-known="1"' : '') + '><td class="cb-col"><input type="checkbox" name="ban_ips[]" value="' + escapeHtml(dl.ip) + '" data-section="login"' + (dwl ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(dl.time, '-')) + '</td><td><strong>' + escapeHtml(dl.user) + '</strong></td><td class="col-ip"><code class="ip-clickable" onclick="openIpModal(\'' + escapeJsAttr(dl.ip) + '\')">' + escapeHtml(dl.ip) + '</code>' + ipBadges(dl.ip) + '</td><td>' + deviceBadge(dl) + '</td></tr>';
 			}
 			html += '</tbody></table>';
 		} else { html += '<p class="empty">記録なし</p>'; }
@@ -4305,7 +4305,7 @@ function renderLoginHistory(content, data) {
 			for (var pi = 0; pi < pmaLogins.length; pi++) {
 				var pl = pmaLogins[pi];
 				var pwl = isWhitelisted(pl.ip);
-				html += '<tr data-ip="' + escapeHtml(pl.ip) + '" data-user="' + escapeHtml(pl.user || '') + '" data-device="' + escapeHtml(pl.device || '') + '"' + (pwl ? ' data-wl="1"' : '') + (BANNED_IPS[pl.ip] ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[pl.ip] ? ' data-known="1"' : '') + '><td class="cb-col"><input type="checkbox" name="ban_ips[]" value="' + escapeHtml(pl.ip) + '" data-section="login"' + (pwl ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(pl.time, '-')) + '</td><td><strong>' + escapeHtml(pl.user) + '</strong></td><td class="col-ip"><code class="ip-clickable" onclick="openIpModal(\'' + escapeJsString(pl.ip) + '\')">' + escapeHtml(pl.ip) + '</code>' + ipBadges(pl.ip) + '</td><td>' + deviceBadge(pl) + '</td></tr>';
+				html += '<tr data-ip="' + escapeHtml(pl.ip) + '" data-user="' + escapeHtml(pl.user || '') + '" data-device="' + escapeHtml(pl.device || '') + '"' + (pwl ? ' data-wl="1"' : '') + (BANNED_IPS[pl.ip] ? ' data-banned="1"' : '') + (KNOWN_IPS && KNOWN_IPS[pl.ip] ? ' data-known="1"' : '') + '><td class="cb-col"><input type="checkbox" name="ban_ips[]" value="' + escapeHtml(pl.ip) + '" data-section="login"' + (pwl ? ' disabled' : '') + '></td><td class="nowrap">' + escapeHtml(formatDisplayDateTime(pl.time, '-')) + '</td><td><strong>' + escapeHtml(pl.user) + '</strong></td><td class="col-ip"><code class="ip-clickable" onclick="openIpModal(\'' + escapeJsAttr(pl.ip) + '\')">' + escapeHtml(pl.ip) + '</code>' + ipBadges(pl.ip) + '</td><td>' + deviceBadge(pl) + '</td></tr>';
 			}
 			html += '</tbody></table>';
 		} else { html += '<p class="empty">記録なし</p>'; }
@@ -5563,7 +5563,7 @@ function renderFail2ban(content, data) {
 				var flag = flags[ip] || '';
 				html += '<div class="f2b-ip-item">'
 					+ (flag ? '<span class="f2b-flag">' + escapeHtml(flag.split(' ')[0]) + '</span> ' : '')
-					+ "<span class=\"ip-clickable\" onclick=\"event.stopPropagation();openIpModal('" + escapeJsString(ip) + "')\">" + escapeHtml(ip) + '</span>'
+					+ "<span class=\"ip-clickable\" onclick=\"event.stopPropagation();openIpModal('" + escapeJsAttr(ip) + "')\">" + escapeHtml(ip) + '</span>'
 					+ ipBadges(ip)
 					+ '</div>';
 			});
@@ -5764,7 +5764,7 @@ function openJailModal(jailName, jailInfo, flags, manualBans) {
 				: '<span class="ban-source-auto">自動</span>';
 			html += '<tr class="' + (entry.status === 'unbanned' ? 'row-unbanned' : '') + '">'
 				+ '<td>' + (i + 1) + '</td>'
-				+ '<td class="col-ip"><code class="ip-clickable" onclick="closeJailModal();openIpModal(\'' + escapeJsString(entry.ip) + '\')">' + escapeHtml(entry.ip) + '</code></td>'
+				+ '<td class="col-ip"><code class="ip-clickable" onclick="closeJailModal();openIpModal(\'' + escapeJsAttr(entry.ip) + '\')">' + escapeHtml(entry.ip) + '</code></td>'
 				+ '<td>' + escapeHtml(flag) + '</td>'
 				+ '<td>' + statusBadge + '</td>'
 				+ '<td>' + sourceBadge + '</td>'
@@ -5886,7 +5886,7 @@ function openBanHistoryModal() {
 					html += '<tr' + rowClass + ' data-ip="' + escapeHtml(ip) + '" data-jail="' + escapeHtml(item.jail) + '">';
 					html += '<td><input type="checkbox" class="ban-history-cb" value="' + escapeHtml(ip) + '"' + cbDisabled + '></td>';
 					html += '<td>' + (i + 1) + '</td>';
-					html += "<td class=\"col-ip\"><code class=\"ip-clickable\" onclick=\"closeBanHistoryModal();openIpModal('" + escapeJsString(ip) + "')\">" + escapeHtml(ip) + '</code>' + ipBadges(ip) + '</td>';
+					html += "<td class=\"col-ip\"><code class=\"ip-clickable\" onclick=\"closeBanHistoryModal();openIpModal('" + escapeJsAttr(ip) + "')\">" + escapeHtml(ip) + '</code>' + ipBadges(ip) + '</td>';
 					html += '<td>' + escapeHtml(flagHtml) + '</td>';
 					html += '<td>' + jailTag + '</td>';
 					html += '<td>' + sourceBadge + '</td>';
@@ -6270,7 +6270,7 @@ function renderIPMgmt(content, data) {
 				+ ' data-wl="' + (isWl ? '1' : '0') + '"'
 				+ ' data-banned="0"'
 				+ '>'
-				+ '<td><code class="ip-clickable" data-no-auto-badge="1" onclick="openIpModal(\'' + escapeJsString(ip.ip) + '\')">' + escapeHtml(ip.ip) + '</code></td>'
+				+ '<td><code class="ip-clickable" data-no-auto-badge="1" onclick="openIpModal(\'' + escapeJsAttr(ip.ip) + '\')">' + escapeHtml(ip.ip) + '</code></td>'
 				+ '<td style="position:relative">' + typeBadge + '</td>'
 				+ nameHtml
 				+ '<td class="nowrap">' + ncBadge + '</td>'
@@ -7026,7 +7026,7 @@ function renderHoneypotAccessSummary(content) {
 			topPathHtml = '<span class="typo-sub-weak" style="word-break:break-all;" title="' + escapeHtml(tp) + '">' + escapeHtml(tpShort) + '</span>';
 			if (pathEntries.length > 1) topPathHtml += '<br><span class="typo-sub-weak">他 ' + (pathEntries.length - 1) + ' 種</span>';
 		}
-		var ipEsc = escapeHtml(e.ip);
+		var ipEsc = escapeHtml(e.ip), ipJs = escapeJsAttr(e.ip);
 		html += '<tr class="hp-summary-row"'
 			+ ' data-ip="'      + ipEsc + '"'
 			+ ' data-wl="'      + (wl     ? '1' : '0') + '"'
@@ -7036,10 +7036,10 @@ function renderHoneypotAccessSummary(content) {
 			+ ' data-trigger="' + escapeHtml(rowTrigLabels.join(' ')) + '"'
 			+ ' data-device="'  + escapeHtml(e.device || 'unknown') + '"'
 			+ ' style="cursor:pointer" title="クリックして一覧表示"'
-			+ ' onclick="renderHoneypotAccessDetail(this.closest(\'.async-content\'), \'' + ipEsc + '\')">';
+			+ ' onclick="renderHoneypotAccessDetail(this.closest(\'.async-content\'), \'' + ipJs + '\')">';
 		html += '<td class="cb-col" onclick="event.stopPropagation();">'
 			+ '<input type="checkbox" name="ban_ips[]" value="' + ipEsc + '" data-section="hp-summary"' + (disableCb ? ' disabled' : '') + '></td>';
-		html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation();openIpModal(\'' + ipEsc + '\')">' + ipEsc + '</code>' + ipBadges(e.ip) + '</td>';
+		html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation();openIpModal(\'' + ipJs + '\')">' + ipEsc + '</code>' + ipBadges(e.ip) + '</td>';
 		html += '<td><strong>' + formatCount(e.count) + '</strong> 件</td>';
 		html += '<td class="nowrap datetime-cell">' + escapeHtml(firstShort) + '</td>';
 		html += '<td class="nowrap datetime-cell">' + escapeHtml(lastShort)  + '</td>';
@@ -7148,7 +7148,7 @@ function renderHoneypotAccessDetail(content, filterIp) {
 		html += '<td class="cb-col" onclick="event.stopPropagation();">'
 			+ '<input type="checkbox" name="ban_ips[]" value="' + escapeHtml(r.ip) + '" data-section="hp-access"' + (disableCb2 ? ' disabled' : '') + '></td>';
 		html += '<td class="nowrap datetime-cell">' + escapeHtml(tsShort) + '</td>';
-		html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation();openIpModal(\'' + escapeJsString(r.ip) + '\')">' + escapeHtml(r.ip) + '</code>' + ipBadges(r.ip) + '</td>';
+		html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation();openIpModal(\'' + escapeJsAttr(r.ip) + '\')">' + escapeHtml(r.ip) + '</code>' + ipBadges(r.ip) + '</td>';
 		html += '<td class="col-country">' + escapeHtml(flagHtml2) + '</td>';
 		var hasPostBody = r.method === 'POST' && r.post_body;
 		var methodCell  = escapeHtml(r.method || '');
@@ -7277,17 +7277,17 @@ function renderNc4xxSummary(content) {
 		var banned3   = !!BANNED_IPS[e.ip];
 		var disableCb3 = wl3 || banned3;
 		var flagHtml3 = flags[e.ip] || '-';
-		var ipEsc3    = escapeHtml(e.ip);
+		var ipEsc3    = escapeHtml(e.ip), ipJs3 = escapeJsAttr(e.ip);
 		html += '<tr class="nc4xx-summary-row"'
 			+ ' data-ip="'     + ipEsc3 + '"'
 			+ ' data-wl="'     + (wl3     ? '1' : '0') + '"'
 			+ ' data-banned="' + (banned3 ? '1' : '0') + '"'
 			+ (KNOWN_IPS && KNOWN_IPS[e.ip] ? ' data-known="1"' : '')
 			+ ' style="cursor:pointer" title="クリックして一覧表示"'
-			+ ' onclick="renderNc4xxDetail(this.closest(\'.async-content\'), \'' + ipEsc3 + '\')">';
+			+ ' onclick="renderNc4xxDetail(this.closest(\'.async-content\'), \'' + ipJs3 + '\')">';
 		html += '<td class="cb-col" onclick="event.stopPropagation();">'
 			+ '<input type="checkbox" name="ban_ips[]" value="' + ipEsc3 + '" data-section="nc4xx-summary"' + (disableCb3 ? ' disabled' : '') + '></td>';
-		html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation();openIpModal(\'' + ipEsc3 + '\')">' + ipEsc3 + '</code>' + ipBadges(e.ip) + '</td>';
+		html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation();openIpModal(\'' + ipJs3 + '\')">' + ipEsc3 + '</code>' + ipBadges(e.ip) + '</td>';
 		html += '<td class="col-country">' + escapeHtml(flagHtml3) + '</td>';
 		html += '<td><strong>' + formatCount(e.count) + '</strong></td>';
 		html += '<td>' + (e.s400 > 0 ? e.s400 : '-') + '</td>';
@@ -7370,7 +7370,7 @@ function renderNc4xxDetail(content, filterIp) {
 		var wl4       = isWhitelisted(rj.ip);
 		var banned4   = !!BANNED_IPS[rj.ip];
 		var disableCb4 = wl4 || banned4;
-		var ipEsc4    = escapeHtml(rj.ip);
+		var ipEsc4    = escapeHtml(rj.ip), ipJs4 = escapeJsAttr(rj.ip);
 		var tsShort4  = formatDisplayDateTime(rj.ts, '-');
 		var pathFull4 = rj.path || '';
 		var pathShort4 = pathFull4.length > 30 ? pathFull4.substring(0, 30) + '…' : pathFull4;
@@ -7387,7 +7387,7 @@ function renderNc4xxDetail(content, filterIp) {
 		html += '<td class="cb-col" onclick="event.stopPropagation();">'
 			+ '<input type="checkbox" name="ban_ips[]" value="' + ipEsc4 + '" data-section="nc4xx-detail"' + (disableCb4 ? ' disabled' : '') + '></td>';
 		html += '<td class="nowrap datetime-cell">' + escapeHtml(tsShort4) + '</td>';
-		html += '<td class="col-ip" onclick="event.stopPropagation();"><code class="ip-clickable" onclick="openIpModal(\'' + ipEsc4 + '\')">' + ipEsc4 + '</code>' + ipBadges(rj.ip) + '</td>';
+		html += '<td class="col-ip" onclick="event.stopPropagation();"><code class="ip-clickable" onclick="openIpModal(\'' + ipJs4 + '\')">' + ipEsc4 + '</code>' + ipBadges(rj.ip) + '</td>';
 		html += '<td class="typo-meta">' + escapeHtml(rj.method || '') + '</td>';
 		html += '<td style="max-width:220px;cursor:pointer;"'
 			+ ' title="' + escapeHtml(pathFull4) + '&#10;クリックでコピー"'

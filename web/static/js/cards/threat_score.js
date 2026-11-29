@@ -114,7 +114,7 @@
 			var bannedJail = (typeof BANNED_IPS !== 'undefined' && BANNED_IPS) ? (BANNED_IPS[s.ip] || '') : '';
 			var isBanned = s.is_banned || !!bannedJail;
 			var disableCb = wl || isBanned;
-			var ipEsc = escHtml(s.ip);
+			var ipEsc = escHtml(s.ip), ipJs = escapeJsAttr(s.ip);
 			var pct = Math.round(s.score / maxScore * 100);
 			var colorClass = s.score >= danger ? 'score-danger' : (s.score >= warn ? 'score-warning' : 'score-ok');
 			var countryText = (flags[s.ip] || '').replace(/<[^>]*>/g, '').trim();
@@ -131,7 +131,7 @@
 				+ (isKnown ? ' data-known="1"' : '') + '>';
 			html += '<td class="cb-col" onclick="event.stopPropagation();">'
 				+ '<input type="checkbox" name="ban_ips[]" value="' + ipEsc + '" data-section="threat"' + (disableCb ? ' disabled' : '') + '></td>';
-			html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipEsc + '\')">'
+			html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipJs + '\')">'
 				+ ipEsc + '</code>' + (typeof ipBadges === 'function' ? ipBadges(s.ip) : '') + '</td>';
 			html += '<td class="col-country">' + escHtml(flags[s.ip] || '-') + '</td>';
 			html += '<td><div class="score-bar-outer"><div class="score-bar-bg">'
@@ -155,7 +155,7 @@
 			} else {
 				html += '<td onclick="event.stopPropagation();">';
 				if (isHighRisk) {
-					html += '<button class="btn-warning btn-sm ts-dismiss-btn" data-ip="' + ipEsc + '" title="24時間このIPを要確認ハイライトから除外">24h無視</button> ';
+					html += '<button class="btn-warning btn-sm ts-dismiss-btn" data-ip="' + ipEsc + '" title="24時間このIPを要確認ハイライトから除外">24h無視</button> '; // secrets-scan: allow
 				}
 				html += '<button class="btn-ban btn-sm ts-ban-btn" data-ip="' + ipEsc + '">BAN追加</button></td>';
 			}
@@ -270,14 +270,14 @@
 		var config = d.config || { thresholds: { warning: 50, danger: 100 } };
 		var flags = d.flags || {};
 		var appBase = (typeof HD_APP_BASE !== 'undefined') ? HD_APP_BASE : '/monitor';
-		var ipEsc = escHtml(filterIp);
+		var ipEsc = escHtml(filterIp), ipJs = escapeJsAttr(filterIp);
 		var wl = (typeof isWhitelisted === 'function') ? isWhitelisted(filterIp) : false;
 		var bannedJail = (typeof BANNED_IPS !== 'undefined' && BANNED_IPS) ? (BANNED_IPS[filterIp] || '') : '';
 		var banDisabled = wl || !!bannedJail;
 
 		var headerHtml = '<div class="nc-view-toggle"><button class="btn-secondary btn-sm ts-back-btn">集計</button></div>';
 		headerHtml += '<div class="nc-filter-bar">';
-		headerHtml += '<code class="ip-clickable" onclick="openIpModal(\'' + ipEsc + '\')">' + ipEsc + '</code>';
+		headerHtml += '<code class="ip-clickable" onclick="openIpModal(\'' + ipJs + '\')">' + ipEsc + '</code>';
 		headerHtml += (typeof ipBadges === 'function' ? ipBadges(filterIp) : '');
 		var detailFlag = flags[filterIp] || '';
 		if (detailFlag) headerHtml += '<span class="threat-detail-country">' + detailFlag + '</span>';

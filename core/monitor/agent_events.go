@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -142,6 +143,11 @@ func normalizeAgentEvent(record agentReportRecord, collectorName string, ev map[
 	out["agent_type"] = record.AgentType
 	out["source"] = source
 	out["ts"] = ts
+	if _, has := ev["ip"]; has {
+		// 報告の ip は画面の属性や JS 文字列へ入るので、IP として読める値だけを残す。
+		// 読めない値はイベントを捨てずに空にする（nginx の "-" などで記録が消えないように）。
+		out["ip"] = sanitizeAgentEventIP(ev["ip"])
+	}
 
 	dedupeKey := eventString(ev, "dedupe_key")
 	if dedupeKey == "" {
@@ -149,6 +155,32 @@ func normalizeAgentEvent(record agentReportRecord, collectorName string, ev map[
 	}
 	out["dedupe_key"] = dedupeKey
 	return out, kind, true
+}
+
+// sanitizeAgentEventIP は報告の ip を、IP アドレス（ゾーンなし）として読める値だけに絞る。
+// "addr:port" の形はアドレスだけを返す。読めない値・ゾーン付き（%...）・文字列以外は空文字にする。
+func sanitizeAgentEventIP(v interface{}) string {
+	s, ok := v.(string)
+	if !ok {
+		return ""
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if addr, err := netip.ParseAddr(s); err == nil {
+		if addr.Zone() != "" {
+			return ""
+		}
+		return s
+	}
+	if ap, err := netip.ParseAddrPort(s); err == nil {
+		if ap.Addr().Zone() != "" {
+			return ""
+		}
+		return ap.Addr().String()
+	}
+	return ""
 }
 
 func eventKindAndSource(collectorName string, ev map[string]interface{}) (string, string) {
