@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "fc2a634fdb7b50aee6af33cc2bf92d10fe29040c",
+    "commit": "ac0716fb3dc3d930e311de88de44153549a55b1d",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 438,
-    "analyzed": 383,
+    "discovered": 439,
+    "analyzed": 384,
     "unresolved": 21,
     "unknown": 3,
     "unclaimed": 31,
@@ -2915,6 +2915,35 @@
     },
     {
       "path": "core/monitor/ip_mgmt_protect_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/ip_mgmt_wlm_pin_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {

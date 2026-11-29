@@ -140,15 +140,14 @@ func (h *Handler) actionIPRemove(w http.ResponseWriter, r *http.Request) {
 	ip := strings.TrimSpace(r.FormValue("ip"))
 	pin := strings.TrimSpace(r.FormValue("pin"))
 
-	// WLM 削除のみ PIN 検証必須（実際の type をサーバー側 JSON から取得）
-	if GetIPType(ip) == "wlm" {
-		if err := VerifyPIN(h.appCfg, pin, pinLockKey(r)); err != nil {
-			writeActionError(w, err.Error(), http.StatusForbidden)
-			return
-		}
+	// WLM（種別が空の行を含む）の削除は PIN 必須。種別は台帳のロックの中で確かめる。
+	var pinErr error
+	requirePIN := func() error {
+		pinErr = VerifyPIN(h.appCfg, pin, pinLockKey(r))
+		return pinErr
 	}
-	if err := RemoveIP(ip); err != nil {
-		writeActionError(w, err.Error(), http.StatusBadRequest)
+	if err := removeManagedIP(ip, "", requirePIN); err != nil {
+		writeIPMgmtError(w, err, pinErr)
 		return
 	}
 	writeActionOK(w, ip+" を削除しました")
@@ -180,14 +179,14 @@ func (h *Handler) actionIPChangeType(w http.ResponseWriter, r *http.Request) {
 	user := middleware.GetUser(r.Context())
 	pin := strings.TrimSpace(r.FormValue("pin"))
 
-	if ipType == "wlm" {
-		if err := VerifyPIN(h.appCfg, pin, pinLockKey(r)); err != nil {
-			writeActionError(w, err.Error(), http.StatusForbidden)
-			return
-		}
+	// 旧種別（空は wlm）か新種別が WLM なら PIN 必須。旧種別は台帳のロックの中で確かめる。
+	var pinErr error
+	requirePIN := func() error {
+		pinErr = VerifyPIN(h.appCfg, pin, pinLockKey(r))
+		return pinErr
 	}
-	if err := ChangeTypeIP(ip, ipType, user); err != nil {
-		writeActionError(w, err.Error(), http.StatusBadRequest)
+	if err := changeManagedIPType(ip, ipType, user, requirePIN); err != nil {
+		writeIPMgmtError(w, err, pinErr)
 		return
 	}
 	now := time.Now().In(heartdesk.JST())
@@ -215,11 +214,21 @@ func (h *Handler) actionWLAdd(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) actionWLRemove(w http.ResponseWriter, r *http.Request) {
 	ip := strings.TrimSpace(r.FormValue("ip"))
-	if err := RemoveIP(ip); err != nil {
+	// WL の行だけを消す（WLM・WLA・known は ip_remove で扱う）
+	if err := removeManagedIP(ip, "wl", nil); err != nil {
 		writeActionError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	writeActionOK(w, ip+" をWLから削除しました")
+}
+
+// writeIPMgmtError は台帳の操作の失敗を返す。PIN の確認で止まったときは 403、それ以外は 400。
+func writeIPMgmtError(w http.ResponseWriter, err, pinErr error) {
+	if pinErr != nil {
+		writeActionError(w, pinErr.Error(), http.StatusForbidden)
+		return
+	}
+	writeActionError(w, err.Error(), http.StatusBadRequest)
 }
 
 // ---- セキュリティ系アクション ----
