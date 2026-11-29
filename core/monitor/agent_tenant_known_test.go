@@ -3,7 +3,6 @@ package monitor
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -123,30 +122,45 @@ func TestUnknownTenantDoesNotLoadOrCacheConfig(t *testing.T) {
 	}
 }
 
-// 埋め込み側の ConfigLoader がテナントの正本のときは、tenants.toml・ディレクトリ・agent の接頭辞が
-// 無くても、その loader が読めるテナントは設定まで届く。読めないテナントはキャッシュに入らない。
-func TestEmbedderLoaderTenantsAreKnown(t *testing.T) {
+// 埋め込み側の loader が LoadConfig を包むだけで、どのテナント ID でも読み込みに成功する構成でも、
+// 読み込みの成功はテナントの実在の証拠にしない。知らないテナントは loader まで届かず、キャッシュにも入らない。
+// 埋め込み側が TenantExists を渡したときは、それが真を返すテナントだけが設定まで届く。
+func TestEmbedderLoaderSuccessIsNotTenantEvidence(t *testing.T) {
 	t.Setenv("HEARTDESK_CONFIG_DIR", t.TempDir())
 	t.Setenv("HEARTDESK_BASE_DIR", t.TempDir())
 	t.Setenv("HEARTDESK_TENANT_ID", "")
 	var mu sync.Mutex
 	calls := map[string]int{}
+	// どのテナント ID でも成功する（LoadConfig を包むだけの読み込み口を模す）。
 	loader := func(tenant string) (*config.AppConfig, error) {
 		mu.Lock()
 		calls[tenant]++
 		mu.Unlock()
-		if tenant == config.DefaultTenantID || tenant == "t301" {
-			return &config.AppConfig{TenantID: tenant}, nil
-		}
-		return nil, errors.New("tenant not served")
+		return &config.AppConfig{TenantID: tenant}, nil
 	}
 	config.SetRuntimeLoader(loader)
-	config.SetRuntimeLoaderServesTenants(true)
 	t.Cleanup(func() {
 		config.SetRuntimeLoader(nil)
 		config.ReloadConfigCache()
 	})
+	callsFor := func(tenant string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return calls[tenant]
+	}
 
+	// TenantExists が無いとき: 目印の無いテナントは、loader が読めても知らないものとする。
+	for i := 0; i < 3; i++ {
+		if code := postLicenseVerify(t, "t301-vps-a"); code != http.StatusUnauthorized {
+			t.Fatalf("verify t301: status = %d, want 401", code)
+		}
+	}
+	if callsFor("t301") != 0 || config.IsAppConfigCached("t301") {
+		t.Fatalf("a loader that accepts every tenant made t301 known: calls=%d", callsFor("t301"))
+	}
+
+	// TenantExists があるとき: それが真を返すテナントだけが設定まで届く。
+	config.SetRuntimeTenantExists(func(tenant string) bool { return tenant == "t301" })
 	for i := 0; i < 3; i++ {
 		if code := postLicenseVerify(t, "t301-vps-a"); code != http.StatusUnauthorized {
 			t.Fatalf("verify t301: status = %d, want 401", code)
@@ -155,26 +169,17 @@ func TestEmbedderLoaderTenantsAreKnown(t *testing.T) {
 			t.Fatalf("verify zz7: status = %d, want 401", code)
 		}
 	}
-	if !config.IsAppConfigCached("t301") {
-		t.Fatal("tenant served by the embedding loader did not reach the config cache")
+	if callsFor("t301") == 0 || !config.IsAppConfigCached("t301") {
+		t.Fatal("tenant accepted by TenantExists did not reach the config cache")
 	}
-	if config.IsAppConfigCached("zz7") {
-		t.Fatal("tenant the embedding loader does not serve was cached")
-	}
-	mu.Lock()
-	t301Calls := calls["t301"]
-	mu.Unlock()
-	if t301Calls > 2 {
-		t.Fatalf("embedding loader called %d times for a cached tenant, want at most 2", t301Calls)
+	if callsFor("zz7") != 0 || config.IsAppConfigCached("zz7") {
+		t.Fatal("tenant rejected by TenantExists reached the loader or the cache")
 	}
 
-	// 印のない loader（標準の読み込み）では、従来どおり目印の無いテナントは知らないものとする。
+	// SetRuntimeLoader は TenantExists を外す。
 	config.SetRuntimeLoader(loader)
-	if config.RuntimeLoaderServesTenants() {
-		t.Fatal("SetRuntimeLoader kept the previous mark")
-	}
 	if isKnownAgentTenant("t301") {
-		t.Fatal("tenant without markers is known without the embedding loader mark")
+		t.Fatal("SetRuntimeLoader kept the previous TenantExists hook")
 	}
 }
 

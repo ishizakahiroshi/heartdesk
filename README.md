@@ -199,10 +199,14 @@ Monitor, authentication, report receiver and scheduler used by the standard CLIs
 Pass an absolute `Options.BaseDir`, explicit `ConfigDir` / `DataDir` when needed,
 and either `Config`, `ConfigLoader`, or configuration files loaded with
 `app.LoadConfig(configDir, tenantID)`. `ConfigLoader` serves the shared tenant
-configuration cache as well as startup. It must return an error for tenant IDs it
-does not serve: the agent report, license verify and heartbeat endpoints accept a
-tenant that `ConfigLoader` can load, and reject other unknown tenants before any
-configuration is cached. A supplied `Config` and `Environment` map
+configuration cache as well as startup. The agent report, license verify and
+heartbeat endpoints reject unknown tenants before any configuration is loaded or
+cached. A tenant is known when it is the default or running tenant, is listed in
+the routing configuration, has a `tenants/<id>` directory, appears as an agent_id
+prefix in the default configuration, or `Options.TenantExists` returns true for
+it. A successful `ConfigLoader` call does not make a tenant known, so an embedding
+application that serves tenants only through `ConfigLoader` must also set
+`TenantExists`. A supplied `Config` and `Environment` map
 are copied; hook implementations and returned configuration must remain immutable.
 
 An embedding application may set `Config.NCFileAccessDefaultServiceAccounts` to

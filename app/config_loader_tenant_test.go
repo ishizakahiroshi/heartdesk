@@ -3,7 +3,6 @@ package app_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,13 +15,14 @@ import (
 	"github.com/ishizakahiroshi/heartdesk/app"
 )
 
-// Options.ConfigLoader が読めるテナントは、tenants.toml やテナントのディレクトリが無くても、
-// agent の入口（license verify）から設定まで届く。読めないテナントは設定まで届かない。
-func TestConfigLoaderTenantsReachAgentEndpoints(t *testing.T) {
+// Options.ConfigLoader がどのテナント ID でも読み込みに成功しても、それだけではテナントを
+// 知っているものとしない。Options.TenantExists が真を返すテナントは、tenants.toml やテナントの
+// ディレクトリが無くても agent の入口（license verify）から設定まで届き、それ以外は設定まで届かない。
+func TestTenantExistsDecidesAgentEndpointTenants(t *testing.T) {
 	if os.Getenv("HEARTDESK_TEST_LOADER_TENANT") != "1" {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestConfigLoaderTenantsReachAgentEndpoints$")
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTenantExistsDecidesAgentEndpointTenants$")
 		cmd.Env = append(os.Environ(), "HEARTDESK_TEST_LOADER_TENANT=1")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%v\n%s", err, out)
@@ -33,18 +33,17 @@ func TestConfigLoaderTenantsReachAgentEndpoints(t *testing.T) {
 	opts.Config = nil
 	var mu sync.Mutex
 	calls := map[string]int{}
+	// どのテナント ID でも成功する（LoadConfig を包むだけの読み込み口を模す）。
 	opts.ConfigLoader = func(tenant string) (*app.Config, error) {
 		mu.Lock()
 		calls[tenant]++
 		mu.Unlock()
-		if tenant != "alpha" && tenant != "beta" {
-			return nil, errors.New("tenant not served")
-		}
 		cfg := &app.Config{}
 		cfg.Server.ListenAddr = "127.0.0.1:0"
 		cfg.Cards.DefaultMode = "full"
 		return cfg, nil
 	}
+	opts.TenantExists = func(tenant string) bool { return tenant == "alpha" || tenant == "beta" }
 	rt, err := app.New(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +68,9 @@ func TestConfigLoaderTenantsReachAgentEndpoints(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if calls["beta"] == 0 {
-		t.Fatalf("tenant served by ConfigLoader did not reach the configuration: %v", calls)
+		t.Fatalf("tenant accepted by TenantExists did not reach the configuration: %v", calls)
+	}
+	if calls["gamma"] != 0 {
+		t.Fatalf("tenant rejected by TenantExists reached ConfigLoader: %v", calls)
 	}
 }
