@@ -267,7 +267,7 @@ func (h *Handler) authorizeExtension(w http.ResponseWriter, r *http.Request, e E
 		return nil, false
 	}
 	for _, key := range e.AllActions {
-		if !isMonitorActionAllowed(r, ctx.Session, key) {
+		if !isMonitorActionAllowed(r, ctx.Session, key, h.appCfg) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return nil, false
 		}
@@ -275,7 +275,7 @@ func (h *Handler) authorizeExtension(w http.ResponseWriter, r *http.Request, e E
 	if len(e.AnyActions) > 0 {
 		allowed := false
 		for _, key := range e.AnyActions {
-			allowed = allowed || isMonitorActionAllowed(r, ctx.Session, key)
+			allowed = allowed || isMonitorActionAllowed(r, ctx.Session, key, h.appCfg)
 		}
 		if !allowed {
 			http.Error(w, "forbidden", http.StatusForbidden)

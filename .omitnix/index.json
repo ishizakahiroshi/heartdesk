@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "ac0716fb3dc3d930e311de88de44153549a55b1d",
+    "commit": "4de711045a60957a50a8b2fd9e0160b8872a0878",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 439,
-    "analyzed": 384,
+    "discovered": 440,
+    "analyzed": 385,
     "unresolved": 21,
     "unknown": 3,
     "unclaimed": 31,
@@ -1202,6 +1202,35 @@
     },
     {
       "path": "core/monitor/action_aliases_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/action_authz_gaps_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {

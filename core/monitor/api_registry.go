@@ -104,6 +104,19 @@ func (h *Handler) dispatchAPI(w http.ResponseWriter, r *http.Request, api string
 		http.Error(w, `{"error":"forbidden agent"}`, http.StatusForbidden)
 		return
 	}
+	// 読み取り系アクション（search_ip・nginx_log など）は利用者管理・テナント・agent 層で
+	// 禁止できる。POST の dispatchAction と同じ isMonitorActionAllowed で確かめる。
+	if isReadOnlyMonitorAPI(api) {
+		sess, ok := auth.DefaultSessionManager().SessionFromRequest(r)
+		if !ok {
+			http.Error(w, `{"error":"login required"}`, http.StatusUnauthorized)
+			return
+		}
+		if !isMonitorActionAllowed(r, sess, api, h.appCfg) {
+			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+			return
+		}
+	}
 	agentID := rawAgentID
 	if h.appCfg.IsLocalAgent(agentID) {
 		agentID = ""
@@ -131,10 +144,10 @@ func (h *Handler) dispatchAPI(w http.ResponseWriter, r *http.Request, api string
 		}
 		return
 	}
-	// agent_memo 一覧はカード非紐付けだが Monitor 画面権限下で許可（テナント横断メモは vendor 運用想定）。
-	// 書込は action 側で agent_id 検証。
+	// agent_memo 一覧はカード非紐付けだが Monitor 画面権限下で許可。返すのはセッションの
+	// テナントの agent のメモだけ（vendor_staff は全件）。書込は action 側で agent_id 検証。
 	if api == "agent_memo" {
-		if err := json.NewEncoder(w).Encode(GetAgentMemoAll()); err != nil {
+		if err := json.NewEncoder(w).Encode(agentMemoForRequest(r)); err != nil {
 			log.Printf("ERROR: monitor: api/%s encode error: %v", api, err)
 		}
 		return
