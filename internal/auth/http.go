@@ -141,11 +141,20 @@ func (h *HTTPHandler) Login(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		h.renderLogin(w, r, "", "")
 	case http.MethodPost:
+		// ログインは認証前に届くので、本文の大きさを CSRF の照合（ParseForm）より前に絞る。
+		r.Body = http.MaxBytesReader(w, r.Body, loginMaxBodyBytes)
 		h.loginPost(w, r)
 	default:
 		http.Error(w, "405 Method Not Allowed", http.StatusMethodNotAllowed)
 	}
 }
+
+// loginMaxBodyBytes はログインの POST 本文の上限。
+const loginMaxBodyBytes = 16 << 10
+
+// loginMaxUsernameBytes は受け付ける username の長さの上限（バイト）。
+// これを超える入力は lockout の表・ログ・ログイン履歴へ載せずに断る。
+const loginMaxUsernameBytes = 128
 
 // Logout は POST ログアウトを処理する。
 func (h *HTTPHandler) Logout(w http.ResponseWriter, r *http.Request) {
@@ -192,6 +201,10 @@ func (h *HTTPHandler) loginPost(w http.ResponseWriter, r *http.Request) {
 
 func (h *HTTPHandler) loginPostCredential(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(strings.ToLower(r.FormValue("username")))
+	if len(username) > loginMaxUsernameBytes {
+		h.renderLogin(w, r, genericLoginError, "")
+		return
+	}
 	password := r.FormValue("password")
 	next := h.routes.SanitizeNext(r.FormValue("next"))
 	now := time.Now()

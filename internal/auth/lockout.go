@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -9,6 +10,11 @@ import (
 const (
 	defaultLockoutThreshold = 5
 	defaultLockoutDuration  = 15 * time.Minute
+	// lockoutMaxEntries は lockout の表に持つ行数の上限。超えたら古い未ロックの行から追い出す。
+	// ロック中の行は追い出さない（大量の失敗でロックを外されないように）。
+	lockoutMaxEntries = 10000
+	// lockoutPruneInterval は期限切れの行を掃除する間隔。
+	lockoutPruneInterval = time.Minute
 )
 
 type lockoutState struct {
@@ -25,6 +31,7 @@ type LockoutManager struct {
 	threshold int
 	duration  time.Duration
 	users     map[string]lockoutState
+	lastPrune time.Time
 }
 
 var (
@@ -97,6 +104,7 @@ func (m *LockoutManager) RegisterFailure(username, ip string, now time.Time) (lo
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pruneLocked(now, len(keys))
 	locked = false
 	remaining = m.threshold
 	for _, key := range keys {
@@ -109,6 +117,46 @@ func (m *LockoutManager) RegisterFailure(username, ip string, now time.Time) (lo
 		}
 	}
 	return locked, remaining
+}
+
+// pruneLocked は期限を過ぎた行を消し、行数を上限以下に保つ（m.mu 保持下で呼ぶこと）。
+// 消すのは、ロックの時間を過ぎた行と、未ロックで最後の失敗から duration を過ぎた行。
+// それでも incoming 件を足すと上限を超えるときは、未ロックの行を最後の失敗が古い順に追い出す。
+func (m *LockoutManager) pruneLocked(now time.Time, incoming int) {
+	over := len(m.users)+incoming > lockoutMaxEntries
+	if !over && !m.lastPrune.IsZero() && now.Sub(m.lastPrune) < lockoutPruneInterval {
+		return
+	}
+	m.lastPrune = now
+	for k, s := range m.users {
+		if !s.LockedTo.IsZero() {
+			if now.After(s.LockedTo) {
+				delete(m.users, k)
+			}
+			continue
+		}
+		if now.Sub(s.LastError) > m.duration {
+			delete(m.users, k)
+		}
+	}
+	excess := len(m.users) + incoming - lockoutMaxEntries
+	if excess <= 0 {
+		return
+	}
+	type candidate struct {
+		key  string
+		last time.Time
+	}
+	unlocked := make([]candidate, 0, len(m.users))
+	for k, s := range m.users {
+		if s.LockedTo.IsZero() {
+			unlocked = append(unlocked, candidate{k, s.LastError})
+		}
+	}
+	sort.Slice(unlocked, func(i, j int) bool { return unlocked[i].last.Before(unlocked[j].last) })
+	for i := 0; i < excess && i < len(unlocked); i++ {
+		delete(m.users, unlocked[i].key)
+	}
 }
 
 // registerFailureLocked は単一キーへ失敗を記録する（m.mu 保持下で呼ぶこと）。
