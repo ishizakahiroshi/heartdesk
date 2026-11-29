@@ -160,9 +160,15 @@ func isValidTenantID(tenantID string) bool {
 	return tenantIDPattern.MatchString(tenantID)
 }
 
+// agentIDMaxLen は認証前に受け取る agent_id の長さの上限（バイト）。
+const agentIDMaxLen = 128
+
 func validateAgentIDTenant(agentID string) (string, error) {
 	// tenant プレフィックスだけでなく agent_id 全体の
 	// 文字種を厳格検証する。これにより `..` / `/` 等を含む agent_id がパス連結に到達しない。
+	if len(agentID) > agentIDMaxLen {
+		return "", fmt.Errorf("invalid agent_id format: too long")
+	}
 	if !isValidAgentID(agentID) {
 		return "", fmt.Errorf("invalid agent_id format: %s", agentID)
 	}
@@ -242,6 +248,12 @@ func AgentReportHandler(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := validateAgentIDTenant(agentID)
 	if err != nil {
 		http.Error(w, `{"error":"invalid agent_id format"}`, http.StatusBadRequest)
+		return
+	}
+	// 認証前なので、知らないテナントの設定は読まない（キャッシュを要求の数で増やさない）。
+	if !isKnownAgentTenant(tenantID) {
+		log.Printf("WARN: agent_report: unknown tenant agent=%s", agentID)
+		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
 	// 高頻度経路。毎リクエストの TOML 4 連 DecodeFile + Glob を避け、

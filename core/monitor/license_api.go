@@ -74,7 +74,18 @@ func LicenseVerifyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tenantID := tenantIDFromAgentID(req.AgentID)
+	// agent_id は report / heartbeat と同じ形式検証を通す（パス区切りや長すぎる値を設定の読み込みへ届けない）。
+	tenantID, err := validateAgentIDTenant(req.AgentID)
+	if err != nil {
+		http.Error(w, `{"error":"invalid agent_id format"}`, http.StatusBadRequest)
+		return
+	}
+	// 認証前なので、知らないテナントの設定は読まない（キャッシュを要求の数で増やさない）。
+	if !isKnownAgentTenant(tenantID) {
+		log.Printf("WARN: license_api: unknown tenant agent=%s", req.AgentID)
+		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
 	// 起動時ロード済みキャッシュを参照する。
 	cfg, err := config.CachedAppConfigForTenant(tenantID)
 	if err != nil {
@@ -164,6 +175,11 @@ func handleJWTHeartbeat(w http.ResponseWriter, r *http.Request, agentID, jwtToke
 	tenantID, err := validateAgentIDTenant(agentID)
 	if err != nil {
 		http.Error(w, `{"error":"invalid agent_id format"}`, http.StatusBadRequest)
+		return
+	}
+	if !isKnownAgentTenant(tenantID) {
+		log.Printf("WARN: license_api: heartbeat unknown tenant agent=%s", agentID)
+		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
 	// 起動時ロード済みキャッシュを参照する。

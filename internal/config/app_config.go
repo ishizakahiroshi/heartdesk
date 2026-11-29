@@ -622,6 +622,11 @@ func LoadAppConfigForTenant(tenantID string) (*AppConfig, error) {
 // LoadAppConfigForTenantAt loads the normal tenant overlays from an explicit root.
 func LoadAppConfigForTenantAt(configDir, tenantID string) (*AppConfig, error) {
 	tenantID = ResolveTenantID(tenantID)
+	// テナント ID はディレクトリ名に使うので、パス区切り・ドット・制御文字を含む値は読まない
+	// （起動テナントの検証 app.New と同じ基準を、実行時の読み込みにも当てる）。
+	if strings.ContainsAny(tenantID, `/\.`) || strings.IndexFunc(tenantID, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return nil, fmt.Errorf("invalid tenant ID")
+	}
 
 	cfg := &AppConfig{TenantID: tenantID}
 
