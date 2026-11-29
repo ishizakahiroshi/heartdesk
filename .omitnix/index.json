@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "d425977c89924d12177200fc7dcada6432ceafc3",
+    "commit": "fc2a634fdb7b50aee6af33cc2bf92d10fe29040c",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 437,
-    "analyzed": 382,
+    "discovered": 438,
+    "analyzed": 383,
     "unresolved": 21,
     "unknown": 3,
     "unclaimed": 31,
@@ -8544,6 +8544,35 @@
     },
     {
       "path": "internal/routing/config.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/routing/sanitize_next_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
