@@ -145,6 +145,23 @@ func agentIDFromReportFilename(name string) string {
 	return m[1]
 }
 
+// agentReportFiles は dir にある agentID 自身の月別報告ファイル（report_<agentID>_<YYYYMM>.jsonl）を返す。
+// glob の report_<agentID>_*.jsonl は、名前が「agentID_…」で始まる別 agent のファイルにも一致するため、
+// ファイル名から取り出した agent_id が完全に一致するものだけに絞る。
+func agentReportFiles(dir, agentID string) ([]string, error) {
+	matches, err := filepath.Glob(filepath.Join(dir, fmt.Sprintf("report_%s_*.jsonl", agentID)))
+	if err != nil {
+		return nil, err
+	}
+	out := matches[:0]
+	for _, m := range matches {
+		if agentIDFromReportFilename(filepath.Base(m)) == agentID {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
 // tenantIDFromAgentID は "<tenant_id>-<type>-<name>" 形式の Agent ID からテナント ID を抽出する。
 // 形式が一致しない場合は空文字を返す（呼び出し元がデフォルト値を適用する）。
 func tenantIDFromAgentID(agentID string) string {
@@ -637,8 +654,7 @@ func saveAgentReport(record agentReportRecord, retentionMonths int) error {
 
 func cleanOldAgentReports(dir, agentID string, retentionMonths int, now time.Time) {
 	cutoff := now.AddDate(0, -retentionMonths, 0)
-	pattern := filepath.Join(dir, fmt.Sprintf("report_%s_*.jsonl", agentID))
-	matches, err := filepath.Glob(pattern)
+	matches, err := agentReportFiles(dir, agentID)
 	if err != nil {
 		return
 	}
@@ -1342,9 +1358,7 @@ func loadLatestAgentRecord(agentID string) *agentReportRecord {
 			return rec
 		}
 	}
-	dir := agentReportDirPath()
-	pattern := filepath.Join(dir, fmt.Sprintf("report_%s_*.jsonl", agentID))
-	matches, err := filepath.Glob(pattern)
+	matches, err := agentReportFiles(agentReportDirPath(), agentID)
 	if err != nil || len(matches) == 0 {
 		return nil
 	}
