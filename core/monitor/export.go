@@ -17,6 +17,7 @@ import (
 
 	"github.com/ishizakahiroshi/heartdesk/internal"
 	"github.com/ishizakahiroshi/heartdesk/internal/auth"
+	"github.com/ishizakahiroshi/heartdesk/internal/csvsafe"
 	"github.com/ishizakahiroshi/heartdesk/internal/navmeta"
 )
 
@@ -53,8 +54,8 @@ func asciiFilenameFallback(filename string) string {
 	return b.String()
 }
 
-// csvBOM は UTF-8 BOM (Excel 互換)
-var csvBOM = []byte{0xEF, 0xBB, 0xBF}
+// csvBOM は UTF-8 BOM (Excel 互換)。本体は internal/csvsafe。
+var csvBOM = csvsafe.BOM
 
 const (
 	exportKeyHoneypot     = "honeypot"
@@ -108,17 +109,8 @@ func listExportKeys() []string {
 	return keys
 }
 
-// csvSafe は CSV インジェクション対策（= + - @ 先頭に ' を前置）
-func csvSafe(s string) string {
-	if len(s) == 0 {
-		return s
-	}
-	switch s[0] {
-	case '=', '+', '-', '@':
-		return "'" + s
-	}
-	return s
-}
+// csvSafe は CSV インジェクション対策（= + - @ 先頭に ' を前置）。本体は internal/csvsafe。
+func csvSafe(s string) string { return csvsafe.Cell(s) }
 
 // exportCardIDByKey は export キー → カード ID の対応。
 // 空文字は vendor_staff 必須（all / 一括持ち出し系）。

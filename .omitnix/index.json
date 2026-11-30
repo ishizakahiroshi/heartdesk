@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "ed5b2b5be69b174eb68232ab86f709b8b3f267e1",
+    "commit": "82efb3a99a1abc7883390501f43a7bcacf20abb1",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 443,
-    "analyzed": 388,
+    "discovered": 448,
+    "analyzed": 393,
     "unresolved": 21,
     "unknown": 3,
     "unclaimed": 31,
@@ -1840,6 +1840,35 @@
     },
     {
       "path": "core/monitor/audit_anomaly.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/audit_csv_export_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -5891,6 +5920,35 @@
       "unresolved": []
     },
     {
+      "path": "internal/audit/log_ip_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "internal/auditdb/auditdb.go",
       "adapter": "go",
       "status": "unresolved",
@@ -5931,6 +5989,35 @@
           "detail": "assembled at run time: SELECT id, agent_id, tenant_id, ts, event_type, user, ip_address, resu..."
         }
       ]
+    },
+    {
+      "path": "internal/auth/audit_csv_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
     },
     {
       "path": "internal/auth/challenge.go",
@@ -7296,6 +7383,35 @@
       "unresolved": []
     },
     {
+      "path": "internal/clientip/clientip.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "value",
+          "value": "Package clientip はリクエストの送り元 IP を、信頼するプロキシの判定を通して決める。"
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "internal/command/command.go",
       "adapter": "go",
       "status": "analyzed",
@@ -7680,6 +7796,35 @@
         "summary": {
           "state": "none_observed",
           "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/csvsafe/csvsafe.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "value",
+          "value": "Package csvsafe は、CSV の書き出しで共通に使う数式インジェクション対策と BOM を持つ。"
         },
         "authentication": {
           "state": "not_configured"

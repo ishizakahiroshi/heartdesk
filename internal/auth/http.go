@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"html/template"
@@ -791,6 +790,11 @@ func (h *HTTPHandler) AdminAuditLog(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if strings.EqualFold(strings.TrimSpace(q.Get("export")), "csv") {
+		if err != nil {
+			// 読めなかった分を空の正常な CSV に見せない。
+			http.Error(w, "500 Internal Server Error: 監査ログの読み込みに失敗しました", http.StatusInternalServerError)
+			return
+		}
 		h.exportAuditCSV(w, rows)
 		return
 	}
@@ -804,23 +808,10 @@ func (h *HTTPHandler) AdminAuditLog(w http.ResponseWriter, r *http.Request) {
 func (h *HTTPHandler) exportAuditCSV(w http.ResponseWriter, rows []audit.Event) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="audit_log.csv"`)
-	cw := csv.NewWriter(w)
-	_ = cw.Write([]string{"time", "event", "user", "role", "ip", "method", "path", "query", "result", "message"})
-	for _, rec := range rows {
-		_ = cw.Write([]string{
-			rec.Time,
-			rec.Event,
-			rec.User,
-			rec.Role,
-			rec.IP,
-			rec.Method,
-			rec.Path,
-			rec.Query,
-			rec.Result,
-			rec.Message,
-		})
+	// Monitor の監査 CSV と同じ書き出し（BOM と数式インジェクション対策）を使う。
+	if err := audit.WriteCSV(w, rows); err != nil {
+		log.Printf("auth: audit CSV write error: %v", err)
 	}
-	cw.Flush()
 }
 
 func parseAuditLimit(raw string) int {

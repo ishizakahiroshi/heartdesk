@@ -2,7 +2,6 @@ package monitor
 
 import (
 	"bytes"
-	"encoding/csv"
 	"fmt"
 	"html/template"
 	"log"
@@ -89,24 +88,10 @@ func parseMonitorAuditTime(raw string) *time.Time {
 func writeAuditCSV(w http.ResponseWriter, rows []audit.Event) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="audit_log.csv"`)
-	cw := csv.NewWriter(w)
-	_ = cw.Write([]string{"time", "event", "user", "role", "ip", "method", "path", "query", "result", "message"})
-	for _, rec := range rows {
-		// 監査 CSV も他 export 同様に数式インジェクション対策する。
-		_ = cw.Write([]string{
-			csvSafe(rec.Time),
-			csvSafe(rec.Event),
-			csvSafe(rec.User),
-			csvSafe(rec.Role),
-			csvSafe(rec.IP),
-			csvSafe(rec.Method),
-			csvSafe(rec.Path),
-			csvSafe(rec.Query),
-			csvSafe(rec.Result),
-			csvSafe(rec.Message),
-		})
+	// 監査 CSV も他 export 同様に BOM を付け、数式インジェクション対策する（audit.WriteCSV）。
+	if err := audit.WriteCSV(w, rows); err != nil {
+		log.Printf("ERROR: monitor: audit CSV write error: %v", err)
 	}
-	cw.Flush()
 }
 
 // ServeHTTP は Monitor パス配下のリクエストをディスパッチする (http.Handler 実装)
@@ -138,6 +123,11 @@ func (h *Handler) renderAuditLog(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if strings.EqualFold(strings.TrimSpace(q.Get("audit_export")), "csv") {
+		if err != nil {
+			// 読めなかった分を空の正常な CSV に見せない。
+			http.Error(w, "500 Internal Server Error: 監査ログの読み込みに失敗しました", http.StatusInternalServerError)
+			return
+		}
 		writeAuditCSV(w, rows)
 		return
 	}
