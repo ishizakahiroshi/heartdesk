@@ -176,12 +176,9 @@ func saveAlertRulesFile(cfg *config.AppConfig, f AlertRulesFile) error {
 		return err
 	}
 	// smtp_pass（平文のパスワード）を含むので、所有者だけが読み書きできる権限にする。
-	// WriteFile の権限指定は新規作成時にしか効かないため、既存の 0644 のファイルは Chmod で締め直す。
-	path := alertRulesPath(cfg)
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(path, 0o600)
+	// 書きかけで壊すと scheduler の評価が止まり smtp の設定も読めなくなるため、
+	// 一時ファイルに書いて Sync してから置き換える（置き換えたファイルは 0600）。
+	return alerts.WriteFileAtomic(alertRulesPath(cfg), data, 0o600)
 }
 
 // loadAlertRulesFileForUpdate は保存前に既存の alert_rules.json を読む（書き込みロック済みで呼ぶこと）。

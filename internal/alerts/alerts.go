@@ -14,6 +14,7 @@ package alerts
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -172,6 +173,12 @@ func Run(cfg *config.AppConfig) ([]string, error) {
 		return nil, fmt.Errorf("load alert rules: %w", err)
 	}
 	state, err := loadAlertState(statePath(cfg))
+	if errors.Is(err, errAlertStateCorrupt) {
+		// 書きかけで壊れた state のまま止まり続けないよう、退避して空の状態から続ける。
+		// （rules のほうは smtp を失わないよう、壊れていたら従来どおりエラーで止める。）
+		state = recoverCorruptAlertState(statePath(cfg), err)
+		err = nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("load alert state: %w", err)
 	}
@@ -240,10 +247,60 @@ func loadAlertState(path string) (*AlertState, error) {
 	var st AlertState
 	if err := json.Unmarshal(data, &st); err != nil {
 		log.Printf("alerts: state unmarshal error: %v", err)
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errAlertStateCorrupt, err)
 	}
 	st.ensureMaps()
 	return &st, nil
+}
+
+// errAlertStateCorrupt は state ファイルを JSON として読めなかったことを表す。
+var errAlertStateCorrupt = errors.New("alert state file is corrupt")
+
+// recoverCorruptAlertState は壊れた state ファイルを <path>.corrupt-<時刻> へ退避し、空の state を返す。
+// 退避できなかったときも空の state で続ける（次の保存で上書きされる）。
+func recoverCorruptAlertState(path string, cause error) *AlertState {
+	aside := path + ".corrupt-" + time.Now().Format("20060102-150405")
+	if err := os.Rename(path, aside); err != nil {
+		log.Printf("alerts: state file is corrupt (%v); could not move it aside: %v; continuing with an empty state", cause, err)
+	} else {
+		log.Printf("alerts: state file is corrupt (%v); moved to %s and continuing with an empty state", cause, aside)
+	}
+	return newAlertState()
+}
+
+// WriteFileAtomic は path と同じディレクトリの一時ファイルに書き、Sync してから rename で置き換える。
+// 書いている途中で落ちても・ディスクが一杯でも、元のファイルを途中までの内容で壊さない。
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	fail := func(err error) error {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Chmod(tmpName, perm); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 // newAlertState は初期化済みの空 state を返す。
@@ -283,7 +340,8 @@ func saveAlertState(path string, st *AlertState) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	// 書きかけで壊すと以後の評価が毎回止まるため、一時ファイルを経由して置き換える。
+	return WriteFileAtomic(path, data, 0o644)
 }
 
 // shouldAlert は cooldown + sustainSec を考慮して発報すべきか判定する。

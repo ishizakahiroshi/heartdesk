@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "351a185b472b3af3af3e6087b3fc1c0fc322bba7",
+    "commit": "621457e1f56091f78e0673fc00f063f0eff1e606",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 449,
-    "analyzed": 394,
+    "discovered": 451,
+    "analyzed": 396,
     "unresolved": 21,
     "unknown": 3,
     "unclaimed": 31,
@@ -5891,6 +5891,35 @@
       "unresolved": []
     },
     {
+      "path": "internal/alerts/resource_rewrite_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "internal/audit/log.go",
       "adapter": "go",
       "status": "analyzed",
@@ -9240,6 +9269,35 @@
     },
     {
       "path": "internal/scheduler/daemon/extract_inode_other.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/scheduler/daemon/extract_offset_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
