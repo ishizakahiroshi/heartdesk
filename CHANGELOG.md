@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- `app.CSVSafe` (and every CSV export that uses the same rule) now also prefixes
+  `'` to values that start with a tab or a carriage return, in addition to `=`,
+  `+`, `-` and `@`. Spreadsheet programs can skip those characters and read the
+  rest as a formula. Embedding applications that call `app.CSVSafe` get the same
+  change in their CSV output.
+
 ## [0.3.7] - 2026-10-30
 
 ### Added

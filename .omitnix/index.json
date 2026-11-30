@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "0a0bcc471c86a2029243cc154260e5fbe5cca8ef",
+    "commit": "c7740876f4a02b5d97ed13b6b014bd90995461b0",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 464,
-    "analyzed": 409,
+    "discovered": 465,
+    "analyzed": 410,
     "unresolved": 21,
     "unknown": 3,
     "unclaimed": 31,
@@ -8234,6 +8234,35 @@
         "summary": {
           "state": "value",
           "value": "Package csvsafe は、CSV の書き出しで共通に使う数式インジェクション対策と BOM を持つ。"
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/csvsafe/csvsafe_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
         },
         "authentication": {
           "state": "not_configured"

@@ -112,7 +112,7 @@ func listExportKeys() []string {
 	return keys
 }
 
-// csvSafe は CSV インジェクション対策（= + - @ 先頭に ' を前置）。本体は internal/csvsafe。
+// csvSafe は CSV インジェクション対策（= + - @ とタブ・CR の先頭に ' を前置）。本体は internal/csvsafe。
 func csvSafe(s string) string { return csvsafe.Cell(s) }
 
 // exportCardIDByKey は export キー → カード ID の対応。
