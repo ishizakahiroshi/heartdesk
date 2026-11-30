@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "fb68ba1513b091e1132db02729a297f5b757aca8",
+    "commit": "5300f5a7104871a1111c30395cdfe092c51e2a39",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 462,
-    "analyzed": 407,
+    "discovered": 463,
+    "analyzed": 408,
     "unresolved": 21,
     "unknown": 3,
     "unclaimed": 31,
@@ -7036,6 +7036,35 @@
     },
     {
       "path": "internal/auth/store.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/auth/store_mutate_badrow_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {

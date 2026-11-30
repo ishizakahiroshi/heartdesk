@@ -507,9 +507,16 @@ func (s *UserStore) mutate(fn func(map[string]User) error) error {
 	return nil
 }
 
+// loadUsersNoLock は mutate が書き戻す元を読む。書き戻しは users.toml 全体を置き換えるので、
+// 1 行でも検証に失敗したとき・存在しない以外の理由で読めないときはエラーを返し、
+// 書き込みを止める（手で足した行・直した行を消したり古い内容へ戻したりしない）。
+// ホットパスからの mutate でも fatal は禁止（エラーを返すだけ）。
 func (s *UserStore) loadUsersNoLock() (map[string]User, error) {
 	raw, err := os.ReadFile(s.path)
 	if err != nil {
+		if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("users.toml を読めないため更新を中止しました: %w", err)
+		}
 		if len(s.users) > 0 {
 			return cloneUsers(s.users), nil
 		}
@@ -527,13 +534,8 @@ func (s *UserStore) loadUsersNoLock() (map[string]User, error) {
 		}
 		u, err := validateAndConvertRaw(row)
 		if err != nil {
-			// ホットパスからの mutate でも fatal は禁止。
-			// 既存キャッシュにあれば温存し、無ければ単にスキップ。
-			log.Printf("auth: users.toml の行をスキップ user=%q err=%v", key, err)
-			if cached, ok := s.users[key]; ok {
-				out[key] = cached
-			}
-			continue
+			log.Printf("auth: users.toml に検証できない行があるため更新を中止 user=%q err=%v", key, err)
+			return nil, err
 		}
 		out[key] = u
 	}
