@@ -62,7 +62,13 @@ func TestActionAuthzGaps(t *testing.T) {
 	newSession := func(t *testing.T, username, role, tenant string) auth.Session {
 		t.Helper()
 		if _, ok := auth.DefaultStore().GetUser(username); !ok {
-			if err := auth.DefaultStore().AddUser(username, username, role, "synthetic-password"); err != nil {
+			// tenants.toml is in use, so tenant users need a registered tenant that tenants.toml lists.
+			// The session tenant below is set directly and does not depend on this registration.
+			registered := ""
+			if role != "vendor_staff" {
+				registered = "beta"
+			}
+			if err := auth.DefaultStore().AddUserWithTenant(username, username, role, "synthetic-password", registered); err != nil {
 				t.Fatal(err)
 			}
 		}

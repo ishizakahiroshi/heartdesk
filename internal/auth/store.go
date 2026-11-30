@@ -145,12 +145,14 @@ func (s *UserStore) GetUser(username string) (User, bool) {
 }
 
 // AddUser は新規ユーザーを追加する（所属テナントなし）。
+// tenants.toml を使う構成では、テナントの利用者（tenant_admin / tenant_user）は作れない（AddUserWithTenant を使う）。
 func (s *UserStore) AddUser(username, name, role, password string) error {
 	return s.AddUserWithTenant(username, name, role, password, "")
 }
 
 // AddUserWithTenant は所属テナント（users.toml の tenant_id）付きで新規ユーザーを追加する。
-// tenants.toml を使う構成でロールと所属テナントの組み合わせを確かめるのは、呼び出し元（CheckUserTenantForRole）。
+// tenants.toml を使う構成では、起動時の検証（ValidateAll）と同じ規則でロールと所属テナントの組み合わせを確かめ、
+// 合わなければ何も書かずに断る（次の起動を止める users.toml を作らない）。
 func (s *UserStore) AddUserWithTenant(username, name, role, password, tenantID string) error {
 	key := strings.TrimSpace(strings.ToLower(username))
 	if key == "" || strings.TrimSpace(password) == "" {
@@ -162,6 +164,9 @@ func (s *UserStore) AddUserWithTenant(username, name, role, password, tenantID s
 	}
 	tenant, err := normalizeUserTenantID(tenantID)
 	if err != nil {
+		return err
+	}
+	if err := CheckUserTenantForRole(role, tenant); err != nil {
 		return err
 	}
 	if strings.TrimSpace(name) == "" {

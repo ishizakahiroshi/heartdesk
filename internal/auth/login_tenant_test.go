@@ -279,6 +279,40 @@ func TestCheckUserTenantForRole(t *testing.T) {
 	}
 }
 
+// Q02: 公開の AddUser / AddUserWithTenant も、tenants.toml を使う構成では、次の起動を止める利用者を書かない。
+func TestAddUserRefusesTenantRoleWithoutValidTenant(t *testing.T) {
+	useLoginTenants(t, syntheticTenants())
+	path := filepath.Join(t.TempDir(), "users.toml")
+	s := &UserStore{path: path, users: map[string]User{}}
+	if err := s.AddUser("alice", "Synthetic", string(RoleTenantUser), "synthetic-pass-1"); err == nil {
+		t.Fatal("AddUser wrote a tenant_user without tenant_id while tenants.toml is in use")
+	}
+	if err := s.AddUserWithTenant("bob", "Synthetic", string(RoleTenantAdmin), "synthetic-pass-1", "gamma"); err == nil {
+		t.Fatal("AddUserWithTenant wrote a tenant that is not in tenants.toml")
+	}
+	if _, err := os.Stat(path); err == nil {
+		s.loadedAt = time.Time{}
+		if err := s.ValidateAll(); err != nil {
+			t.Fatalf("refused writes still left a users.toml that stops the next start-up: %v", err)
+		}
+	}
+	if err := s.AddUser("vendor", "Synthetic", string(RoleVendorStaff), "synthetic-pass-1"); err != nil {
+		t.Fatalf("vendor_staff needs no tenant: %v", err)
+	}
+	if err := s.AddUserWithTenant("carol", "Synthetic", string(RoleTenantUser), "synthetic-pass-1", "alpha"); err != nil {
+		t.Fatalf("valid tenant rejected: %v", err)
+	}
+	s.loadedAt = time.Time{}
+	if err := s.ValidateAll(); err != nil {
+		t.Fatalf("users.toml written by AddUser fails the start-up check: %v", err)
+	}
+
+	useLoginTenants(t, nil)
+	if err := s.AddUser("dave", "Synthetic", string(RoleTenantUser), "synthetic-pass-1"); err != nil {
+		t.Fatalf("without tenants.toml, AddUser keeps working for tenant users: %v", err)
+	}
+}
+
 // Q02: AddUserWithTenant は tenant_id を users.toml に残す。
 func TestAddUserWithTenant(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "users.toml")

@@ -14,6 +14,10 @@ All notable changes to this project are documented in this file.
   (password, TOTP and Nextcloud logins). Without `tenants.toml` nothing changes.
   User management asks for the tenant when it creates a tenant user or changes
   a role to one. Existing sessions keep their tenant until the next login.
+  Embedding applications: when `tenants.toml` is in use, `UserStore.AddUser`
+  now refuses `tenant_admin` and `tenant_user` with an error and writes
+  nothing. Use `UserStore.AddUserWithTenant` with a tenant listed in
+  `tenants.toml` for these roles.
 - Agent layer action denies are also looked up under the session tenant.
 
 - `app.CSVSafe` (and every CSV export that uses the same rule) now also prefixes
