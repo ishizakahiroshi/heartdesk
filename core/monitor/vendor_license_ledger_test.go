@@ -278,3 +278,38 @@ func TestVendorLicenseOfflineGenerateRecordsOnSQLiteLedger(t *testing.T) {
 		t.Fatalf("GetByJTI: %v, %v", got, err)
 	}
 }
+
+// オフライン発行も agent_id をオンライン発行と同じ厳格な形で確かめ、
+// 形の悪い agent_id では台帳の行も tenants の行も作らず、ファイルも返さない。
+func TestVendorLicenseOfflineGenerateRejectsMalformedAgentID(t *testing.T) {
+	db, err := vendorsvc.OpenDB(filepath.Join(t.TempDir(), "vendor.db"))
+	if err != nil {
+		t.Fatalf("OpenDB: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	lst := store.NewLedgerStore(db)
+	SetAgentReportStores(&store.Stores{Ledger: lst})
+	t.Cleanup(func() { SetAgentReportStores(nil) })
+
+	h := &Handler{appCfg: offlineSigningConfig(t)}
+	for _, id := range []string{"solo", "Bad Agent/../x", "-lead", "Alpha-host-1", "alpha-host/1", "alpha-../x"} {
+		rec := httptest.NewRecorder()
+		h.actionVendorLicenseOfflineGenerate(rec, vendorStaffForm(t, url.Values{"agent_id": {id}}))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("agent_id %q: status = %d, want 400 (body %q)", id, rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), `"data"`) {
+			t.Fatalf("agent_id %q: license file returned for a malformed agent_id", id)
+		}
+	}
+	var ledgerRows, tenantRows int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM license_ledger`).Scan(&ledgerRows); err != nil {
+		t.Fatalf("count license_ledger: %v", err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM tenants`).Scan(&tenantRows); err != nil {
+		t.Fatalf("count tenants: %v", err)
+	}
+	if ledgerRows != 0 || tenantRows != 0 {
+		t.Fatalf("ledger rows = %d, tenant rows = %d, want 0 and 0", ledgerRows, tenantRows)
+	}
+}

@@ -121,6 +121,11 @@ func (h *Handler) actionVendorLicenseOfflineGenerate(w http.ResponseWriter, r *h
 		writeActionError(w, "agent_id が指定されていません", http.StatusBadRequest)
 		return
 	}
+	// オンライン発行と同じ形で確かめる。形の悪い agent_id から台帳・tenants の行やファイル名を作らない。
+	if !isValidAgentID(agentID) {
+		writeActionError(w, "不正な agent_id 形式（<tenant_id>-<name> が必要）", http.StatusBadRequest)
+		return
+	}
 	expiryDays, _ := strconv.Atoi(r.FormValue("expiry_days"))
 	if expiryDays <= 0 {
 		expiryDays = 365
@@ -160,10 +165,7 @@ func (h *Handler) actionVendorLicenseOfflineGenerate(w http.ResponseWriter, r *h
 		return
 	}
 
-	tenantID := agentID
-	if idx := strings.Index(agentID, "-"); idx > 0 {
-		tenantID = agentID[:idx]
-	}
+	tenantID := agentID[:strings.Index(agentID, "-")]
 	actor := "unknown"
 	if u := middleware.GetUser(r.Context()); u != "" {
 		actor = u

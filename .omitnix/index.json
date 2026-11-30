@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "e1d4be7135781e8a4c3ec44d07c985a0b4cc9e72",
+    "commit": "0a0bcc471c86a2029243cc154260e5fbe5cca8ef",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -5025,8 +5025,11 @@
           "state": "not_configured"
         },
         "reads": {
-          "state": "none_observed",
-          "value": []
+          "state": "value",
+          "value": [
+            "license_ledger",
+            "tenants"
+          ]
         },
         "writes": {
           "state": "none_observed",
@@ -13338,6 +13341,7 @@
     {
       "name": "license_ledger",
       "read_by": [
+        "core/monitor/vendor_license_ledger_test.go",
         "internal/vendorsvc/store/ledger_migrate.go",
         "internal/vendorsvc/store/sqlite_ledger.go"
       ],
@@ -13388,6 +13392,7 @@
     {
       "name": "tenants",
       "read_by": [
+        "core/monitor/vendor_license_ledger_test.go",
         "internal/scheduler/daemon/purge_archived_tenants_test.go",
         "internal/vendorsvc/store/sqlite_tenants.go"
       ],
