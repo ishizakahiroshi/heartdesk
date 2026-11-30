@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "44a3e156d953509f47e9971021e3f3c1d21f3686",
+    "commit": "f60f1fe54a3160105c0ec5316c753f15579438b8",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 460,
-    "analyzed": 405,
+    "discovered": 461,
+    "analyzed": 406,
     "unresolved": 21,
     "unknown": 3,
     "unclaimed": 31,
@@ -3611,6 +3611,35 @@
     },
     {
       "path": "core/monitor/nc4xx.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/nc4xx_local_read_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {

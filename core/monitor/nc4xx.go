@@ -25,6 +25,40 @@ type NC4xxRecord struct {
 	Method string `json:"method"`
 }
 
+// nc4xxFileRecord は data/json/nc4xx/nc4xx_YYYYMM.jsonl の 1 行を読むための型。
+// 書き手（scheduler の extract）は status を JSON の数値で書く。NC4xxRecord は応答の型
+// （status は文字列）なので、読み取りにはこちらを使う。
+type nc4xxFileRecord struct {
+	Ts     string      `json:"ts"`
+	IP     string      `json:"ip"`
+	Status nc4xxStatus `json:"status"`
+	Path   string      `json:"path"`
+	Query  string      `json:"query"`
+	Method string      `json:"method"`
+	UA     string      `json:"ua"`
+}
+
+// nc4xxStatus は status を数値（404）でも文字列（"404"）でも受け、文字列で持つ。
+type nc4xxStatus string
+
+func (s *nc4xxStatus) UnmarshalJSON(b []byte) error {
+	var v interface{}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	switch t := v.(type) {
+	case float64:
+		*s = nc4xxStatus(strconv.Itoa(int(t)))
+	case string:
+		*s = nc4xxStatus(t)
+	case nil:
+		*s = ""
+	default:
+		return fmt.Errorf("nc4xx status: unexpected JSON type %T", v)
+	}
+	return nil
+}
+
 // NC4xxResponse は /api/monitor/nc4xx_access のレスポンス
 type NC4xxResponse struct {
 	Records  []NC4xxRecord     `json:"records"`
@@ -55,21 +89,29 @@ func GetNC4xxAccess(days, limit int, agentID ...string) NC4xxResponse {
 	}
 	now := time.Now()
 
-	// 今月 + 先月
+	// 今月 + 先月（書き手と同じくプロセスの時間帯の月。月の 1 日から数える）
 	var files []string
-	for i := 0; i <= 1; i++ {
-		ym := now.AddDate(0, -i, 0).Format("200601")
+	for _, ym := range monthKeysBack(now, 2) {
 		f := fmt.Sprintf("%s/nc4xx_%s.jsonl", nc4xxLogDirPath(), ym)
 		if _, err := os.Stat(f); err == nil {
 			files = append(files, f)
 		}
 	}
 
-	records := make([]NC4xxRecord, 0)
-	for _, file := range files {
-		if len(records) >= limit {
-			break
+	// ファイルは古い行から並ぶので、途中で打ち切らずに期間内の行を全部見て、
+	// 新しい順に limit 件を残す。メモリは 2*limit 件ごとに切り詰めて抑える。
+	type nc4xxRow struct {
+		unix int64
+		rec  NC4xxRecord
+	}
+	rows := make([]nc4xxRow, 0, limit)
+	keepNewest := func() {
+		sort.SliceStable(rows, func(i, j int) bool { return rows[i].unix > rows[j].unix })
+		if len(rows) > limit {
+			rows = rows[:limit]
 		}
+	}
+	for _, file := range files {
 		f, err := os.Open(file)
 		if err != nil {
 			continue
@@ -107,27 +149,26 @@ func GetNC4xxAccess(days, limit int, agentID ...string) NC4xxResponse {
 			method, _ := raw["method"].(string)
 			// タイムスタンプを JST 表示形式に変換
 			tsDisplay := heartdesk.FormatDatetime(ts.In(heartdesk.JST()))
-			records = append(records, NC4xxRecord{
+			rows = append(rows, nc4xxRow{unix: ts.Unix(), rec: NC4xxRecord{
 				Ts:     tsDisplay,
 				IP:     ip,
 				Status: status,
 				Path:   path,
 				Query:  query,
 				Method: method,
-			})
-			if len(records) >= limit {
-				break
+			}})
+			if len(rows) >= 2*limit {
+				keepNewest()
 			}
 		}
 		f.Close()
 	}
 
-	// 新しい順にソート
-	sort.Slice(records, func(i, j int) bool {
-		return records[i].Ts > records[j].Ts
-	})
-	if len(records) > limit {
-		records = records[:limit]
+	// 新しい順に limit 件
+	keepNewest()
+	records := make([]NC4xxRecord, 0, len(rows))
+	for _, row := range rows {
+		records = append(records, row.rec)
 	}
 
 	// days_span: 直近レコードと最古レコードのUNIX差（Tsは表示形式なので期間を days で近似）
