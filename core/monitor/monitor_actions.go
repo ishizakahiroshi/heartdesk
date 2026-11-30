@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"mime"
@@ -416,7 +417,11 @@ func (h *Handler) actionUpdatePassword(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "確認用パスワードが一致しません", http.StatusBadRequest)
 		return
 	}
-	if _, err := auth.DefaultStore().Authenticate(username, current); err != nil {
+	if err := auth.VerifyCurrentPassword(username, current, auth.ClientIP(r)); err != nil {
+		if errors.Is(err, auth.ErrCurrentPasswordLocked) {
+			writeActionError(w, auth.CurrentPasswordLockedMessage, http.StatusTooManyRequests)
+			return
+		}
 		writeActionError(w, "現在のパスワードが正しくありません", http.StatusBadRequest)
 		return
 	}
@@ -446,7 +451,11 @@ func (h *Handler) actionTOTPGenerate(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "秘密鍵の生成に失敗しました", http.StatusInternalServerError)
 		return
 	}
-	auth.DefaultTOTPManager().SetSecret(username, secret, false)
+	// 2FA が有効なあいだは作り直さない（有効な 2FA を黙って外さない）。
+	if !auth.DefaultTOTPManager().SetSecretIfNotEnabled(username, secret) {
+		writeActionError(w, auth.TOTPRegenerateWhileEnabledMessage, http.StatusConflict)
+		return
+	}
 	uri := auth.TOTPProvisioningURI("", username, secret)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{

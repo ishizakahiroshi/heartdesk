@@ -2,6 +2,7 @@ package auth
 
 import (
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"html/template"
 	"log"
@@ -229,16 +230,7 @@ func (h *HTTPHandler) loginPostCredential(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	if DefaultTOTPManager().IsEnabled(user.Username) {
-		challenge, err := DefaultLoginChallengeManager().Create(user, next, ClientIP(r), r.UserAgent())
-		if err != nil {
-			log.Printf("auth: challenge create failed: %v", err)
-			audit.LogRequest(r, "LOGIN_FAILED", user.Username, user.Role, "fail", "challenge_create_failed", nil)
-			h.renderLogin(w, r, "ログイン処理に失敗しました。", "")
-			return
-		}
-		setChallengeCookie(w, r, challenge.ID)
-		h.renderLoginWithChallenge(w, r, challenge, "", "認証アプリの6桁コードを入力してください。")
+	if h.beginTOTPChallengeIfEnabled(w, r, user, next) {
 		return
 	}
 
@@ -262,6 +254,24 @@ func (h *HTTPHandler) loginPostCredential(w http.ResponseWriter, r *http.Request
 	log.Printf("auth: login success user=%s ip=%s", user.Username, ip)
 	AppendLoginLog(LoginLogEntry{Result: "success", User: user.Username, IP: ip, UA: r.UserAgent()})
 	audit.LogRequest(r, "LOGIN", user.Username, user.Role, "success", "password_login_success", nil)
+}
+
+// beginTOTPChallengeIfEnabled は、利用者が 2FA を有効にしていれば TOTP の入力画面へ回して true を返す。
+// パスワードの経路と Nextcloud の経路の両方から呼ぶ（どちらの経路でも第 2 要素を通す）。
+func (h *HTTPHandler) beginTOTPChallengeIfEnabled(w http.ResponseWriter, r *http.Request, user User, next string) bool {
+	if !DefaultTOTPManager().IsEnabled(user.Username) {
+		return false
+	}
+	challenge, err := DefaultLoginChallengeManager().Create(user, next, ClientIP(r), r.UserAgent())
+	if err != nil {
+		log.Printf("auth: challenge create failed: %v", err)
+		audit.LogRequest(r, "LOGIN_FAILED", user.Username, user.Role, "fail", "challenge_create_failed", nil)
+		h.renderLogin(w, r, "ログイン処理に失敗しました。", "")
+		return true
+	}
+	setChallengeCookie(w, r, challenge.ID)
+	h.renderLoginWithChallenge(w, r, challenge, "", "認証アプリの6桁コードを入力してください。")
+	return true
 }
 
 func (h *HTTPHandler) loginPostTOTP(w http.ResponseWriter, r *http.Request) {
@@ -485,7 +495,11 @@ func (h *HTTPHandler) SettingsPassword(w http.ResponseWriter, r *http.Request) {
 			h.renderPasswordPage(w, r, sess, "", "確認用パスワードが一致しません。")
 			return
 		}
-		if _, err := DefaultStore().Authenticate(sess.Username, current); err != nil {
+		if err := VerifyCurrentPassword(sess.Username, current, ClientIP(r)); err != nil {
+			if errors.Is(err, ErrCurrentPasswordLocked) {
+				h.renderPasswordPage(w, r, sess, "", CurrentPasswordLockedMessage)
+				return
+			}
 			h.renderPasswordPage(w, r, sess, "", "現在のパスワードが正しくありません。")
 			return
 		}
@@ -501,6 +515,32 @@ func (h *HTTPHandler) SettingsPassword(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "405 Method Not Allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// ErrCurrentPasswordLocked は、現在のパスワードの照合が失敗の回数の上限に達して止まっていることを表す。
+var ErrCurrentPasswordLocked = errors.New("auth: current password check is locked")
+
+// CurrentPasswordLockedMessage は、照合が止まっているときに利用者へ出す文言。
+const CurrentPasswordLockedMessage = "失敗の回数が上限に達しました。しばらくしてから再度お試しください。"
+
+// VerifyCurrentPassword はパスワード変更の前に「現在のパスワード」を照合する。
+// ログインと同じ lockout を使い、ロック中は照合せずに ErrCurrentPasswordLocked を返す。
+// 照合の失敗は lockout に数え、成功したら数をリセットする（ログインの成功と同じ扱い）。
+func VerifyCurrentPassword(username, current, ip string) error {
+	now := time.Now()
+	lockout := DefaultLockoutManager()
+	if lockout.IsLocked(username, ip, now) {
+		log.Printf("auth: current password check blocked (lockout) user=%s ip=%s", username, ip)
+		return ErrCurrentPasswordLocked
+	}
+	if _, err := DefaultStore().Authenticate(username, current); err != nil {
+		if locked, _ := lockout.RegisterFailure(username, ip, now); locked {
+			log.Printf("auth: current password check locked user=%s ip=%s", username, ip)
+		}
+		return err
+	}
+	lockout.RegisterSuccess(username, ip)
+	return nil
 }
 
 func (h *HTTPHandler) renderPasswordPage(w http.ResponseWriter, r *http.Request, sess Session, msg, errMsg string) {
@@ -524,6 +564,9 @@ func (h *HTTPHandler) renderPasswordPage(w http.ResponseWriter, r *http.Request,
 		http.Error(w, "500 Internal Server Error", http.StatusInternalServerError)
 	}
 }
+
+// TOTPRegenerateWhileEnabledMessage は、2FA が有効なあいだに秘密鍵の生成を求められたときの文言。
+const TOTPRegenerateWhileEnabledMessage = "2FAが有効なあいだは秘密鍵を作り直せません。作り直すときは、先に2FAを無効化してください。"
 
 // Settings2FA はログインユーザーの2FA設定画面。
 func (h *HTTPHandler) Settings2FA(w http.ResponseWriter, r *http.Request) {
@@ -553,7 +596,10 @@ func (h *HTTPHandler) Settings2FA(w http.ResponseWriter, r *http.Request) {
 				h.render2FASettingsPage(w, r, sess, "", "2FA秘密鍵の生成に失敗しました。")
 				return
 			}
-			mgr.SetSecret(sess.Username, secret, false)
+			if !mgr.SetSecretIfNotEnabled(sess.Username, secret) {
+				h.render2FASettingsPage(w, r, sess, "", TOTPRegenerateWhileEnabledMessage)
+				return
+			}
 			audit.LogRequest(r, "SETTINGS_CHANGE", sess.Username, sess.Role, "success", "totp_secret_generated", nil)
 			h.render2FASettingsPage(w, r, sess, "秘密鍵を生成しました。コード確認後に有効化してください。", "")
 			return
@@ -597,6 +643,11 @@ func (h *HTTPHandler) render2FASettingsPage(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		secret = ""
 		enabled = false
+	}
+	// 有効化した後の秘密鍵は画面に出さない（出すのは、生成して有効化するまでのあいだだけ）。
+	// セッションを得ただけの人に、第 2 要素の鍵を渡さないため。
+	if enabled {
+		secret = ""
 	}
 	provisioningURI := ""
 	if secret != "" {
