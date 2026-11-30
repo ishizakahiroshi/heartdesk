@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "c0a0915327e4d5a5ee6c023bbc07dd92a7ee4749",
+    "commit": "86df8e14ed9295e1552c0a597a04b90d143bfdf9",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 471,
-    "analyzed": 416,
+    "discovered": 472,
+    "analyzed": 417,
     "unresolved": 21,
     "unknown": 3,
     "unclaimed": 31,
@@ -7445,6 +7445,35 @@
     },
     {
       "path": "internal/auth/trusted_proxy_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/auth/twofa_disable_race_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {

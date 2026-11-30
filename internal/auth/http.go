@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -574,6 +575,51 @@ const TOTPDisableCodeInvalidMessage = "認証コードが正しくありませ�
 // TOTPNotEnabledMessage は、2FA が有効でないときの文言。
 const TOTPNotEnabledMessage = "2FAは有効ではありません。"
 
+// totpDisableBeforeVerifyHook はテスト用。照合の直前に呼ぶ（本番では nil）。
+var totpDisableBeforeVerifyHook func()
+
+// totpDisableLocks は、2FA を切る操作の「ロック中か」「照合」「失敗を数える」を、利用者ごとに
+// 1 つずつ順に行うための鍵。同じ利用者への要求が重なっても、前の要求の失敗が数えられてから
+// 次の要求がロック中かを見る。鍵は使っている間だけ表に置き、使い終わったら消す（表は増え続けない）。
+var totpDisableLocks = newUserLocks()
+
+type userLocks struct {
+	mu    sync.Mutex
+	locks map[string]*userLock
+}
+
+type userLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func newUserLocks() *userLocks {
+	return &userLocks{locks: map[string]*userLock{}}
+}
+
+// lock は username の鍵を取り、外す関数を返す。
+func (l *userLocks) lock(username string) func() {
+	key := strings.TrimSpace(strings.ToLower(username))
+	l.mu.Lock()
+	ul, ok := l.locks[key]
+	if !ok {
+		ul = &userLock{}
+		l.locks[key] = ul
+	}
+	ul.refs++
+	l.mu.Unlock()
+	ul.mu.Lock()
+	return func() {
+		ul.mu.Unlock()
+		l.mu.Lock()
+		ul.refs--
+		if ul.refs == 0 {
+			delete(l.locks, key)
+		}
+		l.mu.Unlock()
+	}
+}
+
 // DisableTOTPWithCode は、認証アプリのいまの 6 桁のコードが合ったときだけ 2FA を無効にする。
 // セッションを得ただけの人が 2FA を外せないようにするため。ログインと同じ lockout を使い、
 // ロック中は照合せずに ErrTOTPDisableLocked を返す。照合の失敗は lockout に数える。
@@ -583,11 +629,16 @@ func DisableTOTPWithCode(username, code, ip string) error {
 	if !mgr.IsEnabled(username) {
 		return ErrTOTPNotEnabled
 	}
+	unlock := totpDisableLocks.lock(username)
+	defer unlock()
 	now := time.Now()
 	lockout := DefaultLockoutManager()
 	if lockout.IsLocked(username, ip, now) {
 		log.Printf("auth: totp disable blocked (lockout) user=%s ip=%s", username, ip)
 		return ErrTOTPDisableLocked
+	}
+	if totpDisableBeforeVerifyHook != nil {
+		totpDisableBeforeVerifyHook()
 	}
 	if !mgr.DisableAfterVerify(username, strings.TrimSpace(code), now) {
 		if locked, _ := lockout.RegisterFailure(username, ip, now); locked {
