@@ -424,6 +424,35 @@ func (m *TOTPManager) Disable(username string) {
 	}
 }
 
+// DisableAfterVerify は、有効な 2FA を、いまの TOTP コードが合ったときだけ無効にする。
+// 照合と無効化を同じロックの中で行い、使ったカウンタを LastCounter へ記録する
+// （ログインに使ったコードの使い回しや、同じコードでの二重の操作を断る）。
+// 2FA が有効でないとき・totp.toml を読めなかったときは何もせず false を返す。
+func (m *TOTPManager) DisableAfterVerify(username, code string, now time.Time) bool {
+	key := strings.TrimSpace(strings.ToLower(username))
+	if key == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.loadErr != nil {
+		return false
+	}
+	entry, ok := m.users[key]
+	if !ok || !entry.Enabled {
+		return false
+	}
+	counter, valid := verifyTOTPCounter(entry.Secret, code, now, 1)
+	if !valid || counter <= entry.LastCounter {
+		return false
+	}
+	entry.LastCounter = counter
+	entry.Enabled = false
+	m.users[key] = entry
+	m.saveLocked()
+	return true
+}
+
 // Reset はユーザーの2FA情報を削除する。
 func (m *TOTPManager) Reset(username string) {
 	key := strings.TrimSpace(strings.ToLower(username))

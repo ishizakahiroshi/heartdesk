@@ -11,6 +11,10 @@ All notable changes to this project are documented in this file.
   `+`, `-` and `@`. Spreadsheet programs can skip those characters and read the
   rest as a formula. Embedding applications that call `app.CSVSafe` get the same
   change in their CSV output.
+- Turning two-factor authentication off now asks for the current 6-digit code
+  from the authenticator app, on both the 2FA settings page and the profile 2FA
+  tab. Failed codes count toward the login lockout. A user who lost the
+  authenticator needs an administrator reset.
 
 ## [0.3.7] - 2026-10-30
 

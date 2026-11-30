@@ -542,6 +542,47 @@ func VerifyCurrentPassword(username, current, ip string) error {
 	return nil
 }
 
+// 2FA を切る操作の結果。
+var (
+	// ErrTOTPDisableLocked は、コードの照合が失敗の回数の上限に達して止まっていることを表す。
+	ErrTOTPDisableLocked = errors.New("auth: totp disable is locked")
+	// ErrTOTPCodeInvalid は、コードが空か合わなかったことを表す。
+	ErrTOTPCodeInvalid = errors.New("auth: totp code is invalid")
+	// ErrTOTPNotEnabled は、2FA が有効でないことを表す。
+	ErrTOTPNotEnabled = errors.New("auth: totp is not enabled")
+)
+
+// TOTPDisableCodeInvalidMessage は、2FA を切るときのコードが合わなかったときの文言。
+const TOTPDisableCodeInvalidMessage = "認証コードが正しくありません。2FAを無効化するには、認証アプリの6桁のコードを入力してください。"
+
+// TOTPNotEnabledMessage は、2FA が有効でないときの文言。
+const TOTPNotEnabledMessage = "2FAは有効ではありません。"
+
+// DisableTOTPWithCode は、認証アプリのいまの 6 桁のコードが合ったときだけ 2FA を無効にする。
+// セッションを得ただけの人が 2FA を外せないようにするため。ログインと同じ lockout を使い、
+// ロック中は照合せずに ErrTOTPDisableLocked を返す。照合の失敗は lockout に数える。
+// 認証アプリの端末をなくした利用者は、管理者のリセット（Settings2FAReset）で外す。
+func DisableTOTPWithCode(username, code, ip string) error {
+	mgr := DefaultTOTPManager()
+	if !mgr.IsEnabled(username) {
+		return ErrTOTPNotEnabled
+	}
+	now := time.Now()
+	lockout := DefaultLockoutManager()
+	if lockout.IsLocked(username, ip, now) {
+		log.Printf("auth: totp disable blocked (lockout) user=%s ip=%s", username, ip)
+		return ErrTOTPDisableLocked
+	}
+	if !mgr.DisableAfterVerify(username, strings.TrimSpace(code), now) {
+		if locked, _ := lockout.RegisterFailure(username, ip, now); locked {
+			log.Printf("auth: totp disable locked user=%s ip=%s", username, ip)
+		}
+		return ErrTOTPCodeInvalid
+	}
+	lockout.RegisterSuccess(username, ip)
+	return nil
+}
+
 func (h *HTTPHandler) renderPasswordPage(w http.ResponseWriter, r *http.Request, sess Session, msg, errMsg string) {
 	token := EnsureCSRFCookie(w, r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -623,7 +664,20 @@ func (h *HTTPHandler) Settings2FA(w http.ResponseWriter, r *http.Request) {
 			h.render2FASettingsPage(w, r, sess, "2FAを有効化しました。", "")
 			return
 		case "disable":
-			mgr.Disable(sess.Username)
+			// 2FA を切るには、認証アプリのいまのコードが要る（セッションだけでは外せない）。
+			if err := DisableTOTPWithCode(sess.Username, r.FormValue("totp_code"), ClientIP(r)); err != nil {
+				switch {
+				case errors.Is(err, ErrTOTPNotEnabled):
+					h.render2FASettingsPage(w, r, sess, "", TOTPNotEnabledMessage)
+				case errors.Is(err, ErrTOTPDisableLocked):
+					audit.LogRequest(r, "SETTINGS_CHANGE", sess.Username, sess.Role, "fail", "totp_disable_locked", nil)
+					h.render2FASettingsPage(w, r, sess, "", CurrentPasswordLockedMessage)
+				default:
+					audit.LogRequest(r, "SETTINGS_CHANGE", sess.Username, sess.Role, "fail", "totp_disable_code_invalid", nil)
+					h.render2FASettingsPage(w, r, sess, "", TOTPDisableCodeInvalidMessage)
+				}
+				return
+			}
 			audit.LogRequest(r, "SETTINGS_CHANGE", sess.Username, sess.Role, "success", "totp_disabled", nil)
 			h.render2FASettingsPage(w, r, sess, "2FAを無効化しました。", "")
 			return

@@ -497,7 +497,18 @@ func (h *Handler) actionTOTPDisable(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "未認証", http.StatusUnauthorized)
 		return
 	}
-	auth.DefaultTOTPManager().Disable(username)
+	// 2FA を切るには、認証アプリのいまのコードが要る（セッションだけでは外せない）。
+	if err := auth.DisableTOTPWithCode(username, r.FormValue("totp_code"), auth.ClientIP(r)); err != nil {
+		switch {
+		case errors.Is(err, auth.ErrTOTPNotEnabled):
+			writeActionError(w, auth.TOTPNotEnabledMessage, http.StatusConflict)
+		case errors.Is(err, auth.ErrTOTPDisableLocked):
+			writeActionError(w, auth.CurrentPasswordLockedMessage, http.StatusTooManyRequests)
+		default:
+			writeActionError(w, auth.TOTPDisableCodeInvalidMessage, http.StatusBadRequest)
+		}
+		return
+	}
 	writeActionOK(w, "2FAを無効化しました")
 }
 

@@ -401,7 +401,13 @@ if (typeof applySidenavOrder === 'function') applySidenavOrder();
 					</div>
 				</div>
 				<div id="totpDisableSection" style="margin-top:10px;{{if .CurrentTOTPEnabled}}{{else}}display:none;{{end}}">
-					<button type="button" class="btn-warning btn-sm" id="totpDisableBtn">2FAを無効化</button>
+					<label class="profile-label">無効化コード（認証アプリの6桁）</label>
+					<input type="text" id="totpDisableCode" maxlength="6" inputmode="numeric" pattern="[0-9]{6}" class="profile-input" placeholder="123456"
+						autocomplete="off" autocapitalize="off" spellcheck="false"
+						data-form-type="other" data-lpignore="true" data-1p-ignore="true">
+					<div class="profile-actions">
+						<button type="button" class="btn-warning btn-sm" id="totpDisableBtn">2FAを無効化</button>
+					</div>
 				</div>
 				<div class="profile-msg" id="profileTotpMsg"></div>
 			</div>
@@ -649,15 +655,20 @@ if (typeof applySidenavOrder === 'function') applySidenavOrder();
 		// ---- 2FA: 無効化 ----
 		var totpDisableBtn = document.getElementById('totpDisableBtn');
 		if (totpDisableBtn) totpDisableBtn.addEventListener('click', function() {
+			var disableCodeInput = document.getElementById('totpDisableCode');
+			var disableCode = disableCodeInput ? disableCodeInput.value.trim() : '';
+			if (!disableCode) { showMsg('profileTotpMsg', '無効化するには、認証アプリの6桁コードを入力してください', false); return; }
 			var proceed = (typeof window.confirmModal === 'function') ? window.confirmModal('2FAを無効化しますか？') : Promise.resolve(confirm('2FAを無効化しますか？'));
 			proceed.then(function(ok) {
 				if (!ok) return;
 				totpDisableBtn.disabled = true;
 				var fd = new FormData();
+				fd.append('totp_code', disableCode);
 				fd.append('csrf_token', csrfToken);
 				postApi('totp_disable', fd, function(data) {
 					totpDisableBtn.disabled = false;
 					showMsg('profileTotpMsg', data.message || (data.ok ? '無効化しました' : 'エラー'), data.ok);
+					if (disableCodeInput) disableCodeInput.value = '';
 					if (data.ok) {
 						document.getElementById('totpStatusBadge').innerHTML = '<span class="result-badge badge-2fa-disabled">無効</span>';
 						document.getElementById('totpDisableSection').style.display = 'none';
