@@ -134,6 +134,13 @@ func (h *Handler) actionVendorLicenseOfflineGenerate(w http.ResponseWriter, r *h
 		maxAgents = 1
 	}
 
+	// 台帳に記録できないオフラインライセンスは出さない（一度渡したファイルは取り消せない）。
+	lst, ok := currentLedgerStore()
+	if !ok {
+		writeActionError(w, "台帳が利用できません（DB 未初期化）", http.StatusServiceUnavailable)
+		return
+	}
+
 	fileData, err := vendorconsole.IssueOfflineLicenseJWT(h.appCfg, agentID, expiryDays, graceDays, maxAgents)
 	if err != nil {
 		log.Printf("ERROR: vendor_license_offline_generate: error: %v", err)
@@ -145,21 +152,36 @@ func (h *Handler) actionVendorLicenseOfflineGenerate(w http.ResponseWriter, r *h
 		return
 	}
 
-	if lst, ok := currentLedgerStore(); ok {
-		tenantID := agentID
-		if idx := strings.Index(agentID, "-"); idx > 0 {
-			tenantID = agentID[:idx]
-		}
-		actor := "unknown"
-		if u := middleware.GetUser(r.Context()); u != "" {
-			actor = u
-		}
-		_ = lst.AppendLedger(r.Context(), tenantID, store.LedgerEntry{
-			Action:   "offline_issue",
-			TenantID: tenantID,
-			AgentID:  agentID,
-			Actor:    &actor,
-		})
+	// 発行したファイルの jti / kid を台帳に残し、あとで突き合わせ・失効できるようにする。読めなければ出さない。
+	of, perr := license.ParseOfflineLicense(fileData)
+	if perr != nil || of == nil || of.Claims.JTI == "" || of.Header.Kid == "" {
+		log.Printf("ERROR: vendor_license_offline_generate: cannot read jti/kid of the issued file: %v", perr)
+		writeActionError(w, "発行したライセンスの jti / kid を読めません", http.StatusInternalServerError)
+		return
+	}
+
+	tenantID := agentID
+	if idx := strings.Index(agentID, "-"); idx > 0 {
+		tenantID = agentID[:idx]
+	}
+	actor := "unknown"
+	if u := middleware.GetUser(r.Context()); u != "" {
+		actor = u
+	}
+	// license_ledger の action は CHECK で issue / revoke / rotate-gen に限られる（001_initial.sql）。
+	// オフライン発行は issue として残し、オンライン発行（key_prefix あり・jti なし）とは jti の有無で見分ける。
+	entry := store.LedgerEntry{
+		Action:   "issue",
+		TenantID: tenantID,
+		AgentID:  agentID,
+		Actor:    &actor,
+		JTI:      ledgerPtr(of.Claims.JTI),
+		KID:      ledgerPtr(of.Header.Kid),
+	}
+	if err := lst.AppendLedger(r.Context(), tenantID, entry); err != nil {
+		log.Printf("ERROR: vendor_license_offline_generate: ledger append: %v", err)
+		writeActionError(w, "台帳書き込みエラー: "+err.Error(), http.StatusInternalServerError)
+		return
 	}
 
 	w.WriteHeader(http.StatusOK)

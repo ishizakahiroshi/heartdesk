@@ -2,17 +2,21 @@ package monitor
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	vendorconsole "github.com/ishizakahiroshi/heartdesk/core/vendor_console"
 	"github.com/ishizakahiroshi/heartdesk/internal/auth"
 	"github.com/ishizakahiroshi/heartdesk/internal/config"
 	"github.com/ishizakahiroshi/heartdesk/internal/middleware"
+	"github.com/ishizakahiroshi/heartdesk/internal/vendorsvc"
 	"github.com/ishizakahiroshi/heartdesk/internal/vendorsvc/store"
 )
 
@@ -167,5 +171,110 @@ func TestVendorLicenseIssueRejectsMalformedAgentID(t *testing.T) {
 	}
 	if n := f.count(); n != 1 {
 		t.Fatalf("ledger entries = %d, want 1", n)
+	}
+}
+
+func offlineSigningConfig(t *testing.T) *config.AppConfig {
+	t.Helper()
+	kid, pubB64, privB64, err := vendorconsole.GenerateSigningKeyPair()
+	if err != nil {
+		t.Fatalf("GenerateSigningKeyPair: %v", err)
+	}
+	cfg := &config.AppConfig{}
+	cfg.VendorLicense.ActiveKID = kid
+	cfg.VendorLicense.SigningKeys = map[string]config.SigningKeyEntry{
+		kid: {State: "active", PublicKeyB64: pubB64, PrivateKeyB64: privB64},
+	}
+	return cfg
+}
+
+// オフライン発行で台帳に書けなかったら、ファイルを返さない。
+func TestVendorLicenseOfflineGenerateFailsWhenLedgerAppendFails(t *testing.T) {
+	f := &fakeLedgerStore{appendErr: errors.New("synthetic ledger failure")}
+	installFakeLedger(t, f)
+	h := &Handler{appCfg: offlineSigningConfig(t)}
+	rec := httptest.NewRecorder()
+	h.actionVendorLicenseOfflineGenerate(rec, vendorStaffForm(t, url.Values{"agent_id": {"alpha-host-1"}}))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 (body %q)", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"data"`) {
+		t.Fatalf("license file returned despite ledger failure: %q", rec.Body.String())
+	}
+}
+
+// 台帳が無い（DB 未初期化）ときも、記録の無いオフラインライセンスを出さない。
+func TestVendorLicenseOfflineGenerateFailsWithoutLedger(t *testing.T) {
+	SetAgentReportStores(nil)
+	h := &Handler{appCfg: offlineSigningConfig(t)}
+	rec := httptest.NewRecorder()
+	h.actionVendorLicenseOfflineGenerate(rec, vendorStaffForm(t, url.Values{"agent_id": {"alpha-host-1"}}))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503 (body %q)", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"data"`) {
+		t.Fatalf("license file returned without a ledger: %q", rec.Body.String())
+	}
+}
+
+// 台帳に書けたときはファイルを返し、発行したファイルの jti と kid を持つ行が 1 行残る。
+func TestVendorLicenseOfflineGenerateRecordsLedger(t *testing.T) {
+	f := &fakeLedgerStore{}
+	installFakeLedger(t, f)
+	cfg := offlineSigningConfig(t)
+	h := &Handler{appCfg: cfg}
+	rec := httptest.NewRecorder()
+	h.actionVendorLicenseOfflineGenerate(rec, vendorStaffForm(t, url.Values{"agent_id": {"alpha-host-1"}}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"data"`) {
+		t.Fatalf("license file missing: %q", rec.Body.String())
+	}
+	if n := f.count(); n != 1 || f.entries[0].Action != "issue" {
+		t.Fatalf("ledger = %+v, want one issue row", f.entries)
+	}
+	e := f.entries[0]
+	if e.TenantID != "alpha" || e.AgentID != "alpha-host-1" {
+		t.Fatalf("ledger row tenant/agent = %q/%q, want alpha/alpha-host-1", e.TenantID, e.AgentID)
+	}
+	if e.JTI == nil || *e.JTI == "" {
+		t.Fatalf("offline ledger row has no jti")
+	}
+	if e.KID == nil || *e.KID != cfg.VendorLicense.ActiveKID {
+		t.Fatalf("offline ledger row kid = %v, want %q", e.KID, cfg.VendorLicense.ActiveKID)
+	}
+	if e.KeyPrefix != nil {
+		t.Fatalf("offline ledger row has key_prefix %q, want none", *e.KeyPrefix)
+	}
+}
+
+// 合成の台帳ではなく本物の SQLite 台帳（CHECK 制約つき）でも、オフライン発行が通って記録が残る。
+func TestVendorLicenseOfflineGenerateRecordsOnSQLiteLedger(t *testing.T) {
+	db, err := vendorsvc.OpenDB(filepath.Join(t.TempDir(), "vendor.db"))
+	if err != nil {
+		t.Fatalf("OpenDB: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	lst := store.NewLedgerStore(db)
+	SetAgentReportStores(&store.Stores{Ledger: lst})
+	t.Cleanup(func() { SetAgentReportStores(nil) })
+
+	h := &Handler{appCfg: offlineSigningConfig(t)}
+	rec := httptest.NewRecorder()
+	h.actionVendorLicenseOfflineGenerate(rec, vendorStaffForm(t, url.Values{"agent_id": {"alpha-host-1"}}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+	entries, err := lst.ListLedger(context.Background(), "alpha")
+	if err != nil {
+		t.Fatalf("ListLedger: %v", err)
+	}
+	if len(entries) != 1 || entries[0].JTI == nil || *entries[0].JTI == "" || entries[0].KID == nil {
+		t.Fatalf("ledger = %+v, want one row with jti and kid", entries)
+	}
+	got, err := lst.GetByJTI(context.Background(), "alpha", *entries[0].JTI)
+	if err != nil || got == nil {
+		t.Fatalf("GetByJTI: %v, %v", got, err)
 	}
 }
