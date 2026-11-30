@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "82efb3a99a1abc7883390501f43a7bcacf20abb1",
+    "commit": "351a185b472b3af3af3e6087b3fc1c0fc322bba7",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 448,
-    "analyzed": 393,
+    "discovered": 449,
+    "analyzed": 394,
     "unresolved": 21,
     "unknown": 3,
     "unclaimed": 31,
@@ -9730,6 +9730,35 @@
     },
     {
       "path": "internal/scheduler/ondemand/backup.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/scheduler/ondemand/backup_maintenance_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
