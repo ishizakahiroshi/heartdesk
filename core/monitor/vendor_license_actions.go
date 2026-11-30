@@ -170,10 +170,10 @@ func (h *Handler) actionVendorLicenseOfflineGenerate(w http.ResponseWriter, r *h
 	if u := middleware.GetUser(r.Context()); u != "" {
 		actor = u
 	}
-	// license_ledger の action は CHECK で issue / revoke / rotate-gen に限られる（001_initial.sql）。
-	// オフライン発行は issue として残し、オンライン発行（key_prefix あり・jti なし）とは jti の有無で見分ける。
+	// オフライン発行は offline_issue という別の種類で残す（002_ledger_offline_issue.sql で CHECK に足した）。
+	// 一覧で通常の発行と見分けられ、jti / kid で発行したファイルと突き合わせられる。
 	entry := store.LedgerEntry{
-		Action:   "issue",
+		Action:   ledgerActionOfflineIssue,
 		TenantID: tenantID,
 		AgentID:  agentID,
 		Actor:    &actor,

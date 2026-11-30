@@ -15,6 +15,12 @@ All notable changes to this project are documented in this file.
   from the authenticator app, on both the 2FA settings page and the profile 2FA
   tab. Failed codes count toward the login lockout. A user who lost the
   authenticator needs an administrator reset.
+- Offline licenses are recorded on the license ledger as `offline_issue`, with
+  their `jti` and `kid`, so the Vendor Console lists them apart from online
+  issues. They still count as an active license for the agent until revoked.
+  The first start after the update runs migration `002_ledger_offline_issue`,
+  which rebuilds the `license_ledger` table (rows and IDs are kept). Back up
+  `vendor.db` before updating.
 
 ## [0.3.7] - 2026-10-30
 

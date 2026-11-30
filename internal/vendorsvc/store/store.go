@@ -71,7 +71,7 @@ type LedgerEntry struct {
 	ID               int64
 	TenantID         string
 	AgentID          string
-	Action           string // "issue" | "revoke" | "rotate-gen"
+	Action           string // "issue" | "offline_issue" | "revoke" | "rotate-gen"
 	KID              *string
 	JTI              *string
 	KeyPrefix        *string

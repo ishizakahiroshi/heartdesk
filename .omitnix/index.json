@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "ced621e6c8ebdfabd62613a708d4c28b30c2b3f8",
+    "commit": "8f2fa9e0f57945145bb4bb720fd310be2be11c27",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 466,
-    "analyzed": 411,
+    "discovered": 468,
+    "analyzed": 413,
     "unresolved": 21,
     "unknown": 3,
     "unclaimed": 31,
@@ -10725,6 +10725,42 @@
       "unresolved": []
     },
     {
+      "path": "internal/vendorsvc/store/ledger_offline_issue_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "value",
+          "value": [
+            "license_ledger",
+            "sqlite_master"
+          ]
+        },
+        "writes": {
+          "state": "value",
+          "value": [
+            "license_ledger",
+            "schema_version",
+            "tenants"
+          ]
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "internal/vendorsvc/store/migrate.go",
       "adapter": "go",
       "status": "analyzed",
@@ -10788,6 +10824,40 @@
             "tenants",
             "user_tenants",
             "users"
+          ]
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/vendorsvc/store/migrations/002_ledger_offline_issue.sql",
+      "adapter": "sql",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "out_of_scope"
+        },
+        "authentication": {
+          "state": "out_of_scope"
+        },
+        "authorization": {
+          "state": "out_of_scope"
+        },
+        "reads": {
+          "state": "value",
+          "value": [
+            "license_ledger"
+          ]
+        },
+        "writes": {
+          "state": "value",
+          "value": [
+            "license_ledger",
+            "license_ledger_new",
+            "tenants"
           ]
         },
         "screen_to_api": {
@@ -13401,13 +13471,26 @@
       "read_by": [
         "core/monitor/vendor_license_ledger_test.go",
         "internal/vendorsvc/store/ledger_migrate.go",
+        "internal/vendorsvc/store/ledger_offline_issue_test.go",
+        "internal/vendorsvc/store/migrations/002_ledger_offline_issue.sql",
         "internal/vendorsvc/store/sqlite_ledger.go"
       ],
       "written_by": [
         "internal/scheduler/daemon/purge_archived_tenants.go",
         "internal/vendorsvc/store/ledger_migrate.go",
+        "internal/vendorsvc/store/ledger_offline_issue_test.go",
         "internal/vendorsvc/store/migrations/001_initial.sql",
+        "internal/vendorsvc/store/migrations/002_ledger_offline_issue.sql",
         "internal/vendorsvc/store/sqlite_ledger.go"
+      ],
+      "in_schema_snapshot": false,
+      "unresolved_in": []
+    },
+    {
+      "name": "license_ledger_new",
+      "read_by": [],
+      "written_by": [
+        "internal/vendorsvc/store/migrations/002_ledger_offline_issue.sql"
       ],
       "in_schema_snapshot": false,
       "unresolved_in": []
@@ -13419,6 +13502,7 @@
         "internal/vendorsvc/store/migrate.go"
       ],
       "written_by": [
+        "internal/vendorsvc/store/ledger_offline_issue_test.go",
         "internal/vendorsvc/store/migrate.go"
       ],
       "in_schema_snapshot": false,
@@ -13435,6 +13519,15 @@
         "internal/vendorsvc/store/migrations/001_initial.sql",
         "internal/vendorsvc/store/sqlite_sessions.go"
       ],
+      "in_schema_snapshot": false,
+      "unresolved_in": []
+    },
+    {
+      "name": "sqlite_master",
+      "read_by": [
+        "internal/vendorsvc/store/ledger_offline_issue_test.go"
+      ],
+      "written_by": [],
       "in_schema_snapshot": false,
       "unresolved_in": []
     },
@@ -13457,7 +13550,9 @@
       "written_by": [
         "internal/scheduler/daemon/purge_archived_tenants.go",
         "internal/vendorsvc/store/ledger_migrate.go",
+        "internal/vendorsvc/store/ledger_offline_issue_test.go",
         "internal/vendorsvc/store/migrations/001_initial.sql",
+        "internal/vendorsvc/store/migrations/002_ledger_offline_issue.sql",
         "internal/vendorsvc/store/sqlite_ledger.go",
         "internal/vendorsvc/store/sqlite_tenants.go"
       ],

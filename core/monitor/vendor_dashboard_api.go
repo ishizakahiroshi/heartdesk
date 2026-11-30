@@ -94,8 +94,17 @@ func GetVendorDashboard(r *http.Request, appCfg *config.AppConfig) interface{} {
 	}
 }
 
-// countActiveLicenses は agent ごとに最後の issue / revoke を見て、最後が issue の agent を数える。
+// ledgerActionOfflineIssue はオフライン発行の台帳の種類（通常の発行は "issue"）。
+const ledgerActionOfflineIssue = "offline_issue"
+
+// isLedgerIssueAction は、台帳の種類が発行（通常・オフライン）かを返す。
+func isLedgerIssueAction(action string) bool {
+	return action == "issue" || action == ledgerActionOfflineIssue
+}
+
+// countActiveLicenses は agent ごとに最後の発行（issue / offline_issue）か revoke を見て、最後が発行の agent を数える。
 // 同じ agent への再発行は同じ鍵になるので 1 本と数え、失効の重複で負にもならない。
+// オフライン発行も、その agent の有効なライセンスとして数える。
 // 前後は台帳の ID（挿入順）で決める（issued_at は同じ時刻が並ぶことがあるため）。
 func countActiveLicenses(entries []store.LedgerEntry) int {
 	type last struct {
@@ -104,7 +113,7 @@ func countActiveLicenses(entries []store.LedgerEntry) int {
 	}
 	byAgent := make(map[string]last)
 	for _, e := range entries {
-		if e.Action != "issue" && e.Action != "revoke" {
+		if !isLedgerIssueAction(e.Action) && e.Action != "revoke" {
 			continue
 		}
 		key := e.TenantID + "\x00" + e.AgentID
@@ -115,7 +124,7 @@ func countActiveLicenses(entries []store.LedgerEntry) int {
 	}
 	n := 0
 	for _, l := range byAgent {
-		if l.action == "issue" {
+		if isLedgerIssueAction(l.action) {
 			n++
 		}
 	}

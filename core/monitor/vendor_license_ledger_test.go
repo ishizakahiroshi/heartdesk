@@ -131,6 +131,29 @@ func TestVendorDashboardActiveCountPerAgentLastAction(t *testing.T) {
 	}
 }
 
+// Q31: オフライン発行（offline_issue）も、その agent の有効なライセンスとして数え、失効で外れる。
+func TestVendorDashboardActiveCountIncludesOfflineIssue(t *testing.T) {
+	f := &fakeLedgerStore{}
+	installFakeLedger(t, f)
+	ctx := context.Background()
+	for _, e := range []store.LedgerEntry{
+		{Action: "offline_issue", AgentID: "alpha-host-1"},
+		{Action: "offline_issue", AgentID: "alpha-host-2"},
+		{Action: "revoke", AgentID: "alpha-host-2"},
+		{Action: "issue", AgentID: "beta-host-1"},
+		{Action: "offline_issue", AgentID: "beta-host-1"},
+	} {
+		tenant := e.AgentID[:strings.Index(e.AgentID, "-")]
+		_ = f.AppendLedger(ctx, tenant, e)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/monitor/api/vendor_dashboard", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.RoleKey, string(auth.RoleVendorStaff)))
+	resp := GetVendorDashboard(req, &config.AppConfig{}).(vendorDashboardResp)
+	if resp.ActiveLicenseCount != 2 {
+		t.Fatalf("active_license_count = %d, want 2 (alpha-host-1 and beta-host-1)", resp.ActiveLicenseCount)
+	}
+}
+
 // 鍵の元になる秘密が無く鍵が空のときは、台帳に書かず成功も返さない。
 func TestVendorLicenseIssueRejectsEmptyKeyWithoutLedgerWrite(t *testing.T) {
 	f := &fakeLedgerStore{}
@@ -231,8 +254,8 @@ func TestVendorLicenseOfflineGenerateRecordsLedger(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"data"`) {
 		t.Fatalf("license file missing: %q", rec.Body.String())
 	}
-	if n := f.count(); n != 1 || f.entries[0].Action != "issue" {
-		t.Fatalf("ledger = %+v, want one issue row", f.entries)
+	if n := f.count(); n != 1 || f.entries[0].Action != "offline_issue" {
+		t.Fatalf("ledger = %+v, want one offline_issue row", f.entries)
 	}
 	e := f.entries[0]
 	if e.TenantID != "alpha" || e.AgentID != "alpha-host-1" {
@@ -270,8 +293,8 @@ func TestVendorLicenseOfflineGenerateRecordsOnSQLiteLedger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListLedger: %v", err)
 	}
-	if len(entries) != 1 || entries[0].JTI == nil || *entries[0].JTI == "" || entries[0].KID == nil {
-		t.Fatalf("ledger = %+v, want one row with jti and kid", entries)
+	if len(entries) != 1 || entries[0].Action != "offline_issue" || entries[0].JTI == nil || *entries[0].JTI == "" || entries[0].KID == nil {
+		t.Fatalf("ledger = %+v, want one offline_issue row with jti and kid", entries)
 	}
 	got, err := lst.GetByJTI(context.Background(), "alpha", *entries[0].JTI)
 	if err != nil || got == nil {
