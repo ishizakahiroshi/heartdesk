@@ -299,31 +299,31 @@ func isMonitorActionAllowed(r *http.Request, sess auth.Session, api string, cfg 
 	if agentID == "" {
 		return !primaryAgentLayerDenies(r, cfg, key)
 	}
-	// URL host から解決した tenant が nil でもフェイルオープン
-	// しないよう、agent_id から導出した tenant_id を fallback として使う。
+	// agent 層の禁止は、URL host から解決した tenant と agent_id の先頭から導いた tenant の
+	// 両方で探し、どちらかに禁止があれば禁止にする（primaryAgentLayerDenies と同じ）。
+	// host だけで決めると、別テナントの host を送るだけで agent 自身のテナントの禁止を飛ばせる。
 	// 上流の dispatchAction で enforceAgentTenantBoundary により agent と session
 	// のテナント一致は別途強制されている（vendor_staff のみ bypass）。
-	tenantID := ""
+	requestTenant := ""
 	if tenant := routing.GetTenantByRequest(r); tenant != nil {
-		tenantID = strings.TrimSpace(tenant.TenantID)
-	}
-	if tenantID == "" {
-		tenantID = tenantIDFromAgentID(agentID)
-	}
-	if tenantID == "" {
-		return allowed
+		requestTenant = strings.TrimSpace(tenant.TenantID)
 	}
 	actionsTenants := authz.ActionsTenants()
-	te, ok := actionsTenants.Tenants[tenantID]
-	if !ok {
-		return allowed
-	}
-	ae, ok := te.Agents[agentID]
-	if !ok {
-		return allowed
-	}
-	if v, ok := authz.ActionPolicyValue(ae.Actions, key); ok {
-		return v
+	for _, tenantID := range []string{requestTenant, tenantIDFromAgentID(agentID)} {
+		if tenantID == "" {
+			continue
+		}
+		te, ok := actionsTenants.Tenants[tenantID]
+		if !ok {
+			continue
+		}
+		ae, ok := te.Agents[agentID]
+		if !ok {
+			continue
+		}
+		if v, ok := authz.ActionPolicyValue(ae.Actions, key); ok && !v {
+			return false
+		}
 	}
 	return allowed
 }

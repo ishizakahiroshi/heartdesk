@@ -43,6 +43,11 @@ func TestActionAuthzGaps(t *testing.T) {
 		"HEARTDESK_CONFIG_DIR": configDir,
 		"HEARTDESK_USERS_TOML": filepath.Join(configDir, "users.toml"),
 	})
+	// tenants.toml is read once per process, so it is written before any request resolves a tenant.
+	// Only beta.example.com maps to a tenant; the other subtests use example.com.
+	if err := os.WriteFile(filepath.Join(configDir, "tenants.toml"), []byte("[[tenants]]\ntenant_id = \"beta\"\ntenant_slug = \"beta\"\nrouting_mode = \"subdomain\"\nbase_host = \"example.com\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	writeConfig := func(t *testing.T, name, body string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(configDir, name), []byte(body), 0o600); err != nil {
@@ -179,6 +184,39 @@ func TestActionAuthzGaps(t *testing.T) {
 		}
 		if restarts != 1 {
 			t.Fatalf("allowed restart ran %d times, want 1", restarts)
+		}
+	})
+
+	t.Run("agent layer deny of the agent's own tenant applies under another tenant's host", func(t *testing.T) {
+		t.Cleanup(func() { removeConfig("actions_tenants.toml") })
+		cfg := &config.AppConfig{}
+		s := auth.Session{Role: "tenant_user", TenantID: "alpha", ActionPermissions: map[string]bool{"restart_heartdesk": true}}
+		allowed := func(host string) bool {
+			req := httptest.NewRequest(http.MethodPost, "http://"+host+"/monitor/?api=restart_heartdesk&agent=alpha-vps-local", nil)
+			return isMonitorActionAllowed(req, s, "restart_heartdesk", cfg)
+		}
+		if routing.GetTenantByRequest(httptest.NewRequest(http.MethodGet, "http://beta.example.com/monitor/", nil)) == nil {
+			t.Fatal("fixture: beta host does not resolve to a tenant")
+		}
+
+		writeConfig(t, "actions_tenants.toml", "[tenants.alpha.agents.alpha-vps-local.actions]\nrestart_heartdesk = false\n")
+		if allowed("example.com") {
+			t.Fatal("agent deny ignored on a host without a tenant")
+		}
+		if allowed("beta.example.com") {
+			t.Fatal("agent deny of tenant alpha skipped by sending the host of tenant beta")
+		}
+
+		// A deny written under the host's tenant still applies.
+		writeConfig(t, "actions_tenants.toml", "[tenants.beta.agents.alpha-vps-local.actions]\nrestart_heartdesk = false\n")
+		if allowed("beta.example.com") {
+			t.Fatal("agent deny under the host tenant ignored")
+		}
+
+		// A deny on another agent does not block this one.
+		writeConfig(t, "actions_tenants.toml", "[tenants.alpha.agents.alpha-vps-other.actions]\nrestart_heartdesk = false\n")
+		if !allowed("beta.example.com") || !allowed("example.com") {
+			t.Fatal("deny on another agent blocked alpha-vps-local")
 		}
 	})
 
