@@ -313,6 +313,73 @@ func TestAddUserRefusesTenantRoleWithoutValidTenant(t *testing.T) {
 	}
 }
 
+// Q02: 公開の UpdateUserRole / UpdateUserTenant も、tenants.toml を使う構成では、
+// 変えたあとのロールと所属テナントの組み合わせを確かめ、次の起動を止める users.toml を書かない。
+func TestUpdateUserRoleAndTenantRefuseTenantRoleWithoutValidTenant(t *testing.T) {
+	useLoginTenants(t, syntheticTenants())
+	path := filepath.Join(t.TempDir(), "users.toml")
+	s := &UserStore{path: path, users: map[string]User{}}
+	if err := s.AddUserWithTenant("alice", "Synthetic", string(RoleTenantUser), "synthetic-pass-1", "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddUser("vendor", "Synthetic", string(RoleVendorStaff), "synthetic-pass-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddUser("vendor2", "Synthetic", string(RoleVendorStaff), "synthetic-pass-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.UpdateUserTenant("alice", ""); err == nil {
+		t.Fatal("UpdateUserTenant removed the tenant of a tenant_user while tenants.toml is in use")
+	}
+	if err := s.UpdateUserTenant("alice", "gamma"); err == nil {
+		t.Fatal("UpdateUserTenant stored a tenant that is not in tenants.toml")
+	}
+	if err := s.UpdateUserRole("vendor2", string(RoleTenantUser)); err == nil {
+		t.Fatal("UpdateUserRole made a user without tenant_id a tenant_user while tenants.toml is in use")
+	}
+	s.loadedAt = time.Time{}
+	if err := s.ValidateAll(); err != nil {
+		t.Fatalf("refused updates still left a users.toml that stops the next start-up: %v", err)
+	}
+	s.loadedAt = time.Time{}
+	if u, _ := s.GetUser("alice"); u.TenantID != "alpha" {
+		t.Fatalf("tenant after refused updates = %q, want alpha", u.TenantID)
+	}
+	if u, _ := s.GetUser("vendor2"); u.Role != string(RoleVendorStaff) {
+		t.Fatalf("role after refused update = %q, want vendor_staff", u.Role)
+	}
+
+	// 合う組み合わせは今までどおり通る。
+	if err := s.UpdateUserTenant("alice", "beta"); err != nil {
+		t.Fatalf("valid tenant rejected: %v", err)
+	}
+	if err := s.UpdateUserRole("alice", string(RoleTenantAdmin)); err != nil {
+		t.Fatalf("role change within a valid tenant rejected: %v", err)
+	}
+	if err := s.UpdateUserRole("alice", string(RoleVendorStaff)); err != nil {
+		t.Fatalf("change to vendor_staff rejected: %v", err)
+	}
+	if err := s.UpdateUserTenant("vendor2", "alpha"); err != nil {
+		t.Fatalf("tenant for vendor_staff rejected: %v", err)
+	}
+	if err := s.UpdateUserRole("vendor2", string(RoleTenantUser)); err != nil {
+		t.Fatalf("role change after the tenant was set rejected: %v", err)
+	}
+	s.loadedAt = time.Time{}
+	if err := s.ValidateAll(); err != nil {
+		t.Fatalf("users.toml written by the updates fails the start-up check: %v", err)
+	}
+
+	useLoginTenants(t, nil)
+	if err := s.UpdateUserRole("vendor", string(RoleTenantUser)); err != nil {
+		t.Fatalf("without tenants.toml, UpdateUserRole keeps working for tenant users: %v", err)
+	}
+	if err := s.UpdateUserTenant("vendor2", ""); err != nil {
+		t.Fatalf("without tenants.toml, UpdateUserTenant can clear the tenant: %v", err)
+	}
+}
+
 // Q02: AddUserWithTenant は tenant_id を users.toml に残す。
 func TestAddUserWithTenant(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "users.toml")

@@ -283,6 +283,16 @@ func TestActionAuthzGaps(t *testing.T) {
 		if u, _ := auth.DefaultStore().GetUser("q02-vendor"); u.Role != "vendor_staff" {
 			t.Fatalf("role changed to %q despite the missing tenant", u.Role)
 		}
+		// The store refuses a tenant role without a tenant, so one save that gives both must still go through.
+		if code := call(t, SaveAuthzPolicy, `{"username":"q02-vendor","role":"tenant_user","tenant_id":"beta","access_screens":["monitor"],"policy":{}}`); code != http.StatusOK {
+			t.Fatalf("role change to tenant_user with tenant: status %d, want 200", code)
+		}
+		if u, _ := auth.DefaultStore().GetUser("q02-vendor"); u.Role != "tenant_user" || u.TenantID != "beta" {
+			t.Fatalf("user after save = role %q tenant %q, want tenant_user / beta", u.Role, u.TenantID)
+		}
+		if err := auth.DefaultStore().ValidateAll(); err != nil {
+			t.Fatalf("users.toml after the saves fails the start-up check: %v", err)
+		}
 	})
 
 	t.Run("failed policy save still removes old sessions", func(t *testing.T) {

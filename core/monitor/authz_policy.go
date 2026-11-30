@@ -388,17 +388,35 @@ func SaveAuthzPolicy(w http.ResponseWriter, r *http.Request) {
 	// 先に書いた分（ロールの引き下げなど）は残るので、成否にかかわらず対象ユーザーの既存セッションを消す。
 	// 既存セッションには Role / AccessScreens / ActionPermissions / CardModes が焼き込まれているため。
 	defer auth.DefaultSessionManager().DeleteByUsername(username, "")
-	if newRole != currentUser.Role {
+	// store の UpdateUserRole / UpdateUserTenant は、書くたびにロールと所属テナントの組み合わせを確かめる。
+	// 途中の状態でも断られないように、テナントのロールへ変えるときは所属テナントを先に、
+	// vendor_staff へ変えるときはロールを先に書く。
+	updateRole := func() bool {
+		if newRole == currentUser.Role {
+			return true
+		}
 		if err := store.UpdateUserRole(username, newRole); err != nil {
 			writeActionError(w, "ロール更新に失敗しました: "+err.Error(), http.StatusInternalServerError)
-			return
+			return false
 		}
+		return true
 	}
-	if newTenant != "" && newTenant != currentUser.TenantID {
+	updateTenant := func() bool {
+		if newTenant == "" || newTenant == currentUser.TenantID {
+			return true
+		}
 		if err := store.UpdateUserTenant(username, newTenant); err != nil {
 			writeActionError(w, "所属テナントの更新に失敗しました: "+err.Error(), http.StatusInternalServerError)
+			return false
+		}
+		return true
+	}
+	if auth.Role(newRole) == auth.RoleVendorStaff {
+		if !updateRole() || !updateTenant() {
 			return
 		}
+	} else if !updateTenant() || !updateRole() {
+		return
 	}
 	if err := store.UpdateAccessScreens(username, req.AccessScreens); err != nil {
 		writeActionError(w, "アクセス画面設定の更新に失敗しました: "+err.Error(), http.StatusInternalServerError)

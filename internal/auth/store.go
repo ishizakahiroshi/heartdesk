@@ -194,6 +194,8 @@ func (s *UserStore) AddUserWithTenant(username, name, role, password, tenantID s
 }
 
 // UpdateUserTenant はユーザーの所属テナント（users.toml の tenant_id）を更新する。空にすると外す。
+// tenants.toml を使う構成では、変えたあとのロールと所属テナントを起動時の検証（ValidateAll）と同じ規則で確かめ、
+// 合わなければ何も書かずに断る（テナントの利用者から tenant_id を外す・tenants.toml に無いテナントにする、など）。
 func (s *UserStore) UpdateUserTenant(username, tenantID string) error {
 	key := strings.TrimSpace(strings.ToLower(username))
 	if key == "" {
@@ -207,6 +209,9 @@ func (s *UserStore) UpdateUserTenant(username, tenantID string) error {
 		u, ok := users[key]
 		if !ok {
 			return errUserNotFound
+		}
+		if err := CheckUserTenantForRole(u.Role, tenant); err != nil {
+			return err
 		}
 		u.TenantID = tenant
 		users[key] = u
@@ -269,6 +274,8 @@ func (s *UserStore) ResetAccessScreens(username string) error {
 }
 
 // UpdateUserRole はユーザーロールを更新する。
+// tenants.toml を使う構成では、変えたあとのロールと所属テナントを起動時の検証（ValidateAll）と同じ規則で確かめ、
+// 合わなければ何も書かずに断る。tenant_id の無い利用者をテナントのロールにするときは、先に UpdateUserTenant で所属を入れる。
 func (s *UserStore) UpdateUserRole(username, role string) error {
 	key := strings.TrimSpace(strings.ToLower(username))
 	role = NormalizeRole(role)
@@ -285,6 +292,9 @@ func (s *UserStore) UpdateUserRole(username, role string) error {
 		}
 		if u.Role == string(RoleVendorStaff) && role != string(RoleVendorStaff) && countRole(users, string(RoleVendorStaff)) <= 1 {
 			return errLastAdmin
+		}
+		if err := CheckUserTenantForRole(role, u.TenantID); err != nil {
+			return err
 		}
 		u.Role = role
 		users[key] = u

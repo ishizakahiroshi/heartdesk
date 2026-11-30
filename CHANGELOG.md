@@ -17,7 +17,11 @@ All notable changes to this project are documented in this file.
   Embedding applications: when `tenants.toml` is in use, `UserStore.AddUser`
   now refuses `tenant_admin` and `tenant_user` with an error and writes
   nothing. Use `UserStore.AddUserWithTenant` with a tenant listed in
-  `tenants.toml` for these roles.
+  `tenants.toml` for these roles. In the same setup, `UserStore.UpdateUserRole`
+  and `UserStore.UpdateUserTenant` refuse a change that would leave a
+  `tenant_admin` or `tenant_user` without a tenant listed in `tenants.toml`,
+  and write nothing. To give a user without a tenant a tenant role, call
+  `UpdateUserTenant` first and then `UpdateUserRole`.
 - Agent layer action denies are also looked up under the session tenant.
 
 - `app.CSVSafe` (and every CSV export that uses the same rule) now also prefixes
