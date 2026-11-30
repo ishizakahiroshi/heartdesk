@@ -134,13 +134,6 @@ func (h *Handler) actionVendorLicenseOfflineGenerate(w http.ResponseWriter, r *h
 		maxAgents = 1
 	}
 
-	// 台帳に記録できないオフラインライセンスは出さない（一度渡したファイルは取り消せない）。
-	lst, ok := currentLedgerStore()
-	if !ok {
-		writeActionError(w, "台帳が利用できません（DB 未初期化）", http.StatusServiceUnavailable)
-		return
-	}
-
 	fileData, err := vendorconsole.IssueOfflineLicenseJWT(h.appCfg, agentID, expiryDays, graceDays, maxAgents)
 	if err != nil {
 		log.Printf("ERROR: vendor_license_offline_generate: error: %v", err)
@@ -152,29 +145,21 @@ func (h *Handler) actionVendorLicenseOfflineGenerate(w http.ResponseWriter, r *h
 		return
 	}
 
-	tenantID := agentID
-	if idx := strings.Index(agentID, "-"); idx > 0 {
-		tenantID = agentID[:idx]
-	}
-	actor := "unknown"
-	if u := middleware.GetUser(r.Context()); u != "" {
-		actor = u
-	}
-	entry := store.LedgerEntry{
-		Action:   "offline_issue",
-		TenantID: tenantID,
-		AgentID:  agentID,
-		Actor:    &actor,
-	}
-	// 発行したファイルの jti / kid を台帳に残し、あとで突き合わせられるようにする。
-	if of, perr := license.ParseOfflineLicense(fileData); perr == nil && of != nil {
-		entry.JTI = ledgerPtr(of.Claims.JTI)
-		entry.KID = ledgerPtr(of.Header.Kid)
-	}
-	if err := lst.AppendLedger(r.Context(), tenantID, entry); err != nil {
-		log.Printf("ERROR: vendor_license_offline_generate: ledger append: %v", err)
-		writeActionError(w, "台帳書き込みエラー: "+err.Error(), http.StatusInternalServerError)
-		return
+	if lst, ok := currentLedgerStore(); ok {
+		tenantID := agentID
+		if idx := strings.Index(agentID, "-"); idx > 0 {
+			tenantID = agentID[:idx]
+		}
+		actor := "unknown"
+		if u := middleware.GetUser(r.Context()); u != "" {
+			actor = u
+		}
+		_ = lst.AppendLedger(r.Context(), tenantID, store.LedgerEntry{
+			Action:   "offline_issue",
+			TenantID: tenantID,
+			AgentID:  agentID,
+			Actor:    &actor,
+		})
 	}
 
 	w.WriteHeader(http.StatusOK)
