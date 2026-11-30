@@ -104,6 +104,38 @@ func TestActionAuthzGaps(t *testing.T) {
 		}
 	})
 
+	t.Run("read-only action deny applies to export of the same data", func(t *testing.T) {
+		cfg := &config.AppConfig{}
+		cfg.Cards.DefaultMode = "full"
+		h := NewHandler(template.New(""), routing.Current(), config.SystemInfoData{}, cfg)
+		for _, tc := range []struct {
+			export string
+			action string
+		}{
+			{"nginx", "nginx_log"},
+			{"honeypot", "honeypot_access"},
+			{"honeypot", "honeypot_all"},
+		} {
+			for _, allowed := range []bool{true, false} {
+				s := newSession(t, "exporter", "tenant_user", "alpha")
+				for _, key := range []string{"nginx_log", "honeypot_access", "honeypot_all"} {
+					s.ActionPermissions[key] = true
+				}
+				s.ActionPermissions[tc.action] = allowed
+				req := withSession(httptest.NewRequest(http.MethodGet, "http://example.com/monitor/?export="+tc.export, nil), s)
+				w := httptest.NewRecorder()
+				h.dispatchExport(w, req, tc.export)
+				want := http.StatusForbidden
+				if allowed {
+					want = http.StatusOK
+				}
+				if w.Code != want {
+					t.Fatalf("export %s with %s allowed=%v: status %d, want %d", tc.export, tc.action, allowed, w.Code, want)
+				}
+			}
+		}
+	})
+
 	t.Run("primary agent layer applies without agent parameter", func(t *testing.T) {
 		cfg := &config.AppConfig{Agents: map[string]config.AgentConfig{
 			"alpha-vps-local": {AgentID: "alpha-vps-local", IsPrimary: true},

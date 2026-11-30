@@ -161,10 +161,31 @@ func (h *Handler) dispatchExport(w http.ResponseWriter, r *http.Request, exportT
 		http.Error(w, "forbidden agent", http.StatusForbidden)
 		return
 	}
+	// 同じデータを返す読み取り系アクション（GET ?api= と同じ判定）の禁止は export にも効かせる。
+	if actions := exportReadOnlyActions[exportType]; len(actions) > 0 {
+		sess, ok := auth.DefaultSessionManager().SessionFromRequest(r)
+		if !ok {
+			http.Error(w, "login required", http.StatusUnauthorized)
+			return
+		}
+		for _, action := range actions {
+			if !isMonitorActionAllowed(r, sess, action, h.appCfg) {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+		}
+	}
 	if h.appCfg.IsLocalAgent(agentID) {
 		agentID = ""
 	}
 	exporter(w, agentID)
+}
+
+// exportReadOnlyActions は export キー → 同じデータを返す読み取り系アクション。
+// どれか 1 つでも禁止されていれば export も拒否する。
+var exportReadOnlyActions = map[string][]string{
+	exportKeyNginx:    {"nginx_log"},
+	exportKeyHoneypot: {"honeypot_access", "honeypot_all"},
 }
 
 // allowExport は export キーがセッションのカード表示・role で許可されるかを返す。
