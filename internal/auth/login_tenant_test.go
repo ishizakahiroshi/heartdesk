@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,6 +133,52 @@ func TestLoginNCRefusesAnotherTenantHost(t *testing.T) {
 	}
 	if challengeCookieSet(w) {
 		t.Fatal("TOTP challenge issued under another tenant's host")
+	}
+}
+
+// Q02: パスワードの経路でも、別テナントの宛先名なら TOTP の画面にも進めずに断る。
+// 自分のテナントの宛先なら、同じ利用者が TOTP の画面へ進む（断ったのが TOTP の手前だと分かるように）。
+func TestLoginPostRefusesAnotherTenantHostBeforeTOTP(t *testing.T) {
+	h := testHTTPHandler(t)
+	t.Setenv("HEARTDESK_LOGIN_LOG_PATH", filepath.Join(t.TempDir(), "login.jsonl"))
+	hash, err := HashPassword("synthetic-pass-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice := tenantUser("alice", "alpha")
+	alice.PasswordHash = hash
+	_, sessionMgr := useNCSessionTestDefaults(t, map[string]User{"alice": alice})
+	useLockoutTestManager(t)
+	m := useTOTPTestManager(t)
+	secret, _ := GenerateTOTPSecret()
+	m.SetSecret("alice", secret, true)
+	useLoginTenants(t, syntheticTenants())
+
+	post := func(host string) *httptest.ResponseRecorder {
+		form := url.Values{"csrf_token": {"synthetic-csrf"}, "username": {"alice"}, "password": {"synthetic-pass-1"}, "next": {"/monitor"}}
+		r := httptest.NewRequest(http.MethodPost, "http://"+host+"/login", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.AddCookie(&http.Cookie{Name: configuredCSRFCookieName(), Value: "synthetic-csrf"})
+		r.RemoteAddr = "192.0.2.1:1234"
+		w := httptest.NewRecorder()
+		h.Login(w, r)
+		return w
+	}
+
+	w := post("beta.example.com")
+	if challengeCookieSet(w) {
+		t.Fatal("TOTP challenge issued under another tenant's host")
+	}
+	if ncSessionCookie(w) != nil || len(sessionMgr.sessions) != 0 {
+		t.Fatal("session issued under another tenant's host")
+	}
+
+	w = post("alpha.example.com")
+	if !challengeCookieSet(w) {
+		t.Fatal("own tenant's host should reach the TOTP step")
+	}
+	if len(sessionMgr.sessions) != 0 {
+		t.Fatal("session issued before the TOTP step")
 	}
 }
 
