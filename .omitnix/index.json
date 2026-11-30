@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "e2f08883bc6a2723580a926436379acc328a5d8f",
+    "commit": "f71abc9e71ccc805d349b4384d3517ffd2ae0dd8",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 453,
-    "analyzed": 398,
+    "discovered": 455,
+    "analyzed": 400,
     "unresolved": 21,
     "unknown": 3,
     "unclaimed": 31,
@@ -1579,6 +1579,35 @@
     },
     {
       "path": "core/monitor/agent_report_proxy_retired_key_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/agent_report_retention_months_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -7877,6 +7906,35 @@
     },
     {
       "path": "internal/config/tenant_agents_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/config/vendor_db_path_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {

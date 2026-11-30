@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/ishizakahiroshi/heartdesk/core/monitor"
 	"github.com/ishizakahiroshi/heartdesk/internal"
+	"github.com/ishizakahiroshi/heartdesk/internal/config"
 	"github.com/ishizakahiroshi/heartdesk/internal/vendorsvc"
 	"github.com/ishizakahiroshi/heartdesk/internal/vendorsvc/store"
 	"log"
@@ -37,7 +38,9 @@ func (r *Runtime) initializeState() error {
 	// SQLite（agent_reports_raw / agents）へ書き込む。注入されない場合のみ JSONL に
 	// フォールバックする（読み取り互換・移行用）。DB を開けない場合は致命的にせず
 	// JSONL フォールバックのまま起動を継続する（検証フェーズの可用性優先）。
-	reportDBPath := filepath.Join(r.opts.DataDir, "vendor", "vendor.db")
+	// 場所は scheduler の purge と同じ config.VendorReportDBPath で決める
+	// （app.New が HEARTDESK_DATA_DIR = DataDir を設定済みなので DataDir/vendor/vendor.db）。
+	reportDBPath := config.VendorReportDBPath()
 	if db, err := vendorsvc.OpenDB(reportDBPath); err != nil {
 		log.Printf("WARN: agent report SQLite open failed (path=%s): %v — JSONL フォールバックで起動します", reportDBPath, err)
 	} else {

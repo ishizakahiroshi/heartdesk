@@ -652,8 +652,17 @@ func saveAgentReport(record agentReportRecord, retentionMonths int) error {
 	return nil
 }
 
+// agentReportMonthIndex は年月を通し番号（年*12 + 月 - 1）にする。月の保持の比較に使う。
+func agentReportMonthIndex(year int, month time.Month) int {
+	return year*12 + int(month) - 1
+}
+
+// cleanOldAgentReports は retention_months より古い月のファイルを消す。
+// 当月（now の地域時刻の月。saveAgentReport のファイル名と同じ）とその前の retentionMonths か月は残す。
+// 年月を整数で比べるので、AddDate の月末の繰り越しや、ファイル名の月を UTC で読む時差で
+// 保持期間内の月や当月を消さない。
 func cleanOldAgentReports(dir, agentID string, retentionMonths int, now time.Time) {
-	cutoff := now.AddDate(0, -retentionMonths, 0)
+	keepFrom := agentReportMonthIndex(now.Year(), now.Month()) - retentionMonths
 	matches, err := agentReportFiles(dir, agentID)
 	if err != nil {
 		return
@@ -674,7 +683,7 @@ func cleanOldAgentReports(dir, agentID string, retentionMonths int, now time.Tim
 		if err != nil {
 			continue
 		}
-		if t.Before(cutoff) {
+		if agentReportMonthIndex(t.Year(), t.Month()) < keepFrom {
 			_ = os.Remove(f)
 		}
 	}
