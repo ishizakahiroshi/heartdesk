@@ -297,10 +297,10 @@ func isMonitorActionAllowed(r *http.Request, sess auth.Session, api string, cfg 
 	}
 	agentID := strings.TrimSpace(r.URL.Query().Get("agent"))
 	if agentID == "" {
-		return !primaryAgentLayerDenies(r, cfg, key)
+		return !primaryAgentLayerDenies(r, sess, cfg, key)
 	}
-	// agent 層の禁止は、URL host から解決した tenant と agent_id の先頭から導いた tenant の
-	// 両方で探し、どちらかに禁止があれば禁止にする（primaryAgentLayerDenies と同じ）。
+	// agent 層の禁止は、URL host から解決した tenant・セッションの tenant（users.toml の所属）・
+	// agent_id の先頭から導いた tenant のどれかに禁止があれば禁止にする（primaryAgentLayerDenies と同じ）。
 	// host だけで決めると、別テナントの host を送るだけで agent 自身のテナントの禁止を飛ばせる。
 	// 上流の dispatchAction で enforceAgentTenantBoundary により agent と session
 	// のテナント一致は別途強制されている（vendor_staff のみ bypass）。
@@ -309,7 +309,7 @@ func isMonitorActionAllowed(r *http.Request, sess auth.Session, api string, cfg 
 		requestTenant = strings.TrimSpace(tenant.TenantID)
 	}
 	actionsTenants := authz.ActionsTenants()
-	for _, tenantID := range []string{requestTenant, tenantIDFromAgentID(agentID)} {
+	for _, tenantID := range []string{requestTenant, strings.TrimSpace(sess.TenantID), tenantIDFromAgentID(agentID)} {
 		if tenantID == "" {
 			continue
 		}
@@ -330,8 +330,8 @@ func isMonitorActionAllowed(r *http.Request, sess auth.Session, api string, cfg 
 
 // primaryAgentLayerDenies は、cfg の is_primary の agent のどれかに key の禁止が
 // agent 層で書かれていれば true を返す。テナントは ?agent= ありの経路と同じく
-// URL host から解決したものと、agent_id の先頭から導いたものの両方を見る。
-func primaryAgentLayerDenies(r *http.Request, cfg *config.AppConfig, key string) bool {
+// URL host から解決したもの・セッションのテナント・agent_id の先頭から導いたものを見る。
+func primaryAgentLayerDenies(r *http.Request, sess auth.Session, cfg *config.AppConfig, key string) bool {
 	if cfg == nil || len(cfg.Agents) == 0 {
 		return false
 	}
@@ -350,7 +350,7 @@ func primaryAgentLayerDenies(r *http.Request, cfg *config.AppConfig, key string)
 			if agentID == "" {
 				continue
 			}
-			for _, tenantID := range []string{requestTenant, tenantIDFromAgentID(agentID)} {
+			for _, tenantID := range []string{requestTenant, strings.TrimSpace(sess.TenantID), tenantIDFromAgentID(agentID)} {
 				if tenantID == "" {
 					continue
 				}

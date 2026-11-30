@@ -229,6 +229,11 @@ func (h *HTTPHandler) loginPostCredential(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	// 所属テナントと宛先が合わなければ、TOTP の画面へも進ませずに断る。
+	if h.refuseLoginByTenant(w, r, user, ip) {
+		return
+	}
+
 	if h.beginTOTPChallengeIfEnabled(w, r, user, next) {
 		return
 	}
@@ -354,6 +359,15 @@ func (h *HTTPHandler) loginPostTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// TOTP の入力の要求の宛先でも、所属テナントとの照合をやり直す。
+	// チャレンジは画面を書く前に消す（Cookie を消す指示を応答の頭に載せるため）。
+	if _, err := sessionTenantForLogin(r, freshUser, loginTenants()); err != nil {
+		DefaultLoginChallengeManager().Delete(challenge.ID)
+		clearChallengeCookie(w, r)
+		h.refuseLoginByTenant(w, r, freshUser, ip)
+		return
+	}
+
 	if err := h.completeLogin(w, r, freshUser, challenge.Next); err != nil {
 		log.Printf("auth: complete login failed: %v", err)
 		audit.LogRequest(r, "LOGIN_FAILED", challenge.User.Username, challenge.User.Role, "fail", "session_create_failed", nil)
@@ -369,9 +383,11 @@ func (h *HTTPHandler) loginPostTOTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *HTTPHandler) completeLogin(w http.ResponseWriter, r *http.Request, user User, next string) error {
-	tenantID := ""
-	if tc := routing.GetTenantByRequest(r); tc != nil {
-		tenantID = tc.TenantID
+	// セッションのテナントは、tenants.toml を使う構成では users.toml の所属テナントで決める
+	// （宛先の Host は利用者が決められる値なので、照合だけに使う。sessionTenantForLogin）。
+	tenantID, err := sessionTenantForLogin(r, user, loginTenants())
+	if err != nil {
+		return err
 	}
 
 	sessionMgr := DefaultSessionManager()

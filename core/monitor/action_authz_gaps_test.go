@@ -220,6 +220,65 @@ func TestActionAuthzGaps(t *testing.T) {
 		}
 	})
 
+	// Q02: the agent layer deny written under the session's tenant (from users.toml) applies even
+	// when the request host resolves to no tenant and the agent ID carries no tenant prefix.
+	t.Run("agent layer deny of the session tenant applies on a host without a tenant", func(t *testing.T) {
+		t.Cleanup(func() { removeConfig("actions_tenants.toml") })
+		cfg := &config.AppConfig{Agents: map[string]config.AgentConfig{"local": {AgentID: "local", IsPrimary: true}}}
+		s := auth.Session{Role: "tenant_user", TenantID: "alpha", ActionPermissions: map[string]bool{"restart_heartdesk": true}}
+		allowed := func(query string) bool {
+			req := httptest.NewRequest(http.MethodPost, "http://example.com/monitor/?api=restart_heartdesk"+query, nil)
+			return isMonitorActionAllowed(req, s, "restart_heartdesk", cfg)
+		}
+		if !allowed("") || !allowed("&agent=local") {
+			t.Fatal("fixture: restart should be allowed before the deny is written")
+		}
+		writeConfig(t, "actions_tenants.toml", "[tenants.alpha.agents.local.actions]\nrestart_heartdesk = false\n")
+		if allowed("") {
+			t.Fatal("primary agent deny of the session tenant ignored on a host without a tenant")
+		}
+		if allowed("&agent=local") {
+			t.Fatal("agent deny of the session tenant ignored on a host without a tenant")
+		}
+	})
+
+	// Q02: with tenants.toml in use, user management does not create or leave a tenant user without
+	// a tenant_id (that users.toml would stop the next start-up).
+	t.Run("user management requires a tenant for tenant users", func(t *testing.T) {
+		call := func(t *testing.T, handler http.HandlerFunc, body string) int {
+			t.Helper()
+			req := httptest.NewRequest(http.MethodPost, "http://example.com/monitor/?api=user_mgmt", strings.NewReader(body))
+			req = req.WithContext(context.WithValue(req.Context(), middleware.RoleKey, string(auth.RoleVendorStaff)))
+			w := httptest.NewRecorder()
+			handler(w, req)
+			return w.Code
+		}
+		if code := call(t, CreateUser, `{"username":"q02-no-tenant","password":"synthetic-password","role":"tenant_user"}`); code != http.StatusBadRequest {
+			t.Fatalf("create without tenant: status %d, want 400", code)
+		}
+		if _, ok := auth.DefaultStore().GetUser("q02-no-tenant"); ok {
+			t.Fatal("tenant user without tenant was created")
+		}
+		if code := call(t, CreateUser, `{"username":"q02-unknown","password":"synthetic-password","role":"tenant_user","tenant_id":"gamma"}`); code != http.StatusBadRequest {
+			t.Fatalf("create with unknown tenant: status %d, want 400", code)
+		}
+		if code := call(t, CreateUser, `{"username":"q02-member","password":"synthetic-password","role":"tenant_user","tenant_id":"beta","access_screens":["monitor"]}`); code != http.StatusOK {
+			t.Fatalf("create with tenant: status %d, want 200", code)
+		}
+		if u, ok := auth.DefaultStore().GetUser("q02-member"); !ok || u.TenantID != "beta" {
+			t.Fatalf("created user = %+v, want tenant beta", u)
+		}
+		if err := auth.DefaultStore().AddUser("q02-vendor", "q02-vendor", "vendor_staff", "synthetic-password"); err != nil {
+			t.Fatal(err)
+		}
+		if code := call(t, SaveAuthzPolicy, `{"username":"q02-vendor","role":"tenant_user","access_screens":["monitor"],"policy":{}}`); code != http.StatusBadRequest {
+			t.Fatalf("role change to tenant_user without tenant: status %d, want 400", code)
+		}
+		if u, _ := auth.DefaultStore().GetUser("q02-vendor"); u.Role != "vendor_staff" {
+			t.Fatalf("role changed to %q despite the missing tenant", u.Role)
+		}
+	})
+
 	t.Run("failed policy save still removes old sessions", func(t *testing.T) {
 		t.Cleanup(func() { removeConfig("actions_user.toml") })
 		for _, tc := range []struct {
@@ -227,7 +286,8 @@ func TestActionAuthzGaps(t *testing.T) {
 			handler http.HandlerFunc
 			body    string
 		}{
-			{"save", SaveAuthzPolicy, `{"username":"demoted","role":"tenant_user","access_screens":["monitor"],"policy":{}}`},
+			// tenants.toml is in use in this fixture, so a tenant_user needs a tenant_id (Q02).
+			{"save", SaveAuthzPolicy, `{"username":"demoted","role":"tenant_user","tenant_id":"beta","access_screens":["monitor"],"policy":{}}`},
 			{"reset", ResetAuthzPolicy, `{"username":"demoted"}`},
 		} {
 			removeConfig("actions_user.toml")

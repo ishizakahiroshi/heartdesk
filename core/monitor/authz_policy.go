@@ -227,6 +227,7 @@ type authzUserEntry struct {
 	Name          string           `json:"name"`
 	Role          string           `json:"role"`
 	Disabled      bool             `json:"disabled"`
+	TenantID      string           `json:"tenant_id"`
 	AccessScreens []string         `json:"access_screens"`
 	Policy        authzUserPolicy  `json:"policy"`
 	AuthnStatus   authzAuthnStatus `json:"authn_status"`
@@ -274,6 +275,7 @@ func GetAuthzPolicyUsers() authzUsersResponse {
 			Name:          u.Name,
 			Role:          u.Role,
 			Disabled:      u.Disabled,
+			TenantID:      u.TenantID,
 			AccessScreens: screens,
 			Policy:        policy,
 			AuthnStatus: authzAuthnStatus{
@@ -291,6 +293,9 @@ type authzCreateRequest struct {
 	Role          string   `json:"role"`
 	Password      string   `json:"password"`
 	AccessScreens []string `json:"access_screens"`
+	// TenantID は所属テナント（users.toml の tenant_id）。tenants.toml を使う構成では、
+	// tenant_admin / tenant_user に必須（auth.CheckUserTenantForRole）。
+	TenantID string `json:"tenant_id"`
 }
 
 func CreateUser(w http.ResponseWriter, r *http.Request) {
@@ -316,8 +321,12 @@ func CreateUser(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "無効なロール値です: "+req.Role, http.StatusBadRequest)
 		return
 	}
+	if err := auth.CheckUserTenantForRole(string(newRole), req.TenantID); err != nil {
+		writeActionError(w, "所属テナントを確かめてください: "+err.Error(), http.StatusBadRequest)
+		return
+	}
 	store := auth.DefaultStore()
-	if err := store.AddUser(username, req.Name, string(newRole), req.Password); err != nil {
+	if err := store.AddUserWithTenant(username, req.Name, string(newRole), req.Password, req.TenantID); err != nil {
 		writeActionError(w, "ユーザー作成に失敗しました: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -335,6 +344,8 @@ type authzSaveRequest struct {
 	Role          string          `json:"role"`
 	AccessScreens []string        `json:"access_screens"`
 	Policy        authzUserPolicy `json:"policy"`
+	// TenantID は所属テナント（users.toml の tenant_id）。空なら今の値を変えない。
+	TenantID string `json:"tenant_id"`
 }
 
 func SaveAuthzPolicy(w http.ResponseWriter, r *http.Request) {
@@ -362,6 +373,17 @@ func SaveAuthzPolicy(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "無効なロール値です: "+req.Role, http.StatusBadRequest)
 		return
 	}
+	// tenants.toml を使う構成では、テナントの利用者に所属テナントが要る（次の起動の検証で止まる users.toml を作らない）。
+	// 書き込みを始める前に確かめる。
+	newTenant := strings.TrimSpace(req.TenantID)
+	effectiveTenant := currentUser.TenantID
+	if newTenant != "" {
+		effectiveTenant = newTenant
+	}
+	if err := auth.CheckUserTenantForRole(string(newRole), effectiveTenant); err != nil {
+		writeActionError(w, "所属テナントを確かめてください: "+err.Error(), http.StatusBadRequest)
+		return
+	}
 	// ここから先は users.toml / actions_user.toml / cards_user.toml を順に書く。途中で失敗しても
 	// 先に書いた分（ロールの引き下げなど）は残るので、成否にかかわらず対象ユーザーの既存セッションを消す。
 	// 既存セッションには Role / AccessScreens / ActionPermissions / CardModes が焼き込まれているため。
@@ -369,6 +391,12 @@ func SaveAuthzPolicy(w http.ResponseWriter, r *http.Request) {
 	if newRole != currentUser.Role {
 		if err := store.UpdateUserRole(username, newRole); err != nil {
 			writeActionError(w, "ロール更新に失敗しました: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	if newTenant != "" && newTenant != currentUser.TenantID {
+		if err := store.UpdateUserTenant(username, newTenant); err != nil {
+			writeActionError(w, "所属テナントの更新に失敗しました: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 	}

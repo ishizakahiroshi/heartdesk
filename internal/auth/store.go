@@ -144,8 +144,14 @@ func (s *UserStore) GetUser(username string) (User, bool) {
 	return u, ok
 }
 
-// AddUser は新規ユーザーを追加する。
+// AddUser は新規ユーザーを追加する（所属テナントなし）。
 func (s *UserStore) AddUser(username, name, role, password string) error {
+	return s.AddUserWithTenant(username, name, role, password, "")
+}
+
+// AddUserWithTenant は所属テナント（users.toml の tenant_id）付きで新規ユーザーを追加する。
+// tenants.toml を使う構成でロールと所属テナントの組み合わせを確かめるのは、呼び出し元（CheckUserTenantForRole）。
+func (s *UserStore) AddUserWithTenant(username, name, role, password, tenantID string) error {
 	key := strings.TrimSpace(strings.ToLower(username))
 	if key == "" || strings.TrimSpace(password) == "" {
 		return errInvalidCredential
@@ -153,6 +159,10 @@ func (s *UserStore) AddUser(username, name, role, password string) error {
 	role = NormalizeRole(role)
 	if role == "" {
 		return errInvalidUserRole
+	}
+	tenant, err := normalizeUserTenantID(tenantID)
+	if err != nil {
+		return err
 	}
 	if strings.TrimSpace(name) == "" {
 		name = key
@@ -172,7 +182,29 @@ func (s *UserStore) AddUser(username, name, role, password string) error {
 			Name:         strings.TrimSpace(name),
 			PasswordHash: hash,
 			Role:         role,
+			TenantID:     tenant,
 		}
+		return nil
+	})
+}
+
+// UpdateUserTenant はユーザーの所属テナント（users.toml の tenant_id）を更新する。空にすると外す。
+func (s *UserStore) UpdateUserTenant(username, tenantID string) error {
+	key := strings.TrimSpace(strings.ToLower(username))
+	if key == "" {
+		return errUserNotFound
+	}
+	tenant, err := normalizeUserTenantID(tenantID)
+	if err != nil {
+		return err
+	}
+	return s.mutate(func(users map[string]User) error {
+		u, ok := users[key]
+		if !ok {
+			return errUserNotFound
+		}
+		u.TenantID = tenant
+		users[key] = u
 		return nil
 	})
 }
@@ -306,6 +338,7 @@ type rawUser struct {
 	Role          string   `toml:"role"`
 	Disabled      bool     `toml:"disabled,omitempty"`
 	AccessScreens []string `toml:"access_screens,omitempty"`
+	TenantID      string   `toml:"tenant_id,omitempty"`
 
 	// 旧フィールド検出用（値は使わない）
 	AccessOKRoles interface{} `toml:"access_ok_roles,omitempty"`
@@ -384,6 +417,11 @@ func validateAndConvertRaw(raw rawUser) (User, error) {
 		}
 	}
 
+	tenantID, err := normalizeUserTenantID(raw.TenantID)
+	if err != nil {
+		return User{}, fmt.Errorf("users.toml: ユーザー %q の %w", key, err)
+	}
+
 	id := raw.ID
 	if id == "" {
 		id = key
@@ -401,6 +439,7 @@ func validateAndConvertRaw(raw rawUser) (User, error) {
 		Role:          role,
 		Disabled:      raw.Disabled,
 		AccessScreens: sanitizeScreens(raw.AccessScreens),
+		TenantID:      tenantID,
 	}, nil
 }
 
@@ -427,15 +466,20 @@ func (s *UserStore) ValidateAll() error {
 	if err != nil {
 		return fmt.Errorf("users.toml: TOML 解析失敗: %w", err)
 	}
+	users := make([]User, 0, len(rows))
 	for _, row := range rows {
 		if strings.TrimSpace(row.Username) == "" {
 			continue
 		}
-		if _, err := validateAndConvertRaw(row); err != nil {
+		u, err := validateAndConvertRaw(row)
+		if err != nil {
 			return err
 		}
+		users = append(users, u)
 	}
-	return nil
+	// tenants.toml を使う構成では、テナントの利用者に所属テナント（tenant_id）が要る。
+	// ログインのテナントを宛先の Host ではなく、この登録で決めるため。
+	return validateUserTenants(users, loginTenants())
 }
 
 func (s *UserStore) loadUsers() map[string]User {
@@ -551,6 +595,7 @@ func (s *UserStore) saveUsersNoLock(users map[string]User) error {
 		Role          string   `toml:"role"`
 		Disabled      bool     `toml:"disabled,omitempty"`
 		AccessScreens []string `toml:"access_screens,omitempty"`
+		TenantID      string   `toml:"tenant_id,omitempty"`
 	}
 	rows := make([]persistedUser, 0, len(users))
 	for _, u := range users {
@@ -562,6 +607,7 @@ func (s *UserStore) saveUsersNoLock(users map[string]User) error {
 			Role:          u.Role,
 			Disabled:      u.Disabled,
 			AccessScreens: sanitizeScreens(u.AccessScreens),
+			TenantID:      u.TenantID,
 		})
 	}
 	sort.Slice(rows, func(i, j int) bool {

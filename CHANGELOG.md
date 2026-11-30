@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- `users.toml` has a new `tenant_id` field. When `tenants.toml` is in use, every
+  `tenant_admin` and `tenant_user` must have a `tenant_id` listed in
+  `tenants.toml`, or start-up stops with an error that names the user. The
+  session tenant of these users comes from this field instead of the host name
+  of the login request, and a login sent to another tenant's host is refused
+  (password, TOTP and Nextcloud logins). Without `tenants.toml` nothing changes.
+  User management asks for the tenant when it creates a tenant user or changes
+  a role to one. Existing sessions keep their tenant until the next login.
+- Agent layer action denies are also looked up under the session tenant.
+
 - `app.CSVSafe` (and every CSV export that uses the same rule) now also prefixes
   `'` to values that start with a tab or a carriage return, in addition to `=`,
   `+`, `-` and `@`. Spreadsheet programs can skip those characters and read the

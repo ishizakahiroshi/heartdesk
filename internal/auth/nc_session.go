@@ -185,6 +185,11 @@ func (h *HTTPHandler) loginNCWithBase(w http.ResponseWriter, r *http.Request, ba
 		return
 	}
 
+	// 所属テナントと宛先が合わなければ、TOTP の画面へも進ませずに断る（パスワードの経路と同じ）。
+	if h.refuseLoginByTenant(w, r, user, ip) {
+		return
+	}
+
 	// heartdesk で 2FA を有効にした利用者は、Nextcloud のログインだけでは入れない。
 	// パスワードの経路と同じ TOTP の入力画面へ回す（成功後の access_screens の確認もそちらで行う）。
 	if h.beginTOTPChallengeIfEnabled(w, r, user, next) {

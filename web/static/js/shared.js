@@ -7677,6 +7677,13 @@ function authzOpenEditPanel(container, user, catalog, usersData) {
 	panelHtml += '</select>';
 	panelHtml += '</div>';
 
+	// 所属テナント（users.toml の tenant_id）。tenants.toml を使う構成では tenant_admin / tenant_user に必須。
+	// 空のまま保存すると今の値を変えない。
+	panelHtml += '<div class="authz-panel-section">';
+	panelHtml += '<div class="authz-panel-label">所属テナント（tenant_id）</div>';
+	panelHtml += '<input type="text" class="filter-input authz-tenant-input" value="' + escapeHtml(user.tenant_id || '') + '" placeholder="例: alpha（テナントの利用者は必須）" style="width:240px">';
+	panelHtml += '</div>';
+
 	panelHtml += '<div class="authz-panel-section">';
 	panelHtml += '<div class="authz-panel-label">画面アクセス（access_screens）</div>';
 	panelHtml += '<div class="authz-screens-checkboxes">';
@@ -7808,9 +7815,11 @@ function authzOpenEditPanel(container, user, catalog, usersData) {
 				if (!cb.checked) deny.push(cb.value);
 			});
 
+			var tenantInput = panel.querySelector('.authz-tenant-input');
 			var payload = {
 				username: user.username,
 				role: role,
+				tenant_id: tenantInput ? tenantInput.value.trim() : '',
 				access_screens: screens,
 				policy: {
 					deny: deny,
@@ -7945,6 +7954,11 @@ function authzOpenCreatePanel(container, catalog) {
 	panelHtml += '</div>';
 
 	panelHtml += '<div class="authz-panel-section">';
+	panelHtml += '<div class="authz-panel-label">所属テナント（tenant_id）</div>';
+	panelHtml += '<input type="text" class="filter-input authz-create-tenant" placeholder="例: alpha（テナントの利用者は必須）" style="width:240px">';
+	panelHtml += '</div>';
+
+	panelHtml += '<div class="authz-panel-section">';
 	panelHtml += '<div class="authz-panel-label">画面アクセス（access_screens）</div>';
 	panelHtml += '<div class="authz-screens-checkboxes">' + screensHtml + '</div>';
 	panelHtml += '</div>';
@@ -8009,7 +8023,9 @@ function authzOpenCreatePanel(container, catalog) {
 				if (cb.checked) screens.push(cb.value);
 			});
 
-			var payload = { username: username, name: name, role: role, password: password, access_screens: screens };
+			var tenantInput = panel.querySelector('.authz-create-tenant');
+			var tenantId = tenantInput ? tenantInput.value.trim() : '';
+			var payload = { username: username, name: name, role: role, password: password, access_screens: screens, tenant_id: tenantId };
 			saveBtn.disabled = true;
 			if (msg) msg.textContent = '作成中...';
 
