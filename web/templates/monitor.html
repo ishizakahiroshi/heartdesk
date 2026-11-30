@@ -30,7 +30,7 @@
 		<h2>{{if .ParentGroup}}<span class="card-parent-group">{{.ParentGroup}}</span>{{end}}{{.Label}}</h2>
 		<div class="card-header-actions">
 			<span id="{{.ID}}-filter-ui" data-header-order="5"></span>
-			{{range .Exports}}<a href="?export={{.}}" class="export-btn" data-header-order="30" title="ダウンロード" aria-label="ダウンロード"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><polyline points="7 11 12 16 17 11"/><path d="M5 21h14"/></svg></a>{{end}}
+			{{range .Exports}}<a href="?export={{.}}{{if $.ExportAgentID}}&amp;agent={{$.ExportAgentID}}{{end}}" class="export-btn" data-header-order="30" title="ダウンロード" aria-label="ダウンロード"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><polyline points="7 11 12 16 17 11"/><path d="M5 21h14"/></svg></a>{{end}}
 		</div>
 	</div>
 	<div id="{{.ID}}-content" class="card-body async-content">

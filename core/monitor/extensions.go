@@ -321,7 +321,7 @@ func (h *Handler) dispatchExtension(w http.ResponseWriter, r *http.Request, e En
 						return
 					}
 				}
-				dispatchExport(w, r, e.AliasFor)
+				h.dispatchExport(w, r, e.AliasFor)
 			default:
 				h.dispatchAction(w, r, e.AliasFor)
 			}

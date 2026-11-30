@@ -74,8 +74,8 @@ func TestBuiltinEndpointAliasesRepeatTargetAuthorization(t *testing.T) {
 	apiCalls, exportCalls, privilegedCalls := 0, 0, 0
 	monitorSimpleAPIByName["login_history"] = func() interface{} { apiCalls++; return map[string]bool{"synthetic": true} }
 	vendorOnlySimpleAPIByName["user_mgmt"] = func() interface{} { privilegedCalls++; return map[string]bool{"synthetic": true} }
-	exportHandlers["login_history"] = func(w http.ResponseWriter) { exportCalls++; _, _ = w.Write([]byte("synthetic export")) }
-	exportHandlers["all"] = func(w http.ResponseWriter) { privilegedCalls++; _, _ = w.Write([]byte("synthetic all")) }
+	exportHandlers["login_history"] = func(w http.ResponseWriter, _ string) { exportCalls++; _, _ = w.Write([]byte("synthetic export")) }
+	exportHandlers["all"] = func(w http.ResponseWriter, _ string) { privilegedCalls++; _, _ = w.Write([]byte("synthetic all")) }
 	for _, role := range []string{"vendor_staff", "tenant_user"} {
 		if err := auth.DefaultStore().AddUser(role, role, role, "synthetic-password"); err != nil {
 			t.Fatal(err)

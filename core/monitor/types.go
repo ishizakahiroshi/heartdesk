@@ -61,7 +61,10 @@ type NavItem struct {
 	Label       string   // 表示ラベル（例: "🟢 サービス稼働状況"）
 	ParentGroup string   // カードの親分類（例: "監視・運用"）
 	Exports     []string // DLボタンのexportキー一覧（例: ["ban"]）。空ならボタンなし
-	Href        string   // サイドナビ用の遷移先。空なら #ID へスクロール
+	// ExportAgentID は DL ボタンの URL に付ける ?agent=（サーバー詳細画面で表示中の agent）。
+	// 空ならローカル（heartdesk 自身のサーバー）を出す。
+	ExportAgentID string
+	Href          string // サイドナビ用の遷移先。空なら #ID へスクロール
 
 	// UIメタデータ
 	CountMode    CountMode // "" / "total" / "ratio"

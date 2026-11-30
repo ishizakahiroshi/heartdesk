@@ -616,7 +616,7 @@ func (h *Handler) renderServerDetail(w http.ResponseWriter, r *http.Request) {
 	childCardModes := normalizeChildCardModes(session.ChildCardModes)
 
 	// 表示可能カードのナビとカードHTMLを構築
-	nav := buildServerDetailNav(visibleCards, cardModes, cfg)
+	nav := buildServerDetailNav(visibleCards, cardModes, cfg, seen.AgentID)
 	// heartdesk 自身のサーバー（is_primary = true の agent）はローカル実行と同等なので agentID="" 扱いにする
 	ssrAgentID := seen.AgentID
 	isLocal := h.appCfg.IsLocalAgent(ssrAgentID)
@@ -727,8 +727,9 @@ func monitorCardMetaJS(cfg *config.AppConfig, visibleCards []navmeta.MonitorCard
 	return template.JS(safeJSON(metaByID))
 }
 
-// buildServerDetailNav は表示可能カードからナビセクション一覧を構築する
-func buildServerDetailNav(visibleCards []navmeta.MonitorCardMeta, cardModes map[string]string, cfg *config.AppConfig) []NavSection {
+// buildServerDetailNav は表示可能カードからナビセクション一覧を構築する。
+// agentID は DL ボタンの ?agent= に使う（表示中の agent の記録を持ち出すため）。
+func buildServerDetailNav(visibleCards []navmeta.MonitorCardMeta, cardModes map[string]string, cfg *config.AppConfig, agentID string) []NavSection {
 	items := make([]NavItem, 0, len(visibleCards))
 	for _, card := range visibleCards {
 		if cardModes[card.ID] == "hidden" {
@@ -739,6 +740,9 @@ func buildServerDetailNav(visibleCards []navmeta.MonitorCardMeta, cardModes map[
 		// monitorNavDefaultsByID から既定値を補完
 		if def, ok := monitorNavDefaultsByID[card.ID]; ok {
 			item.Exports = append([]string(nil), def.Exports...)
+			if len(item.Exports) > 0 {
+				item.ExportAgentID = agentID
+			}
 			item.CountMode = def.CountMode
 			item.DefaultLimit = def.DefaultLimit
 			item.NoRefresh = def.NoRefresh

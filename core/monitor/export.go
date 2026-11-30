@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"encoding/csv"
 	"encoding/json"
@@ -73,7 +74,9 @@ const (
 	exportKeyAll          = "all"
 )
 
-var exportHandlers = map[string]func(http.ResponseWriter){
+// exportHandlers の第 2 引数は対象の agent ID（"" は heartdesk 自身のサーバー）。
+// dispatchExport が形式・テナント境界・is_primary を確かめてから渡す。
+var exportHandlers = map[string]func(http.ResponseWriter, string){
 	exportKeyHoneypot:     exportHoneypot,
 	exportKeyNextcloud:    exportNextcloud,
 	exportKeyAuditAnomaly: exportAuditAnomaly,
@@ -114,8 +117,9 @@ func csvSafe(s string) string { return csvsafe.Cell(s) }
 
 // exportCardIDByKey は export キー → カード ID の対応。
 // 空文字は vendor_staff 必須（all / 一括持ち出し系）。
+// DL ボタンを置くカード（handler.go の monitorNavDefaultsByID）と同じカードで判定する。
 var exportCardIDByKey = map[string]string{
-	exportKeyHoneypot:     navmeta.CardSecHoneypotAccess,
+	exportKeyHoneypot:     navmeta.CardSecHoneypotSummary,
 	exportKeyNextcloud:    navmeta.CardSecNcLogin,
 	exportKeyAuditAnomaly: navmeta.CardSecAuditAnomaly,
 	exportKeyBan:          navmeta.CardSecFail2ban,
@@ -131,7 +135,7 @@ var exportCardIDByKey = map[string]string{
 }
 
 // dispatchExport は ?export=xxx に応じたファイルダウンロードを返す
-func dispatchExport(w http.ResponseWriter, r *http.Request, exportType string) {
+func (h *Handler) dispatchExport(w http.ResponseWriter, r *http.Request, exportType string) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "405 Method Not Allowed", http.StatusMethodNotAllowed)
 		return
@@ -147,7 +151,20 @@ func dispatchExport(w http.ResponseWriter, r *http.Request, exportType string) {
 		http.Error(w, "unknown export type", http.StatusNotFound)
 		return
 	}
-	exporter(w)
+	// ?agent= は GET API（dispatchAPI）と同じ順で確かめる: 形式 → テナント境界 → is_primary はローカル扱い。
+	agentID := strings.TrimSpace(r.URL.Query().Get("agent"))
+	if agentID != "" && !isValidAgentID(agentID) {
+		http.Error(w, "invalid agent", http.StatusBadRequest)
+		return
+	}
+	if agentID != "" && !enforceAgentTenantBoundary(r, agentID) {
+		http.Error(w, "forbidden agent", http.StatusForbidden)
+		return
+	}
+	if h.appCfg.IsLocalAgent(agentID) {
+		agentID = ""
+	}
+	exporter(w, agentID)
 }
 
 // allowExport は export キーがセッションのカード表示・role で許可されるかを返す。
@@ -172,14 +189,19 @@ func allowExport(r *http.Request, exportType string) bool {
 
 // ---- ハニーポット CSV ----
 
-func exportHoneypot(w http.ResponseWriter) {
-	// 当月 + 前月の JSONL ファイルを読み込む
-	now := time.Now().In(heartdesk.JST())
-	prevMonth := now.AddDate(0, -1, 0)
-	patterns := []string{
-		filepath.Join(hpLogDirPath(), fmt.Sprintf("honeypot_%s.jsonl", now.Format("200601"))),
-		filepath.Join(hpLogDirPath(), fmt.Sprintf("honeypot_%s.jsonl", prevMonth.Format("200601"))),
+// honeypotExportFiles は export が読むローカルの JSONL（当月 → 前月の順）を返す。
+// 前月は月の 1 日から数える（monthKeysBack）。月末でも前月を落とさず、当月を 2 回読まない。
+func honeypotExportFiles(now time.Time) []string {
+	keys := monthKeysBack(now.In(heartdesk.JST()), 2)
+	files := make([]string, 0, len(keys))
+	for _, ym := range keys {
+		files = append(files, filepath.Join(hpLogDirPath(), fmt.Sprintf("honeypot_%s.jsonl", ym)))
 	}
+	return files
+}
+
+func exportHoneypot(w http.ResponseWriter, agentID string) {
+	now := time.Now().In(heartdesk.JST())
 
 	setDownloadHeader(w, exportFilename("honeypot_log", "csv"), "text/csv; charset=utf-8")
 	_, _ = w.Write(csvBOM)
@@ -187,36 +209,58 @@ func exportHoneypot(w http.ResponseWriter) {
 	cw := csv.NewWriter(w)
 	_ = cw.Write([]string{"日時", "IP", "メソッド", "パス", "クエリ", "トリガー", "User-Agent", "POSTボディ", "WL"})
 
-	for _, pat := range patterns {
-		f, err := os.Open(pat)
+	writeRow := func(rec hpRecord) {
+		ua := ""
+		if rec.Headers != nil {
+			ua = rec.Headers["User-Agent"]
+		}
+		wl := "0"
+		if rec.IsWhitelisted {
+			wl = "1"
+		}
+		_ = cw.Write([]string{
+			csvSafe(rec.Ts),
+			csvSafe(rec.IP),
+			rec.Method,
+			csvSafe(rec.Path),
+			csvSafe(rec.Query),
+			rec.Trigger,
+			csvSafe(ua),
+			csvSafe(rec.PostBody),
+			wl,
+		})
+	}
+
+	if agentID != "" {
+		// Agent の記録は 1 本の JSONL。ローカルと同じく前月の 1 日以降を、古い順に出す。
+		first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+		records := hpReadAgentRecords(first.AddDate(0, -1, 0).Unix(), agentID) // 新しい順
+		for i := len(records) - 1; i >= 0; i-- {
+			writeRow(records[i])
+		}
+		cw.Flush()
+		return
+	}
+
+	// 当月 + 前月の JSONL を 1 行ずつ読む。読めない行は飛ばし、残りの行は出す
+	// （画面側の hpReadRecords と同じ読み方・同じ 1 行の上限）。
+	for _, path := range honeypotExportFiles(now) {
+		f, err := os.Open(path)
 		if err != nil {
 			continue
 		}
-		dec := json.NewDecoder(f)
-		for {
+		scanner := bufio.NewScanner(f)
+		scanner.Buffer(make([]byte, 512*1024), 512*1024)
+		for scanner.Scan() {
+			line := scanner.Bytes()
+			if len(line) == 0 {
+				continue
+			}
 			var rec hpRecord
-			if err := dec.Decode(&rec); err != nil {
-				break
+			if err := json.Unmarshal(line, &rec); err != nil {
+				continue
 			}
-			ua := ""
-			if rec.Headers != nil {
-				ua = rec.Headers["User-Agent"]
-			}
-			wl := "0"
-			if rec.IsWhitelisted {
-				wl = "1"
-			}
-			_ = cw.Write([]string{
-				csvSafe(rec.Ts),
-				csvSafe(rec.IP),
-				rec.Method,
-				csvSafe(rec.Path),
-				csvSafe(rec.Query),
-				rec.Trigger,
-				csvSafe(ua),
-				csvSafe(rec.PostBody),
-				wl,
-			})
+			writeRow(rec)
 		}
 		_ = f.Close()
 	}
@@ -225,8 +269,8 @@ func exportHoneypot(w http.ResponseWriter) {
 
 // ---- Nextcloud ログイン履歴 ----
 
-func exportNextcloud(w http.ResponseWriter) {
-	d := GetNCLoginHistory()
+func exportNextcloud(w http.ResponseWriter, agentID string) {
+	d := GetNCLoginHistory(agentID)
 	setDownloadHeader(w, exportFilename("nextcloud_login_history", "txt"), "text/plain; charset=utf-8")
 
 	var sb strings.Builder
@@ -246,8 +290,8 @@ func exportNextcloud(w http.ResponseWriter) {
 
 // ---- 監査ログ異常 ----
 
-func exportAuditAnomaly(w http.ResponseWriter) {
-	d := GetAuditAnomaly()
+func exportAuditAnomaly(w http.ResponseWriter, agentID string) {
+	d := GetAuditAnomaly(agentID)
 	setDownloadHeader(w, exportFilename("nextcloud_audit_anomaly", "txt"), "text/plain; charset=utf-8")
 
 	var sb strings.Builder
@@ -273,8 +317,8 @@ func exportAuditAnomaly(w http.ResponseWriter) {
 
 // ---- BAN 一覧 ----
 
-func exportBan(w http.ResponseWriter) {
-	d := GetFail2ban()
+func exportBan(w http.ResponseWriter, agentID string) {
+	d := GetFail2ban(agentID)
 	setDownloadHeader(w, exportFilename("fail2ban_status", "txt"), "text/plain; charset=utf-8")
 
 	var sb strings.Builder
@@ -294,7 +338,8 @@ func exportBan(w http.ResponseWriter) {
 
 // ---- heartdesk ログイン履歴 ----
 
-func exportLoginHistory(w http.ResponseWriter) {
+// heartdesk 自身のログイン履歴はどの agent の画面でも同じ（login_history API と同じく agent を見ない）。
+func exportLoginHistory(w http.ResponseWriter, _ string) {
 	d := GetNginxLoginHistories()
 	entries := d.Heartdesk.Entries
 	setDownloadHeader(w, exportFilename(CurrentMonitorIdentity().LoginHistoryExportBasename, "txt"), "text/plain; charset=utf-8")
@@ -303,8 +348,8 @@ func exportLoginHistory(w http.ResponseWriter) {
 
 // ---- phpMyAdmin ログイン履歴 ----
 
-func exportPhpMyAdminLogin(w http.ResponseWriter) {
-	d := GetNginxLoginHistories()
+func exportPhpMyAdminLogin(w http.ResponseWriter, agentID string) {
+	d := GetNginxLoginHistories(agentID)
 	entries := d.PhpMyAdmin.Entries
 	setDownloadHeader(w, exportFilename("phpmyadmin_login_history", "txt"), "text/plain; charset=utf-8")
 	writeNginxLoginText(w, "phpMyAdmin ログイン履歴", entries)
@@ -329,9 +374,9 @@ func writeNginxLoginText(w http.ResponseWriter, title string, entries []NginxLog
 
 // ---- Nginx アクセスログ ----
 
-func exportNginx(w http.ResponseWriter) {
+func exportNginx(w http.ResponseWriter, agentID string) {
 	// 最新 access.log を生ダウンロード（最大 500件 のパース済みエントリとして提供）
-	d := GetNginxLog(500)
+	d := GetNginxLog(500, agentID)
 	setDownloadHeader(w, exportFilename("nginx_access", "txt"), "text/plain; charset=utf-8")
 
 	var sb strings.Builder
@@ -353,8 +398,8 @@ func exportNginx(w http.ResponseWriter) {
 
 // ---- SSH/SFTP ログイン履歴 ----
 
-func exportSSHLogin(w http.ResponseWriter) {
-	d := GetSSHLoginHistory()
+func exportSSHLogin(w http.ResponseWriter, agentID string) {
+	d := GetSSHLoginHistory(agentID)
 	setDownloadHeader(w, exportFilename("ssh_login_history", "txt"), "text/plain; charset=utf-8")
 
 	var sb strings.Builder
@@ -376,7 +421,8 @@ func exportSSHLogin(w http.ResponseWriter) {
 
 // ---- GeoIP キャッシュ CSV ----
 
-func exportGeoIPCache(w http.ResponseWriter) {
+// GeoIP キャッシュは heartdesk 全体で 1 つ（geoip_cache API と同じく agent を見ない）。
+func exportGeoIPCache(w http.ResponseWriter, _ string) {
 	d := GetGeoIPCache()
 	setDownloadHeader(w, exportFilename("geoip_cache", "csv"), "text/csv; charset=utf-8")
 	_, _ = w.Write(csvBOM)
@@ -395,8 +441,8 @@ func exportGeoIPCache(w http.ResponseWriter) {
 
 // ---- 脅威スコア CSV ----
 
-func exportThreatScore(w http.ResponseWriter) {
-	d := GetThreatScore()
+func exportThreatScore(w http.ResponseWriter, agentID string) {
+	d := GetThreatScore(agentID)
 	setDownloadHeader(w, exportFilename("threat_score", "csv"), "text/csv; charset=utf-8")
 	_, _ = w.Write(csvBOM)
 
@@ -422,8 +468,8 @@ func exportThreatScore(w http.ResponseWriter) {
 
 // ---- 要確認IP（高スコア）CSV ----
 
-func exportNCHighScore(w http.ResponseWriter) {
-	d := GetNCHighScore()
+func exportNCHighScore(w http.ResponseWriter, agentID string) {
+	d := GetNCHighScore(agentID)
 	setDownloadHeader(w, exportFilename("nc_high_score", "csv"), "text/csv; charset=utf-8")
 	_, _ = w.Write(csvBOM)
 
@@ -449,8 +495,8 @@ func exportNCHighScore(w http.ResponseWriter) {
 
 // ---- 管理IP JSON ----
 
-func exportSSHIP(w http.ResponseWriter) {
-	d := GetIPMgmt()
+func exportSSHIP(w http.ResponseWriter, agentID string) {
+	d := GetIPMgmt(agentID)
 	setDownloadHeader(w, exportFilename("managed_ips", "json"), "application/json; charset=utf-8")
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
@@ -459,7 +505,8 @@ func exportSSHIP(w http.ResponseWriter) {
 
 // ---- 全ログ ZIP ----
 
-func exportAll(w http.ResponseWriter) {
+// exportAll は heartdesk 自身のサーバー（ローカル）の分をまとめる。?agent= は見ない。
+func exportAll(w http.ResponseWriter, _ string) {
 	setDownloadHeader(w, exportFilename("all_logs", "zip"), "application/zip")
 
 	var buf bytes.Buffer
@@ -483,9 +530,9 @@ func exportAll(w http.ResponseWriter) {
 	}
 
 	// 各ファイルをインメモリで生成して ZIP に追加
-	addText := func(name string, fn func(w http.ResponseWriter)) {
+	addText := func(name string, fn func(http.ResponseWriter, string)) {
 		var rb responseBuffer
-		fn(&rb)
+		fn(&rb, "")
 		if fw, err := zw.Create(name); err == nil {
 			_, _ = io.Copy(fw, bytes.NewReader(rb.body.Bytes()))
 		}
@@ -503,7 +550,7 @@ func exportAll(w http.ResponseWriter) {
 	// 管理 IP JSON
 	if fw, err := zw.Create("managed_ips.json"); err == nil {
 		var rb responseBuffer
-		exportSSHIP(&rb)
+		exportSSHIP(&rb, "")
 		_, _ = io.Copy(fw, bytes.NewReader(rb.body.Bytes()))
 	}
 

@@ -23,7 +23,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.dispatchExtension(w, r, endpoint)
 			return
 		}
-		dispatchExport(w, r, exportType)
+		h.dispatchExport(w, r, exportType)
 		return
 	}
 	// ?api=xxx → GET API
