@@ -233,8 +233,7 @@ func GetIPMgmt(agentID ...string) IPMgmtData {
 	// 各IPに NC状態・直近アクセスを付与
 	for i := range d.IPs {
 		ip := d.IPs[i].IP
-		cidr := ip + "/32"
-		d.IPs[i].NCRegistered = slotMap[cidr]
+		d.IPs[i].NCRegistered = slotMap[ncWhitelistKey(ip)]
 		d.IPs[i].LastAccess = lastAccessMap[ip]
 	}
 
@@ -270,7 +269,7 @@ func GetIPMgmt(agentID ...string) IPMgmtData {
 }
 
 // fetchNCBruteforceSlotMap は Nextcloud の bruteforce ホワイトリスト登録 CIDR を返す
-// キー: "1.2.3.4/32" → 値: true（登録済み）
+// キー: ncWhitelistKey でそろえた CIDR（"1.2.3.4/32"・"2001:db8::1/128" など）→ 値: true（登録済み）
 func fetchNCBruteforceSlotMap() map[string]bool {
 	raw := heartdesk.RunArgs(30*time.Second, "php", "/var/www/nextcloud/occ", "config:list", "bruteForce", "--private")
 	if raw == "" {
@@ -287,7 +286,7 @@ func fetchNCBruteforceSlotMap() map[string]bool {
 	result := make(map[string]bool)
 	for k, v := range outer.Apps.BruteForce {
 		if ncWhitelistSlotRe.MatchString(k) {
-			result[strings.TrimSpace(v)] = true
+			result[ncWhitelistKey(v)] = true
 		}
 	}
 	return result
@@ -785,27 +784,63 @@ func syncNCBruteforceWhitelist(data []SSHAllowedIP) {
 		return
 	}
 
-	registered := map[string]int{} // "x.x.x.x/32" -> slot number
+	registered := map[int]string{} // slot number -> 登録値
 	for k, v := range outer.Apps.BruteForce {
 		if m := ncWhitelistSlotNumRe.FindStringSubmatch(k); m != nil {
 			n, _ := strconv.Atoi(m[1])
-			registered[strings.TrimSpace(v)] = n
+			registered[n] = v
 		}
 	}
 
-	// managed_ips 側の IP
-	managedIPs := map[string]string{} // "x.x.x.x/32" -> name
-	for _, e := range data {
-		managedIPs[e.IP+"/32"] = e.Name
+	adds, deletes := planNCWhitelistSync(registered, data)
+	for _, a := range adds {
+		slot := strconv.Itoa(a.slot)
+		occRun(10*time.Second, "config:app:set", "bruteForce", "whitelist_"+slot, "--value", a.cidr)
+		if a.name != "" {
+			occRun(10*time.Second, "config:app:set", "bruteForce", "whitelist_"+slot+"_comment", "--value", a.name)
+		}
+	}
+	for _, n := range deletes {
+		s := strconv.Itoa(n)
+		occRun(10*time.Second, "config:app:delete", "bruteForce", "whitelist_"+s)
+		occRun(10*time.Second, "config:app:delete", "bruteForce", "whitelist_"+s+"_comment")
+	}
+}
+
+type ncWhitelistAdd struct {
+	slot int
+	cidr string
+	name string
+}
+
+// planNCWhitelistSync は Nextcloud に登録済みのスロット（番号 → 値）と managed_ips 台帳を比べ、
+// 足すもの（空き番号・CIDR・名前）と消すスロット番号を返す。両側とも ncWhitelistKey で
+// 同じ形にそろえて比べる（IPv6 や CIDR の正しい登録を「台帳に無い」と見て消さない）。
+func planNCWhitelistSync(registered map[int]string, data []SSHAllowedIP) ([]ncWhitelistAdd, []int) {
+	regByKey := map[string][]int{}
+	usedSlots := map[int]bool{}
+	for slot, v := range registered {
+		usedSlots[slot] = true
+		k := ncWhitelistKey(v)
+		regByKey[k] = append(regByKey[k], slot)
 	}
 
-	// 追加
-	usedSlots := map[int]bool{}
-	for _, slot := range registered {
-		usedSlots[slot] = true
+	managed := map[string]string{} // 正規化した CIDR -> name
+	var order []string
+	for _, e := range data {
+		k := ncWhitelistKey(e.IP)
+		if k == "" {
+			continue
+		}
+		if _, ok := managed[k]; !ok {
+			order = append(order, k)
+		}
+		managed[k] = e.Name
 	}
-	for cidr, name := range managedIPs {
-		if _, exists := registered[cidr]; exists {
+
+	var adds []ncWhitelistAdd
+	for _, k := range order {
+		if len(regByKey[k]) > 0 {
 			continue
 		}
 		n := 1
@@ -813,22 +848,44 @@ func syncNCBruteforceWhitelist(data []SSHAllowedIP) {
 			n++
 		}
 		usedSlots[n] = true
-		slot := strconv.Itoa(n)
-		occRun(10*time.Second, "config:app:set", "bruteForce", "whitelist_"+slot, "--value", cidr)
-		if name != "" {
-			occRun(10*time.Second, "config:app:set", "bruteForce", "whitelist_"+slot+"_comment", "--value", name)
-		}
+		adds = append(adds, ncWhitelistAdd{slot: n, cidr: k, name: managed[k]})
 	}
 
-	// 削除
-	for cidr, slot := range registered {
-		if _, exists := managedIPs[cidr]; exists {
+	var deletes []int
+	for k, slots := range regByKey {
+		if _, ok := managed[k]; ok {
 			continue
 		}
-		s := strconv.Itoa(slot)
-		occRun(10*time.Second, "config:app:delete", "bruteForce", "whitelist_"+s)
-		occRun(10*time.Second, "config:app:delete", "bruteForce", "whitelist_"+s+"_comment")
+		deletes = append(deletes, slots...)
 	}
+	sort.Ints(deletes)
+	return adds, deletes
+}
+
+// ncWhitelistKey は IP / CIDR を Nextcloud bruteforce 許可の CIDR の形にそろえる。
+// CIDR はそのまま（IP の表記だけ正規化）、IPv4 は /32、IPv6 は /128 を付ける。
+// 解釈できない値は前後の空白を除いた元の文字列を返す（比較のキーとしてだけ使う）。
+func ncWhitelistKey(entry string) string {
+	s := strings.TrimSpace(entry)
+	if s == "" {
+		return ""
+	}
+	if strings.Contains(s, "/") {
+		ip, ipnet, err := net.ParseCIDR(s)
+		if err != nil {
+			return s
+		}
+		ones, _ := ipnet.Mask.Size()
+		return ip.String() + "/" + strconv.Itoa(ones)
+	}
+	ip := net.ParseIP(s)
+	if ip == nil {
+		return s
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String() + "/32"
+	}
+	return ip.String() + "/128"
 }
 
 // ---- IP 横断検索（search_ip API）----
