@@ -19,6 +19,10 @@ func SetTrustedProxies(entries []string) { clientip.SetTrustedProxies(entries) }
 // isTrustedProxy は host（ポートなし IP 文字列）が信頼プロキシ範囲かを返す。
 func isTrustedProxy(host string) bool { return clientip.IsTrustedProxy(host) }
 
+// IsTrustedProxy は host（ポートなし IP 文字列）が信頼プロキシ範囲かを返す。
+// TrustedClientIP がヘッダを採るかどうかと同じ基準（ループバック + trusted_proxies）。
+func IsTrustedProxy(host string) bool { return clientip.IsTrustedProxy(host) }
+
 // remoteAddrHost は r.RemoteAddr から host 部（ポート除去）を返す。
 func remoteAddrHost(r *http.Request) string { return clientip.RemoteAddrHost(r) }
 

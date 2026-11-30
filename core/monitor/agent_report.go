@@ -216,12 +216,6 @@ func agentRemoteAddrHost(r *http.Request) string {
 	return strings.TrimSpace(r.RemoteAddr)
 }
 
-// isLoopbackHost は host（ポートなし IP 文字列）がループバックかを返す。
-func isLoopbackHost(host string) bool {
-	ip := net.ParseIP(strings.TrimSpace(host))
-	return ip != nil && ip.IsLoopback()
-}
-
 // agentReportStrict は StrictLicense（Bearer/JWT 必須）の有効値を返す。
 // 既定（未設定/nil）は厳格（true）。
 // LoadAppConfigForTenant の applyDefaults で nil は埋まるが、直接構築された
@@ -289,9 +283,10 @@ func AgentReportHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	// 実 TCP 接続元（RemoteAddr）でも allowed_ips を再検証する。:8765 へ nginx を迂回して直結された場合に
 	// X-Real-IP 偽装で allowlist を突破されるのを多層防御で防ぐ。
-	// 正規経路（nginx → loopback プロキシ）では RemoteAddr が loopback になるため
-	// この再検証はスキップし、trustedProxy 経由の realIP 判定に委ねる。
-	if rh := agentRemoteAddrHost(r); rh != "" && !isLoopbackHost(rh) {
+	// 正規経路（nginx 等の信頼プロキシ経由。既定はループバック、追加は [security].trusted_proxies）では
+	// この再検証はスキップし、trustedProxy 経由の realIP 判定に委ねる。判定は realIP（auth.TrustedClientIP）が
+	// ヘッダを採るかどうかと同じ基準にする（ループバック以外のプロキシでプロキシ自身の IP を検査しない）。
+	if rh := agentRemoteAddrHost(r); rh != "" && !auth.IsTrustedProxy(rh) {
 		if err := checkAgentIP(agentID, rh, cfg); err != nil {
 			log.Printf("WARN: agent_report: RemoteAddr not allowed agent=%s remote=%s: %v", agentID, rh, err)
 			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
@@ -603,6 +598,11 @@ func vendorPublicKeyResolver(cfg *config.AppConfig) (func(kid string) (ed25519.P
 	keys := make(map[string]ed25519.PublicKey)
 	for kid, entry := range cfg.VendorLicense.SigningKeys {
 		if entry.PublicKeyB64 == "" {
+			continue
+		}
+		// 退役した鍵（state = "retired"）の JWT は受け付けない（ErrUnknownKid で拒否される）。
+		// state を書いていない古い設定（空文字）は、これまでどおり検証に使う。
+		if strings.EqualFold(strings.TrimSpace(entry.State), "retired") {
 			continue
 		}
 		pubKey, err := license.ParsePublicKey(entry.PublicKeyB64)
