@@ -108,8 +108,13 @@ func GetTenantByID(id string) *TenantConfig {
 // パス方式: URL の先頭パスセグメントが tenant_slug に一致するテナントを返す。
 // 見つからなければ nil を返す。
 func GetTenantByRequest(r *http.Request) *TenantConfig {
+	return TenantForRequest(r, AllTenants())
+}
+
+// TenantForRequest は GetTenantByRequest と同じ照合を、渡したテナント一覧に対して行う。
+// Host とパスは利用者が決められる値なので、認可のテナントを決める元には使わず、照合だけに使うこと。
+func TenantForRequest(r *http.Request, all []TenantConfig) *TenantConfig {
 	host := strings.ToLower(strings.SplitN(r.Host, ":", 2)[0])
-	all := AllTenants()
 	for i, t := range all {
 		switch strings.ToLower(t.RoutingMode) {
 		case "subdomain":

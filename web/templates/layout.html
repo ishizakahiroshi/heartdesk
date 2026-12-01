@@ -14,6 +14,29 @@ var HD_STORAGE_NAMESPACE = HD_IDENTITY.StorageNamespace || "heartdesk";
 var HD_COLLAPSE_KEY = HD_STORAGE_NAMESPACE + ".monitor.collapsed.v1";
 var HD_SIDENAV_SERVER_TREE_KEY = HD_STORAGE_NAMESPACE + ".monitor.sidenav.server_tree.v1";
 var HD_SIDENAV_ORDER_KEY = HD_STORAGE_NAMESPACE + ".monitor.sidenav.order.v1";
+/* Import only known preference shapes; existing current values always win. */
+(function() {
+	var legacy = HD_IDENTITY.LegacyStorageNamespace;
+	if (!legacy || legacy === HD_STORAGE_NAMESPACE) return;
+	function ids(value) {
+		return Array.isArray(value) && value.every(function(id) { return typeof id === 'string' && id !== ''; });
+	}
+	function valid(suffix, raw) {
+		if (suffix === '.monitor.sidenav.server_tree.v1') return raw === '0' || raw === '1';
+		var value = JSON.parse(raw);
+		if (suffix === '.monitor.collapsed.v1') return ids(value);
+		if (!value || Array.isArray(value) || !ids(value.pinned) || !value.groups || typeof value.groups !== 'object' || Array.isArray(value.groups)) return false;
+		return Object.keys(value.groups).every(function(group) { return ids(value.groups[group]); });
+	}
+	['.monitor.collapsed.v1', '.monitor.sidenav.server_tree.v1', '.monitor.sidenav.order.v1'].forEach(function(suffix) {
+		try {
+			var currentKey = HD_STORAGE_NAMESPACE + suffix;
+			if (localStorage.getItem(currentKey) !== null) return;
+			var raw = localStorage.getItem(legacy + suffix);
+			if (raw !== null && valid(suffix, raw)) localStorage.setItem(currentKey, raw);
+		} catch (e) {}
+	});
+})();
 var BAR_THRESHOLDS = {{if .ResourceBarThresholds}}{{.ResourceBarThresholds}}{{else}}{"warning":60,"danger":85}{{end}};
 var HD_CARD_OPTIONS = {{if .CardOptions}}{{.CardOptions}}{{else}}{}{{end}};
 var HD_CARD_IDS = {{if .CardIDs}}{{.CardIDs}}{{else}}{}{{end}};
@@ -96,7 +119,7 @@ document.addEventListener('DOMContentLoaded', function() {
 					<span class="sidenav-server-name">{{if .AgentLabel}}{{.AgentLabel}}{{else}}{{.AgentID}}{{end}}</span>
 					<span class="sidenav-server-badge {{if .IsAlert}}is-alert{{else}}is-ok{{end}}">{{if .IsAlert}}異常{{else}}正常{{end}}</span>
 				</span>
-				<span class="sidenav-server-meta">{{if .IsPrimary}}<span class="sidenav-server-role-main">Main Server</span>{{else}}<span class="sidenav-server-role-agent">Agent</span>{{end}} · {{.AgentType}} · {{.MinutesAgo}}分前</span>
+				<span class="sidenav-server-meta">{{if .IsPrimary}}<span class="sidenav-server-role-main">Main Server</span>{{else}}<span class="sidenav-server-role-agent">Agent</span>{{end}} · {{.AgentType}} · {{if .ReceivedAt}}{{.MinutesAgo}}分前{{else}}未報告{{end}}</span>
 			</a>
 			{{end}}
 		</div>
@@ -378,7 +401,13 @@ if (typeof applySidenavOrder === 'function') applySidenavOrder();
 					</div>
 				</div>
 				<div id="totpDisableSection" style="margin-top:10px;{{if .CurrentTOTPEnabled}}{{else}}display:none;{{end}}">
-					<button type="button" class="btn-warning btn-sm" id="totpDisableBtn">2FAを無効化</button>
+					<label class="profile-label">無効化コード（認証アプリの6桁）</label>
+					<input type="text" id="totpDisableCode" maxlength="6" inputmode="numeric" pattern="[0-9]{6}" class="profile-input" placeholder="123456"
+						autocomplete="off" autocapitalize="off" spellcheck="false"
+						data-form-type="other" data-lpignore="true" data-1p-ignore="true">
+					<div class="profile-actions">
+						<button type="button" class="btn-warning btn-sm" id="totpDisableBtn">2FAを無効化</button>
+					</div>
 				</div>
 				<div class="profile-msg" id="profileTotpMsg"></div>
 			</div>
@@ -626,15 +655,20 @@ if (typeof applySidenavOrder === 'function') applySidenavOrder();
 		// ---- 2FA: 無効化 ----
 		var totpDisableBtn = document.getElementById('totpDisableBtn');
 		if (totpDisableBtn) totpDisableBtn.addEventListener('click', function() {
+			var disableCodeInput = document.getElementById('totpDisableCode');
+			var disableCode = disableCodeInput ? disableCodeInput.value.trim() : '';
+			if (!disableCode) { showMsg('profileTotpMsg', '無効化するには、認証アプリの6桁コードを入力してください', false); return; }
 			var proceed = (typeof window.confirmModal === 'function') ? window.confirmModal('2FAを無効化しますか？') : Promise.resolve(confirm('2FAを無効化しますか？'));
 			proceed.then(function(ok) {
 				if (!ok) return;
 				totpDisableBtn.disabled = true;
 				var fd = new FormData();
+				fd.append('totp_code', disableCode);
 				fd.append('csrf_token', csrfToken);
 				postApi('totp_disable', fd, function(data) {
 					totpDisableBtn.disabled = false;
 					showMsg('profileTotpMsg', data.message || (data.ok ? '無効化しました' : 'エラー'), data.ok);
+					if (disableCodeInput) disableCodeInput.value = '';
 					if (data.ok) {
 						document.getElementById('totpStatusBadge').innerHTML = '<span class="result-badge badge-2fa-disabled">無効</span>';
 						document.getElementById('totpDisableSection').style.display = 'none';

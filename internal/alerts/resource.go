@@ -3,6 +3,7 @@ package alerts
 import (
 	"bufio"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"os"
 	"strings"
@@ -60,37 +61,49 @@ func parseFloat(s string) (float64, error) {
 	return v, nil
 }
 
-// readResourceTail は state.Offsets[path] からの増分を offset ベースで読む。
-// ring buffer を使わないためログ行のドロップが起きない。
-// 戻り値は読み取った行と、次回再開用の新しい offset。
-func readResourceTail(path string, prevOffset int64) ([]string, int64) {
+// resourceLastLineSuffix は、最後に評価した行の指紋を state.Offsets に置くときのキーの接尾辞。
+// resource CSV は collect が上限の行数で先頭を捨てて丸ごと書き直すため、バイトの offset では
+// 新しい行を見分けられない（書き直しの前後で大きさが同じだと 0 行になる）。
+const resourceLastLineSuffix = "#last_line_fnv64"
+
+// lineFingerprint は 1 行の指紋（FNV-1a 64bit）を返す。
+func lineFingerprint(ln string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(ln))
+	return int64(h.Sum64())
+}
+
+// readResourceNew は resource CSV を毎回全体から読み（上限の行数があるので小さい）、
+// 前回最後に評価した行より後ろの行だけを返す。前回の行が見つからない（初回・書き直しで
+// 押し出された）ときは全体を返す。戻り値の 2 つ目は、次回のための最後の行の指紋と、その有無。
+func readResourceNew(path string, prev int64, hasPrev bool) ([]string, int64, bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, prevOffset
+		return nil, prev, hasPrev
 	}
 	defer f.Close()
 
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, prevOffset
-	}
-	size := fi.Size()
-	// ローテーション等で縮んでいたら先頭から読み直す。
-	start := prevOffset
-	if start > size || start < 0 {
-		start = 0
-	}
-	if _, err := f.Seek(start, 0); err != nil {
-		return nil, prevOffset
-	}
-
-	var lines []string
+	var all []string
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
-		lines = append(lines, sc.Text())
+		if ln := sc.Text(); strings.TrimSpace(ln) != "" {
+			all = append(all, ln)
+		}
 	}
-	return lines, size
+	if len(all) == 0 {
+		return nil, prev, hasPrev
+	}
+	start := 0
+	if hasPrev {
+		for i := len(all) - 1; i >= 0; i-- {
+			if lineFingerprint(all[i]) == prev {
+				start = i + 1
+				break
+			}
+		}
+	}
+	return all[start:], lineFingerprint(all[len(all)-1]), true
 }
 
 // latestValid は行群から mem/disk それぞれ最後の有効値を独立に取り出す。
@@ -109,12 +122,17 @@ func latestValid(lines []string) (mem float64, memOK bool, disk float64, diskOK 
 	return
 }
 
-// evaluateResourceAlerts は resource CSV を offset 方式で tail し、memory_high /
+// evaluateResourceAlerts は resource CSV のうち前回より後ろの行を読み、memory_high /
 // disk_high ルールを評価する。閾値超過で発報、復帰時は NotifyRecovery に従い復帰通知。
 func evaluateResourceAlerts(logPath string, rules AlertRules, state *AlertState) []string {
-	prev := state.Offsets[logPath]
-	lines, next := readResourceTail(logPath, prev)
-	state.Offsets[logPath] = next
+	markKey := logPath + resourceLastLineSuffix
+	prev, hasPrev := state.Offsets[markKey]
+	lines, next, hasNext := readResourceNew(logPath, prev, hasPrev)
+	if hasNext {
+		state.Offsets[markKey] = next
+	}
+	// 以前のバイト offset 方式の値は使わないので残さない。
+	delete(state.Offsets, logPath)
 
 	mem, memOK, disk, diskOK := latestValid(lines)
 	now := nowFn()

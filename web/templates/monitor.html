@@ -30,7 +30,7 @@
 		<h2>{{if .ParentGroup}}<span class="card-parent-group">{{.ParentGroup}}</span>{{end}}{{.Label}}</h2>
 		<div class="card-header-actions">
 			<span id="{{.ID}}-filter-ui" data-header-order="5"></span>
-			{{range .Exports}}<a href="?export={{.}}" class="export-btn" data-header-order="30" title="ダウンロード" aria-label="ダウンロード"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><polyline points="7 11 12 16 17 11"/><path d="M5 21h14"/></svg></a>{{end}}
+			{{range .Exports}}<a href="?export={{.}}{{if $.ExportAgentID}}&amp;agent={{$.ExportAgentID}}{{end}}" class="export-btn" data-header-order="30" title="ダウンロード" aria-label="ダウンロード"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><polyline points="7 11 12 16 17 11"/><path d="M5 21h14"/></svg></a>{{end}}
 		</div>
 	</div>
 	<div id="{{.ID}}-content" class="card-body async-content">
@@ -183,7 +183,9 @@ document.addEventListener('click', function(ev) {
 		<div class="card-header-actions"></div>
 	</div>
 	<div class="card-body">
-		{{if not .HasData}}
+		{{if .Incomplete}}
+		<p class="section-error">履歴の一部を読み取れないため、予測を表示できません。</p>
+		{{else if not .HasData}}
 		<p class="empty">データ収集中...5分ごとに記録されます</p>
 		{{else}}
 		<div class="stats-grid stats-grid-child">

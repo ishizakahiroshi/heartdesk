@@ -36,7 +36,7 @@
 				+ '</tr></thead><tbody>';
 			for (var i = 0; i < recent.length; i++) {
 				var e = recent[i];
-				var actionClass = e.action === 'revoke' ? 'vdb-action-revoke' : 'vdb-action-issue';
+				var actionClass = e.action === 'revoke' ? 'vdb-action-revoke' : (e.action === 'offline_issue' ? 'vlm-action-offline' : 'vdb-action-issue');
 				html += '<tr>'
 					+ '<td class="mono">' + esc(e.ts || '') + '</td>'
 					+ '<td><span class="' + actionClass + '">' + esc(e.action || '') + '</span></td>'

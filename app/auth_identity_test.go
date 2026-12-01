@@ -78,7 +78,8 @@ func TestRuntimeAuthIdentityChild(t *testing.T) {
 		t.Fatalf("login identity mismatch: status%d title=%t subtitle=%t entry=%t", w.Code, strings.Contains(body, "<title>"+title+"</title>"), strings.Contains(body, subtitle), strings.Contains(body, entry+"?next="))
 	}
 	if scenario == "custom" {
-		if err := app.DefaultStore().AddUser("example", "Example", "tenant_user", "synthetic-password"); err != nil {
+		// tenants.toml を使う構成なので、テナントの利用者には所属テナントを付けて作る。
+		if err := app.DefaultStore().AddUserWithTenant("example", "Example", "tenant_user", "synthetic-password", "alpha"); err != nil {
 			t.Fatal(err)
 		}
 		if err := app.DefaultStore().UpdateAccessScreens("example", []string{"monitor"}); err != nil {

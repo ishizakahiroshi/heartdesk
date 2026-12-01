@@ -7,16 +7,60 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/ishizakahiroshi/heartdesk/internal"
 )
 
 const agentEventMaxPerCollector = 1000
+
+// agentEventDedupeWindow は重複確認に使うキーを持つ期間。
+// Agent は新しいイベントだけを送るため、同じイベントが再び届くのは送り直しと、
+// Agent 側の記録が消えてログ末尾を送り直したときだけで、どちらも 1 日以内に収まる。
+const agentEventDedupeWindow = 48 * time.Hour
+
+// agentEventSeedChunk は起動後の初回に、イベント JSONL を末尾から読むときの 1 回の読み込み量。
+const agentEventSeedChunk = 1 << 20
+
+// agentEventSeedStopAfterOld は、末尾から読んでいて ts が窓より前の行だけの塊がこの量だけ続いたら止める量。
+// 長く止まっていた Agent が古いイベントをまとめて送ると、ファイル末尾に古い行が並び、その手前に
+// 直近の行が残るため、古い塊 1 つでは止めない（1 報告は 1 種類あたり最大 1000 件で、数百 KB に収まる）。
+var agentEventSeedStopAfterOld int64 = 8 << 20
+
+// agentEventSeedMaxBytes は初回に読む量の上限。ts が読めない行ばかりのファイルや、
+// 窓の中の行が極端に多いファイルでも、全体を読んでメモリに載せることはしない
+// （1 日に約 5 万行のホストで、直近 48 時間分は約 80MB）。
+var agentEventSeedMaxBytes int64 = 128 << 20
+
+// agentEventNow はテストで時刻を差し替えるための関数。
+var agentEventNow = time.Now
+
+// agentEventDedupeIndex はイベント JSONL 1 本ぶんの重複確認キー（キー → イベント時刻）。
+// 報告のたびにファイル全体を読み直すと、ファイルの大きさに比例して読み込み量とメモリが増え、
+// 処理が Agent の待ち時間を超えて送り直しが重なる（2026-10 に 3.6GB で Monitor が OOM）。
+// そのため初回だけ直近の分を読み、以後はプロセス内で持ち続ける。mu は同じファイルへの書き込みも直列にする。
+type agentEventDedupeIndex struct {
+	mu       sync.Mutex
+	loaded   bool
+	keys     map[string]time.Time
+	prunedAt time.Time
+}
+
+// agentEventIndexes は path → *agentEventDedupeIndex。
+var agentEventIndexes sync.Map
+
+func agentEventIndexFor(path string) *agentEventDedupeIndex {
+	v, _ := agentEventIndexes.LoadOrStore(path, &agentEventDedupeIndex{})
+	return v.(*agentEventDedupeIndex)
+}
 
 type agentCollectorEvents struct {
 	Events []map[string]interface{} `json:"events"`
@@ -92,13 +136,28 @@ func normalizeAgentEvent(record agentReportRecord, collectorName string, ev map[
 	}
 
 	out := make(agentEventRecord, len(ev)+5)
+	// 読み手は json:"ip" のタグで読み、encoding/json はキーの大文字小文字を区別しない
+	// （判定は strings.EqualFold と同じ）。綴りの違う ip のキーはそのまま残さず、
+	// 1 つの "ip" にまとめる。完全一致の "ip" があればそれを、無ければ辞書順で最初のキーを使う。
+	ipKey := ""
 	for k, v := range ev {
+		if strings.EqualFold(k, "ip") {
+			if ipKey == "" || k == "ip" || (ipKey != "ip" && k < ipKey) {
+				ipKey = k
+			}
+			continue
+		}
 		out[k] = v
 	}
 	out["agent_id"] = record.AgentID
 	out["agent_type"] = record.AgentType
 	out["source"] = source
 	out["ts"] = ts
+	if ipKey != "" {
+		// 報告の ip は画面の属性や JS 文字列へ入るので、IP として読める値だけを残す。
+		// 読めない値はイベントを捨てずに空にする（nginx の "-" などで記録が消えないように）。
+		out["ip"] = sanitizeAgentEventIP(ev[ipKey])
+	}
 
 	dedupeKey := eventString(ev, "dedupe_key")
 	if dedupeKey == "" {
@@ -106,6 +165,32 @@ func normalizeAgentEvent(record agentReportRecord, collectorName string, ev map[
 	}
 	out["dedupe_key"] = dedupeKey
 	return out, kind, true
+}
+
+// sanitizeAgentEventIP は報告の ip を、IP アドレス（ゾーンなし）として読める値だけに絞る。
+// "addr:port" の形はアドレスだけを返す。読めない値・ゾーン付き（%...）・文字列以外は空文字にする。
+func sanitizeAgentEventIP(v interface{}) string {
+	s, ok := v.(string)
+	if !ok {
+		return ""
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if addr, err := netip.ParseAddr(s); err == nil {
+		if addr.Zone() != "" {
+			return ""
+		}
+		return s
+	}
+	if ap, err := netip.ParseAddrPort(s); err == nil {
+		if ap.Addr().Zone() != "" {
+			return ""
+		}
+		return ap.Addr().String()
+	}
+	return ""
 }
 
 func eventKindAndSource(collectorName string, ev map[string]interface{}) (string, string) {
@@ -120,6 +205,13 @@ func eventKindAndSource(collectorName string, ev map[string]interface{}) (string
 		return "fail2ban", "fail2ban"
 	case "honeypot":
 		return "honeypot", "honeypot"
+	case "http_outcome":
+		// Receipts written by the integration (heartpost http_outcome collector;
+		// httpclassification, policy v2). heartpost may re-send old receipts after
+		// a rotation: the dedupe key covers every receipt field, so an identical
+		// re-send is dropped while a conflicting one with the same request_id is kept
+		// (and makes that request_id ambiguous, so it matches nothing).
+		return "http_outcome", "http_outcome"
 	case "nextcloud":
 		if eventString(ev, "source") == "audit" {
 			return "audit", "audit"
@@ -145,6 +237,14 @@ func buildAgentEventDedupeKey(source, ts string, ev map[string]interface{}) stri
 		eventString(ev, "msg"),
 		eventString(ev, "ua"),
 		eventString(ev, "user_agent"),
+	}
+	// Events that carry a request id (and receipts, which carry a path hash and
+	// an operation) must not collapse into each other when everything else is
+	// equal. Appended only when present so existing keys do not change.
+	for _, k := range []string{"request_id", "path_hash", "operation", "outcome"} {
+		if v := eventString(ev, k); v != "" {
+			parts = append(parts, k+"="+v)
+		}
 	}
 	joined := strings.Join(parts, "|")
 	if len(joined) <= 240 {
@@ -185,7 +285,23 @@ func appendAgentEvents(agentID, kind string, records []agentEventRecord) error {
 	}
 
 	path := filepath.Join(dir, kind+".jsonl")
-	seen := loadAgentEventDedupeKeys(path)
+	idx := agentEventIndexFor(path)
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+
+	now := agentEventNow()
+	cutoff := now.Add(-agentEventDedupeWindow)
+	if idx.loaded {
+		// ファイルが外から消された・別名へ移されたときは、表を作り直す（消えた行のキーで弾かない）
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			idx.loaded = false
+		}
+	}
+	if !idx.loaded {
+		idx.keys = loadAgentEventDedupeKeys(path, cutoff)
+		idx.loaded = true
+		idx.prunedAt = now
+	}
 
 	// イベント JSONL は heartdesk プロセス専用のため 0600。
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
@@ -194,16 +310,27 @@ func appendAgentEvents(agentID, kind string, records []agentEventRecord) error {
 	}
 	defer f.Close()
 
+	// 途中で書き込みに失敗したら、どこまでファイルに入ったか分からないので、次の報告で表を作り直す。
+	ok := false
+	defer func() {
+		if !ok {
+			idx.loaded = false
+		}
+	}()
+
+	written := make(map[string]time.Time, len(records))
 	w := bufio.NewWriter(f)
 	for _, rec := range records {
 		key, _ := rec["dedupe_key"].(string)
 		if key == "" {
 			continue
 		}
-		if _, dup := seen[key]; dup {
+		if _, dup := idx.keys[key]; dup {
 			continue
 		}
-		seen[key] = struct{}{}
+		if _, dup := written[key]; dup {
+			continue
+		}
 		b, err := json.Marshal(rec)
 		if err != nil {
 			continue
@@ -214,32 +341,130 @@ func appendAgentEvents(agentID, kind string, records []agentEventRecord) error {
 		if err := w.WriteByte('\n'); err != nil {
 			return fmt.Errorf("write agent event newline: %w", err)
 		}
+		// 窓より前の時刻のイベント（長く止まっていた Agent の古い分）は、受け取った時刻で持つ。
+		// イベントの時刻のままだと次の掃除ですぐ消え、送り直しを弾けない。
+		ts := agentEventTime(rec, now)
+		if ts.Before(cutoff) {
+			ts = now
+		}
+		written[key] = ts
 	}
 	if err := w.Flush(); err != nil {
 		return fmt.Errorf("flush agent events: %w", err)
 	}
+	for key, ts := range written {
+		idx.keys[key] = ts
+	}
+	ok = true
+	if now.Sub(idx.prunedAt) >= time.Hour {
+		for key, ts := range idx.keys {
+			if ts.Before(cutoff) {
+				delete(idx.keys, key)
+			}
+		}
+		idx.prunedAt = now
+	}
 	return nil
 }
 
-func loadAgentEventDedupeKeys(path string) map[string]struct{} {
-	seen := make(map[string]struct{})
+// agentEventTime はイベントの ts を時刻にする。読めないときは now（受け取った時刻）を使う。
+func agentEventTime(rec agentEventRecord, now time.Time) time.Time {
+	if s, _ := rec["ts"].(string); s != "" {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			return t
+		}
+	}
+	return now
+}
+
+// loadAgentEventDedupeKeys はイベント JSONL を末尾から読み、ts が cutoff 以降のイベントの重複確認キーを返す。
+// ファイルは追記の順にほぼ時刻順なので、cutoff より前の行だけの塊が agentEventSeedStopAfterOld 続いたら止める。
+// どの場合も agentEventSeedMaxBytes より先は読まない（ファイル全体は読まない）。
+// ts が読めない行のキーは残すが、止めるかどうかの判断には使わない。
+func loadAgentEventDedupeKeys(path string, cutoff time.Time) map[string]time.Time {
+	keys := make(map[string]time.Time)
 	f, err := os.Open(path)
 	if err != nil {
-		return seen
+		return keys
 	}
 	defer f.Close()
 
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 512*1024), 512*1024)
-	for sc.Scan() {
-		var rec map[string]interface{}
-		if err := json.Unmarshal(sc.Bytes(), &rec); err != nil {
-			continue
+	fi, err := f.Stat()
+	if err != nil {
+		return keys
+	}
+	offset := fi.Size()
+	var carry []byte // 1 つ後ろの読み込み分の先頭にあった、行の途中
+	var readTotal, oldRun int64
+	for offset > 0 {
+		if readTotal >= agentEventSeedMaxBytes {
+			log.Printf("WARN: agent_events: stopped reading %s for dedupe keys after %d bytes", path, readTotal)
+			break
 		}
-		key, _ := rec["dedupe_key"].(string)
-		if key != "" {
-			seen[key] = struct{}{}
+		readSize := int64(agentEventSeedChunk)
+		if offset < readSize {
+			readSize = offset
+		}
+		offset -= readSize
+		readTotal += readSize
+		buf := make([]byte, readSize, readSize+int64(len(carry)))
+		if _, err := f.ReadAt(buf, offset); err != nil && err != io.EOF {
+			log.Printf("WARN: agent_events: read %s for dedupe keys: %v", path, err)
+			break
+		}
+		buf = append(buf, carry...)
+		lines := bytes.Split(buf, []byte{'\n'})
+		carry = nil
+		if offset > 0 {
+			// 先頭の 1 行は前の読み込み分とつながっている可能性があるので次へ持ち越す
+			carry = append([]byte(nil), lines[0]...)
+			lines = lines[1:]
+		}
+
+		datedLines, recentLines := 0, 0
+		for _, line := range lines {
+			key, ts, dated, ok := parseAgentEventKey(line)
+			if !ok {
+				continue
+			}
+			if !dated {
+				keys[key] = agentEventNow()
+				continue
+			}
+			datedLines++
+			if ts.Before(cutoff) {
+				continue
+			}
+			recentLines++
+			keys[key] = ts
+		}
+		if datedLines > 0 && recentLines == 0 {
+			oldRun += readSize
+			if oldRun >= agentEventSeedStopAfterOld {
+				break
+			}
+		} else if recentLines > 0 {
+			oldRun = 0
 		}
 	}
-	return seen
+	return keys
+}
+
+// parseAgentEventKey は JSONL の 1 行から dedupe_key と ts を取り出す。
+func parseAgentEventKey(line []byte) (key string, ts time.Time, dated bool, ok bool) {
+	if len(bytes.TrimSpace(line)) == 0 {
+		return "", time.Time{}, false, false
+	}
+	var rec struct {
+		DedupeKey string `json:"dedupe_key"`
+		TS        string `json:"ts"`
+	}
+	if err := json.Unmarshal(line, &rec); err != nil || rec.DedupeKey == "" {
+		return "", time.Time{}, false, false
+	}
+	t, err := time.Parse(time.RFC3339, rec.TS)
+	if err != nil {
+		return rec.DedupeKey, time.Time{}, false, true
+	}
+	return rec.DedupeKey, t, true, true
 }

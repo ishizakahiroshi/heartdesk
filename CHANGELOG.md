@@ -2,6 +2,132 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- `users.toml` has a new `tenant_id` field. When `tenants.toml` is in use, every
+  `tenant_admin` and `tenant_user` must have a `tenant_id` listed in
+  `tenants.toml`, or start-up stops with an error that names the user. The
+  session tenant of these users comes from this field instead of the host name
+  of the login request, and a login sent to another tenant's host is refused
+  (password, TOTP and Nextcloud logins). Without `tenants.toml` nothing changes.
+  User management asks for the tenant when it creates a tenant user or changes
+  a role to one. Existing sessions keep their tenant until the next login.
+  Embedding applications: when `tenants.toml` is in use, `UserStore.AddUser`
+  now refuses `tenant_admin` and `tenant_user` with an error and writes
+  nothing. Use `UserStore.AddUserWithTenant` with a tenant listed in
+  `tenants.toml` for these roles. In the same setup, `UserStore.UpdateUserRole`
+  and `UserStore.UpdateUserTenant` refuse a change that would leave a
+  `tenant_admin` or `tenant_user` without a tenant listed in `tenants.toml`,
+  and write nothing. To give a user without a tenant a tenant role, call
+  `UpdateUserTenant` first and then `UpdateUserRole`.
+- Agent layer action denies are also looked up under the session tenant.
+
+- `app.CSVSafe` (and every CSV export that uses the same rule) now also prefixes
+  `'` to values that start with a tab or a carriage return, in addition to `=`,
+  `+`, `-` and `@`. Spreadsheet programs can skip those characters and read the
+  rest as a formula. Embedding applications that call `app.CSVSafe` get the same
+  change in their CSV output.
+- Turning two-factor authentication off now asks for the current 6-digit code
+  from the authenticator app, on both the 2FA settings page and the profile 2FA
+  tab. Failed codes count toward the login lockout. A user who lost the
+  authenticator needs an administrator reset.
+- Offline licenses are recorded on the license ledger as `offline_issue`, with
+  their `jti` and `kid`, so the Vendor Console lists them apart from online
+  issues. They still count as an active license for the agent until revoked.
+  The first start after the update runs migration `002_ledger_offline_issue`,
+  which rebuilds the `license_ledger` table (rows and IDs are kept). Back up
+  `vendor.db` before updating.
+
+## [0.3.7] - 2026-10-30
+
+### Added
+
+- `httpclassification` package: matches nginx request events with trusted
+  `http_outcome` receipts from the agent (operation ID, method, exact path hash,
+  status, 5 minute window, one to one). Only known internal operations are
+  excused from the threat score; unmatched, duplicate, late or malformed receipts,
+  401/403 and unknown operations keep scoring.
+- `integration_http_error` alert rule (disabled by default) for failed integration
+  file fetches, with persistent pending items and recovery on a matching success.
+- Excused and integration-error counts are written to a sidecar CSV next to the
+  threat score; the existing score CSV format is unchanged.
+## [0.3.6] - 2026-10-30
+
+### Fixed
+
+- Agent reports no longer re-read the whole per-agent event JSONL to check for
+  duplicates. The monitor keeps the dedupe keys in memory per file, loads only the
+  last 48 hours from the end of the file on first use (bounded to 128MiB), and
+  serializes writes to the same file. Previously each report scanned the entire
+  file, so a large event log made report handling slower than the agent's request
+  timeout; agent retries then stacked concurrent full scans until the monitor ran
+  out of memory.
+- The dedupe index is rebuilt from the file after a failed write or when the file
+  has been removed or moved away. Events older than the window are kept with their
+  receive time so a resent backlog is still rejected.
+
+## [0.3.5] - 2026-10-26
+
+### Fixed
+
+- Embedding applications can reuse the standalone manual alert CLI through the
+  importable `alertscli` runner, with independent input/output paths and test-mail
+  identity. The standard CLI uses the same runner and retains its existing
+  defaults, flags, nested state, evaluation order and best-effort delivery behavior.
+- Per-runner clock, file, command and mail dependencies support synthetic
+  compatibility checks without host operations or notification delivery. The
+  compatibility CLI remains separate from the scheduler's richer alert evaluator.
+
+## [0.3.4] - 2026-10-26
+
+### Fixed
+
+- Embedded applications can supply per-configuration default service accounts
+  for Nextcloud file-access alert classification. The fallback applies only when
+  the optional JSON list is absent or null; explicit empty and custom lists keep
+  their meaning. Standalone defaults remain empty, and configuration copies own
+  their slices without introducing shared mutable classification state.
+- Embedded applications can explicitly import known display preferences from a
+  previous storage namespace. Existing current values win, malformed old values
+  are ignored, and old keys remain untouched. Refreshing an aliased card also
+  clears its saved collapsed state consistently across reloads.
+- Regression coverage preserves recipient-specific rule settings, rejects
+  malformed recipient data without changing it, and checks empty bulk targets
+  and automatic-update arguments without running host operations.
+
+## [0.3.3] - 2026-10-26
+
+### Fixed
+
+- Event alerts retain their retry state when every attempted notification path
+  fails. Account lockout and user lifecycle events preserve unread offsets and
+  pending users; file access alerts retain cooldown eligibility and subjects
+  included in a failed overflow summary. Any successful delivery still commits
+  the event, and unconfigured notification paths keep their existing behavior.
+- Regression coverage now also checks that reports without an agent type retain
+  the stored type while later explicit reports can update it.
+
+## [0.3.2] - 2026-10-26
+
+### Fixed
+
+- The legacy R2 metrics query now applies the same card and component access
+  checks as the API endpoint. Existing query URLs, metric payloads, agent tenant
+  boundaries, local requests and method/CSRF behavior are preserved.
+
+## [0.3.1] - 2026-10-26
+
+### Fixed
+
+- Monitor overview pages, sidebars and APIs now use the receiving Monitor's
+  effective configuration instead of the default tenant's inventory. Historical
+  reports no longer recreate removed registrations; configured aggregate senders
+  remain visible, and tenant access restrictions are preserved.
+- Agents without a received report display an unreported age instead of zero
+  minutes ago, consistently across server lists and status cards.
+
 ## [0.3.0] - 2026-10-25
 
 ### Added

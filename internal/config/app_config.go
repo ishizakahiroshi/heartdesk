@@ -19,6 +19,12 @@ type AppConfig struct {
 	// 読み込み後に代入する（tenants/<id>/ を組み立て直す側が env を再読しないで済むように）。
 	TenantID string `toml:"-"`
 
+	// NCFileAccessDefaultServiceAccounts supplies an embedding application's
+	// fallback only when the optional JSON service_accounts value is absent or
+	// null. An explicit empty or custom JSON list always wins. Standalone
+	// heartdesk leaves this nil, so no service account is assumed.
+	NCFileAccessDefaultServiceAccounts []string `toml:"-"`
+
 	Server struct {
 		ListenAddr string   `toml:"listen_addr"`
 		Name       string   `toml:"name"`
@@ -156,6 +162,8 @@ type AppConfig struct {
 		} `toml:"alerts.threat"`
 	} `toml:"alerts"`
 
+	// GeoIP.DBRefreshHours（db_refresh_hours）は今の版では実行の間隔に効かない。update_geoip_db は
+	// registry の DefaultCronSchedule で毎日 4:45（JST）に固定で動く（壁時計の cron は Interval を見ない）。
 	GeoIP struct {
 		Mode              string `toml:"mode"`
 		CacheTTLDays      int    `toml:"cache_ttl_days"`
@@ -187,9 +195,11 @@ type AppConfig struct {
 		// AlertsIntervalMinutes は alerts daemon ジョブの実行間隔（分）。
 		// 0（未設定）なら registry の既定 5 分を使う。
 		AlertsIntervalMinutes int `toml:"alerts_interval_minutes"`
-		// VendorPurgeIntervalHours は purge_old_reports / purge_archived_tenants の
-		// 実行間隔（時間）。0（未設定）なら NewScheduler が
-		// purge ジョブを無効化する（VendorDBPath なし環境向けの既存ロジック）。
+		// VendorPurgeIntervalHours は purge_old_reports / purge_archived_tenants を動かすかのスイッチ。
+		// 1 以上で有効、0（未設定）なら NewScheduler が purge ジョブを登録しない。
+		// 実行の時刻は registry の DefaultCronSchedule で固定（purge_old_reports は毎日 3:30、
+		// purge_archived_tenants は毎日 3:45。JST）で、値を変えても実行の間隔は変わらない。
+		// 消す先は VendorReportDBPath（vendor.db）、保持期間は [audit_aggregated].retention_years。
 		VendorPurgeIntervalHours int             `toml:"vendor_purge_interval_hours"`
 		Jobs                     map[string]bool `toml:"jobs"`
 	} `toml:"scheduler"`
@@ -616,6 +626,11 @@ func LoadAppConfigForTenant(tenantID string) (*AppConfig, error) {
 // LoadAppConfigForTenantAt loads the normal tenant overlays from an explicit root.
 func LoadAppConfigForTenantAt(configDir, tenantID string) (*AppConfig, error) {
 	tenantID = ResolveTenantID(tenantID)
+	// テナント ID はディレクトリ名に使うので、パス区切り・ドット・制御文字を含む値は読まない
+	// （起動テナントの検証 app.New と同じ基準を、実行時の読み込みにも当てる）。
+	if strings.ContainsAny(tenantID, `/\.`) || strings.IndexFunc(tenantID, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return nil, fmt.Errorf("invalid tenant ID")
+	}
 
 	cfg := &AppConfig{TenantID: tenantID}
 
@@ -790,6 +805,14 @@ func LoadAppConfigFrom(baseDir string) (*AppConfig, error) {
 	return cfg, nil
 }
 
+// VendorReportDBPath は agent の報告・テナント・ライセンス台帳を保存する vendor.db の場所。
+// Monitor が報告を書き込む先（app の initializeState）と、scheduler の purge_old_reports /
+// purge_archived_tenants が消す先を、この 1 か所で決める。[audit_aggregated].db_path（監査ログ集約の
+// 別の DB）とは別のファイル。HEARTDESK_DATA_DIR があればその下の vendor/vendor.db。
+func VendorReportDBPath() string {
+	return heartdesk.PathOrDefault("data/vendor/vendor.db")
+}
+
 // ToSchedulerConfig は AppConfig から scheduler 用の config を生成
 func (ac *AppConfig) ToSchedulerConfig() *SchedulerConfig {
 	r2Buckets := append([]string(nil), ac.CloudflareR2.Buckets...)
@@ -819,7 +842,7 @@ func (ac *AppConfig) ToSchedulerConfig() *SchedulerConfig {
 		R2AccountID:             ac.CloudflareR2.AccountID,
 		R2APIToken:              ac.CloudflareR2.APIToken,
 		R2Buckets:               r2Buckets,
-		VendorDBPath:            ac.AuditAggregated.DBPath,
+		VendorDBPath:            VendorReportDBPath(),
 		VendorRawReportDays:     ac.AuditAggregated.RetentionYears * 365,
 		VendorHourlySummaryDays: ac.AuditAggregated.RetentionYears * 365,
 		VendorDailySummaryDays:  ac.AuditAggregated.RetentionYears * 365,

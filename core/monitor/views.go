@@ -2,7 +2,6 @@ package monitor
 
 import (
 	"bytes"
-	"encoding/csv"
 	"fmt"
 	"html/template"
 	"log"
@@ -89,24 +88,10 @@ func parseMonitorAuditTime(raw string) *time.Time {
 func writeAuditCSV(w http.ResponseWriter, rows []audit.Event) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="audit_log.csv"`)
-	cw := csv.NewWriter(w)
-	_ = cw.Write([]string{"time", "event", "user", "role", "ip", "method", "path", "query", "result", "message"})
-	for _, rec := range rows {
-		// 監査 CSV も他 export 同様に数式インジェクション対策する。
-		_ = cw.Write([]string{
-			csvSafe(rec.Time),
-			csvSafe(rec.Event),
-			csvSafe(rec.User),
-			csvSafe(rec.Role),
-			csvSafe(rec.IP),
-			csvSafe(rec.Method),
-			csvSafe(rec.Path),
-			csvSafe(rec.Query),
-			csvSafe(rec.Result),
-			csvSafe(rec.Message),
-		})
+	// 監査 CSV も他 export 同様に BOM を付け、数式インジェクション対策する（audit.WriteCSV）。
+	if err := audit.WriteCSV(w, rows); err != nil {
+		log.Printf("ERROR: monitor: audit CSV write error: %v", err)
 	}
-	cw.Flush()
 }
 
 // ServeHTTP は Monitor パス配下のリクエストをディスパッチする (http.Handler 実装)
@@ -138,6 +123,11 @@ func (h *Handler) renderAuditLog(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if strings.EqualFold(strings.TrimSpace(q.Get("audit_export")), "csv") {
+		if err != nil {
+			// 読めなかった分を空の正常な CSV に見せない。
+			http.Error(w, "500 Internal Server Error: 監査ログの読み込みに失敗しました", http.StatusInternalServerError)
+			return
+		}
 		writeAuditCSV(w, rows)
 		return
 	}
@@ -308,7 +298,7 @@ func (h *Handler) renderAuditLog(w http.ResponseWriter, r *http.Request) {
 		Now:                  heartdesk.FormatDatetime(time.Now().In(heartdesk.JST())),
 		IsMaint:              GetMaintenanceMode(),
 		CurrentAgentID:       "",
-		ServerTree:           agentOverviewForRequest(r),
+		ServerTree:           h.agentOverviewForRequest(r),
 		Nav: []NavSection{
 			{NavGroup: "管理"},
 			{NavItem: NavItem{ID: "audit-log", Label: "🧾 監査ログ"}},
@@ -479,7 +469,7 @@ func (h *Handler) renderInfraDoc(w http.ResponseWriter, r *http.Request, view st
 		Now:                       heartdesk.FormatDatetime(time.Now().In(heartdesk.JST())),
 		IsMaint:                   GetMaintenanceMode(),
 		CurrentAgentID:            "",
-		ServerTree:                agentOverviewForRequest(r),
+		ServerTree:                h.agentOverviewForRequest(r),
 		Nav: []NavSection{
 			{NavGroup: "ドキュメント"},
 			{NavItem: serverDocItem},
@@ -513,7 +503,7 @@ func (h *Handler) renderInfraDoc(w http.ResponseWriter, r *http.Request, view st
 
 // renderAgentsOverview は ?view=agents_overview の全サーバー概要画面を返す
 func (h *Handler) renderAgentsOverview(w http.ResponseWriter, r *http.Request) {
-	items := agentOverviewForRequest(r)
+	items := h.agentOverviewForRequest(r)
 	csrfToken := auth.EnsureCSRFCookie(w, r)
 	user := middleware.GetUser(r.Context())
 	type agentOverviewCardData struct {
@@ -626,14 +616,14 @@ func (h *Handler) renderServerDetail(w http.ResponseWriter, r *http.Request) {
 	childCardModes := normalizeChildCardModes(session.ChildCardModes)
 
 	// 表示可能カードのナビとカードHTMLを構築
-	nav := buildServerDetailNav(visibleCards, cardModes, cfg)
+	nav := buildServerDetailNav(visibleCards, cardModes, cfg, seen.AgentID)
 	// heartdesk 自身のサーバー（is_primary = true の agent）はローカル実行と同等なので agentID="" 扱いにする
 	ssrAgentID := seen.AgentID
 	isLocal := h.appCfg.IsLocalAgent(ssrAgentID)
 	if isLocal {
 		ssrAgentID = ""
 	}
-	cards := buildServerDetailCards(h, visibleCards, cardModes, ssrAgentID, r)
+	cards := buildServerDetailCards(h, visibleCards, cardModes, ssrAgentID, seen.AgentID, r)
 
 	data := ServerDetailPageData{
 		PageTitle:                 CurrentMonitorIdentity().AppName,
@@ -665,7 +655,7 @@ func (h *Handler) renderServerDetail(w http.ResponseWriter, r *http.Request) {
 		Now:                       heartdesk.FormatDatetime(time.Now().In(heartdesk.JST())),
 		IsMaint:                   isLocal && GetMaintenanceMode(),
 		CurrentAgentID:            seen.AgentID,
-		ServerTree:                agentOverviewForRequest(r),
+		ServerTree:                h.agentOverviewForRequest(r),
 		Nav:                       nav,
 		Cards:                     cards,
 		JSVars:                    template.JS(GetIPMgmtJSVars(h.appCfg, seen.AgentID)),
@@ -737,8 +727,9 @@ func monitorCardMetaJS(cfg *config.AppConfig, visibleCards []navmeta.MonitorCard
 	return template.JS(safeJSON(metaByID))
 }
 
-// buildServerDetailNav は表示可能カードからナビセクション一覧を構築する
-func buildServerDetailNav(visibleCards []navmeta.MonitorCardMeta, cardModes map[string]string, cfg *config.AppConfig) []NavSection {
+// buildServerDetailNav は表示可能カードからナビセクション一覧を構築する。
+// agentID は DL ボタンの ?agent= に使う（表示中の agent の記録を持ち出すため）。
+func buildServerDetailNav(visibleCards []navmeta.MonitorCardMeta, cardModes map[string]string, cfg *config.AppConfig, agentID string) []NavSection {
 	items := make([]NavItem, 0, len(visibleCards))
 	for _, card := range visibleCards {
 		if cardModes[card.ID] == "hidden" {
@@ -749,6 +740,9 @@ func buildServerDetailNav(visibleCards []navmeta.MonitorCardMeta, cardModes map[
 		// monitorNavDefaultsByID から既定値を補完
 		if def, ok := monitorNavDefaultsByID[card.ID]; ok {
 			item.Exports = append([]string(nil), def.Exports...)
+			if len(item.Exports) > 0 {
+				item.ExportAgentID = agentID
+			}
 			item.CountMode = def.CountMode
 			item.DefaultLimit = def.DefaultLimit
 			item.NoRefresh = def.NoRefresh

@@ -2,8 +2,10 @@ package alerts
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -37,16 +39,77 @@ var ncAgentIDPattern = regexp.MustCompile(`^[a-z0-9_]+-[a-z0-9_][a-z0-9_-]*$`)
 // ncLogLine は nextcloud.jsonl / agents/<id>/{audit,nextcloud_login}.jsonl の
 // 1 レコードのうち、判定に使うフィールドだけを取り出す最小デコード対象。
 type ncLogLine struct {
-	TS   string `json:"ts"`
-	User string `json:"user"`
-	Msg  string `json:"msg"`
+	TS     string `json:"ts"`
+	User   string `json:"user"`
+	Msg    string `json:"msg"`
+	IP     string `json:"ip"`
+	Method string `json:"method"`
+	UA     string `json:"ua"`
+}
+
+// ncUserEvent は通知 1 件の元になる、作成またはログインの 1 イベント。
+type ncUserEvent struct {
+	Time  string
+	UID   string
+	IP    string
+	Extra string // 通知文の末尾に足す補足行（作成方法・接続ソフト）。無ければ空。
+}
+
+// ncCreatedDetail は作成イベントの「作成方法」行を返す。
+//
+// Nextcloud の監査ログは、サーバー上の occ で作ると userAgent が "--" で method が空になる。
+// 画面や API から作ると method（POST 等）が入る。どちらにも当てはまらないときは断定しない。
+// URL は顧客のフォルダ名などを含みうるので通知文には出さない。
+func ncCreatedDetail(method, ua string) string {
+	method = strings.ToUpper(strings.TrimSpace(method))
+	switch {
+	case method != "" && ncSafeToken(method):
+		return "作成方法: 画面または API 経由（" + method + "）"
+	case strings.TrimSpace(ua) == "--":
+		return "作成方法: サーバー上のコマンド（occ）"
+	default:
+		return "作成方法: 不明"
+	}
+}
+
+// ncLoginDetail はログインイベントの「接続ソフト」行を返す（User-Agent の先頭 100 文字）。
+func ncLoginDetail(ua string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if r < 32 || r == 127 {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(ua))
+	runes := []rune(cleaned)
+	if len(runes) > 100 {
+		runes = runes[:100]
+	}
+	cleaned = string(runes)
+	if cleaned == "" || cleaned == "--" {
+		return "接続ソフト: 不明"
+	}
+	return "接続ソフト: " + cleaned
+}
+
+// ncSafeToken は method のような短い英大文字だけの語かを返す（通知文へ出してよい形か）。
+func ncSafeToken(s string) bool {
+	if s == "" || len(s) > 16 {
+		return false
+	}
+	for _, r := range s {
+		if r < 'A' || r > 'Z' {
+			return false
+		}
+	}
+	return true
 }
 
 // ncSource は 1 つの Nextcloud（Monitor 自身、または Nextcloud 連携ありの Agent 1 台）を表す。
 type ncSource struct {
-	scope string   // AlertState（PendingNCUsers・cooldown key）で使うスコープ識別子。"local" または agent_id。
-	label string   // 通知文に出す表示（テナント ID または agent_id）。
-	paths []string // 読み取り対象 JSONL のフルパス。
+	scope      string   // AlertState（PendingNCUsers・cooldown key）で使うスコープ識別子。"local" または agent_id。
+	label      string   // 通知文に出す表示（テナント ID または agent_id）。
+	paths      []string // 読み取り対象 JSONL のフルパス。
+	eventScope string   // 同一の Nextcloud を収集する経路だけ共通化する。
 }
 
 // ncLocalJSONLPath は Monitor 自身の Nextcloud（Agent 経由ではない）が書く
@@ -85,7 +148,7 @@ func ncSources(cfg *config.AppConfig) []ncSource {
 			localLabel = t
 		}
 	}
-	out := []ncSource{{scope: "local", label: localLabel, paths: []string{ncLocalJSONLPath()}}}
+	out := []ncSource{{scope: "local", label: localLabel, paths: []string{ncLocalJSONLPath()}, eventScope: "local"}}
 
 	if cfg == nil {
 		return out
@@ -112,13 +175,20 @@ func ncSources(cfg *config.AppConfig) []ncSource {
 		if !ok1 || !ok2 {
 			continue
 		}
-		out = append(out, ncSource{scope: id, label: id, paths: []string{auditPath, loginPath}})
+		scope := id
+		// A primary agent for this tenant observes the same host as the local
+		// collector. Keep unrelated primary agents and tenants isolated.
+		tenant := strings.TrimSpace(cfg.VendorLicense.TenantID)
+		if tenant != "" && strings.HasPrefix(id, tenant+"-") && cfg.Agents[id].IsPrimary {
+			scope = "local"
+		}
+		out = append(out, ncSource{scope: id, label: id, paths: []string{auditPath, loginPath}, eventScope: scope})
 	}
 	return out
 }
 
 // readNCTail は Nextcloud イベント JSONL を offset ベースで読む（lockout.go の
-// readLockoutTail / resource.go の readResourceTail と同型）。
+// readLockoutTail と同型）。
 //
 // 3 つ目の戻り値は「このファイルを実際に読めたか」。読めなかった場合
 // （ファイル未生成・stat / seek 失敗）は false を返し、呼び出し側は
@@ -182,16 +252,36 @@ func evaluateNCUserEvents(cfg *config.AppConfig, rules AlertRules, state *AlertS
 
 	now := nowFn()
 	var out []string
+	if state.DeliveredNCEvents == nil {
+		state.DeliveredNCEvents = make(map[string]time.Time)
+	}
+	for key, at := range state.DeliveredNCEvents {
+		if now.Sub(at) > ncPendingUserTTL {
+			delete(state.DeliveredNCEvents, key)
+		}
+	}
 
 	for _, src := range ncSources(cfg) {
-		var createdEvents []struct {
-			Time string
-			UID  string
+		// Retain the source state until every attempted notification succeeds.
+		// Cooldowns of delivered keys remain committed when a source is retried.
+		prevOffsets := make(map[string]int64, len(src.paths))
+		seenPaths := make(map[string]bool, len(src.paths))
+		for _, path := range src.paths {
+			if value, ok := state.Offsets[path]; ok {
+				prevOffsets[path] = value
+				seenPaths[path] = true
+			}
 		}
-		var loginEvents []struct {
-			Time string
-			UID  string
+		pendingPrefix := src.scope + "|"
+		prevPending := map[string]time.Time{}
+		for key, value := range state.PendingNCUsers {
+			if strings.HasPrefix(key, pendingPrefix) {
+				prevPending[key] = value
+			}
 		}
+		undelivered := false
+		var createdEvents []ncUserEvent
+		var loginEvents []ncUserEvent
 
 		for _, path := range src.paths {
 			prevOffset, seenBefore := state.Offsets[path]
@@ -209,10 +299,7 @@ func evaluateNCUserEvents(cfg *config.AppConfig, rules AlertRules, state *AlertS
 			}
 			for _, l := range lines {
 				if uid := nclog.ExtractUserCreated(l.Msg); uid != "" {
-					createdEvents = append(createdEvents, struct {
-						Time string
-						UID  string
-					}{Time: l.TS, UID: uid})
+					createdEvents = append(createdEvents, ncUserEvent{Time: l.TS, UID: uid, IP: l.IP, Extra: ncCreatedDetail(l.Method, l.UA)})
 					continue
 				}
 				if nclog.ExtractLoginResult(l.Msg) == "success" {
@@ -223,10 +310,7 @@ func evaluateNCUserEvents(cfg *config.AppConfig, rules AlertRules, state *AlertS
 					if uid == "" {
 						continue
 					}
-					loginEvents = append(loginEvents, struct {
-						Time string
-						UID  string
-					}{Time: l.TS, UID: uid})
+					loginEvents = append(loginEvents, ncUserEvent{Time: l.TS, UID: uid, IP: l.IP, Extra: ncLoginDetail(l.UA)})
 				}
 			}
 		}
@@ -234,8 +318,18 @@ func evaluateNCUserEvents(cfg *config.AppConfig, rules AlertRules, state *AlertS
 		for _, ev := range createdEvents {
 			if createdDefined && createdRule.Enabled {
 				key := ruleNCUserCreated + ":" + src.scope + ":" + ev.UID
-				if shouldAlert(key, 0, createdRule.CooldownSec, state, now) {
-					out = append(out, fire(rules, ruleNCUserCreated, ncUserMessage("Nextcloud 新規ユーザー作成", ev.UID, src.label, ev.Time)))
+				eventKey := fmt.Sprintf("%x", sha256.Sum256([]byte(ruleNCUserCreated+"\x00"+src.eventScope+"\x00"+ev.UID+"\x00"+ev.Time)))
+				snap := snapshotAlertKey(key, state)
+				_, delivered := state.DeliveredNCEvents[eventKey]
+				if (!delivered || ev.Time == "") && shouldAlert(key, 0, createdRule.CooldownSec, state, now) {
+					if msg, ok := fireTracked(rules, ruleNCUserCreated, key, state, snap, ncUserMessage("Nextcloud 新規ユーザー作成", ev.UID, src.label, src.eventScope, ev.Time, ev.IP, ev.Extra)); ok {
+						if ev.Time != "" {
+							state.DeliveredNCEvents[eventKey] = now
+						}
+						out = append(out, msg)
+					} else {
+						undelivered = true
+					}
 				}
 			}
 
@@ -261,9 +355,36 @@ func evaluateNCUserEvents(cfg *config.AppConfig, rules AlertRules, state *AlertS
 
 			if firstLoginDefined && firstLoginRule.Enabled {
 				key := ruleNCUserFirstLogin + ":" + pendingKey
-				if shouldAlert(key, 0, firstLoginRule.CooldownSec, state, now) {
-					out = append(out, fire(rules, ruleNCUserFirstLogin, ncUserMessage("Nextcloud 新規ユーザー初回ログイン", ev.UID, src.label, ev.Time)))
+				eventKey := fmt.Sprintf("%x", sha256.Sum256([]byte(ruleNCUserFirstLogin+"\x00"+src.eventScope+"\x00"+ev.UID+"\x00"+ev.Time)))
+				snap := snapshotAlertKey(key, state)
+				_, delivered := state.DeliveredNCEvents[eventKey]
+				if (!delivered || ev.Time == "") && shouldAlert(key, 0, firstLoginRule.CooldownSec, state, now) {
+					if msg, ok := fireTracked(rules, ruleNCUserFirstLogin, key, state, snap, ncUserMessage("Nextcloud 新規ユーザー初回ログイン", ev.UID, src.label, src.eventScope, ev.Time, ev.IP, ev.Extra)); ok {
+						if ev.Time != "" {
+							state.DeliveredNCEvents[eventKey] = now
+						}
+						out = append(out, msg)
+					} else {
+						undelivered = true
+					}
 				}
+			}
+		}
+		if undelivered {
+			for _, path := range src.paths {
+				if seenPaths[path] {
+					state.Offsets[path] = prevOffsets[path]
+				} else {
+					delete(state.Offsets, path)
+				}
+			}
+			for key := range state.PendingNCUsers {
+				if strings.HasPrefix(key, pendingPrefix) {
+					delete(state.PendingNCUsers, key)
+				}
+			}
+			for key, value := range prevPending {
+				state.PendingNCUsers[key] = value
 			}
 		}
 	}
@@ -279,10 +400,32 @@ func evaluateNCUserEvents(cfg *config.AppConfig, rules AlertRules, state *AlertS
 
 // ncUserMessage は通知文を組み立てる。どの Nextcloud（テナント/Agent）の誰の話かが
 // 受け取った側に分かるよう、label（テナント ID または agent_id）・uid・時刻を必ず入れる。
-func ncUserMessage(label, uid, scopeLabel, ts string) string {
+func ncUserMessage(label, uid, scopeLabel, eventScope, ts, ip, extra string) string {
+	cleanUID := strings.Map(func(r rune) rune {
+		if r < 32 || r == 127 {
+			return -1
+		}
+		return r
+	}, uid)
+	if cleanUID != uid {
+		cleanUID = "不明"
+	}
+	uid = cleanUID
+	if _, ok := nclog.ParseTime(ts); !ok {
+		ts = ""
+	}
 	msg := fmt.Sprintf("%s: %s (%s)", label, uid, scopeLabel)
 	if ts != "" {
 		msg += " " + ts
+	}
+	msg += "\nユーザーID: " + uid + "\n収集元: " + eventScope
+	if parsed := net.ParseIP(strings.TrimSpace(ip)); parsed != nil {
+		msg += "\n記録された接続元IP: " + parsed.String()
+	} else {
+		msg += "\n記録された接続元IP: 不明"
+	}
+	if extra != "" {
+		msg += "\n" + extra
 	}
 	return msg
 }

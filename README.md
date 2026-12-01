@@ -101,6 +101,7 @@ Each `[[users]]` entry has `id`, `username`, `name`, `password_hash`, `role` and
 
 - `role` is one of `vendor_staff`, `tenant_admin`, `tenant_user`.
 - `access_screens` is a list of `monitor` and/or `vendor`. If it is omitted or empty, the user cannot open any screen.
+- `tenant_id` is the tenant the user belongs to (`a-z`, `0-9` and `_`). When `tenants.toml` is in use, every `tenant_admin` and `tenant_user` needs one that is listed in `tenants.toml`, or start-up stops. The session tenant then comes from this field, not from the host name of the login request, and a login sent to another tenant's host is refused. Without `tenants.toml` it is optional and login works as before.
 - `password_hash` is the string `bcrypt$` followed by a bcrypt hash, so a stored value looks like `bcrypt$$2a$12$...`. A bare `$2a$...` hash without the `bcrypt$` prefix is refused. The repository has no command that makes this hash, so use a small program outside the repository. In an empty scratch directory, save this as `main.go`, run `go mod init hashgen && go get golang.org/x/crypto@v0.51.0 && go mod tidy` (the pin keeps it on the same `x/crypto` version as heartdesk; the latest one needs a newer Go), then `go run . '<your password>'`:
 
   ```go
@@ -184,13 +185,44 @@ Settings are read from TOML files in the directory given by `HEARTDESK_CONFIG_DI
 
 ## Embedding the application
 
+The standalone manual alert evaluator is also available as the public `alertscli`
+package. `alertscli.New(Options).Run(testMail)` performs one historical CLI cycle;
+`Options.Paths` lets an embedding application supply all seven input/output paths
+independently, while `TestSubject` and `TestBody` customize test-mail identity.
+Omitted options retain standalone defaults. `Options.Dependencies` replaces clock,
+file, command and mail effects per runner for synthetic verification. `Run(true)`
+still performs normal evaluation before the execution stamp, test mail and state
+save. This compatibility runner retains the manual CLI's legacy state and
+best-effort behavior; it does not use the scheduler's alert evaluation semantics.
+
 The public `github.com/ishizakahiroshi/heartdesk/app` package assembles the same
 Monitor, authentication, report receiver and scheduler used by the standard CLIs.
 Pass an absolute `Options.BaseDir`, explicit `ConfigDir` / `DataDir` when needed,
 and either `Config`, `ConfigLoader`, or configuration files loaded with
 `app.LoadConfig(configDir, tenantID)`. `ConfigLoader` serves the shared tenant
-configuration cache as well as startup. A supplied `Config` and `Environment` map
+configuration cache as well as startup. The agent report, license verify and
+heartbeat endpoints reject unknown tenants before any configuration is loaded or
+cached. A tenant is known when it is the default or running tenant, is listed in
+the routing configuration, has a `tenants/<id>` directory, appears as an agent_id
+prefix in the default configuration, or `Options.TenantExists` returns true for
+it. A successful `ConfigLoader` call does not make a tenant known, so an embedding
+application that serves tenants only through `ConfigLoader` must also set
+`TenantExists`. A supplied `Config` and `Environment` map
 are copied; hook implementations and returned configuration must remain immutable.
+
+An embedding application may set `Config.NCFileAccessDefaultServiceAccounts` to
+define its own fallback for file-access alert classification. Supply it on both
+the startup configuration and each `ConfigLoader` result. It is an in-memory
+embedding field, not a TOML option. The optional `service_accounts` JSON setting
+takes priority when present: `[]` disables service classification and a custom
+list replaces the fallback. Missing or null uses the configuration's fallback;
+standalone heartdesk assumes no service accounts.
+
+`MonitorIdentity.LegacyStorageNamespace` optionally imports collapsed-card,
+server-tree and sidenav-order preferences from a previous namespace before
+rendering. The current namespace takes precedence whenever its key exists;
+unknown or malformed old values are ignored and old keys are retained. The
+default is empty, which disables migration.
 
 ```go
 runtime, err := app.New(app.Options{BaseDir: root, Config: cfg})

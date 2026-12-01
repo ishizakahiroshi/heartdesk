@@ -77,7 +77,7 @@
 					}
 					html += '<tr>'
 						+ '<td class="nowrap">' + escHtml(e.time || '') + '</td>'
-						+ '<td class="nowrap"><code class="ip-clickable" onclick="closeBanHeatmapModal();openIpModal(\'' + escHtml(ip) + '\')">' + escHtml(ip) + '</code>' + ipBadges(ip) + '</td>'
+						+ '<td class="nowrap"><code class="ip-clickable" onclick="closeBanHeatmapModal();openIpModal(\'' + escapeJsAttr(ip) + '\')">' + escHtml(ip) + '</code>' + ipBadges(ip) + '</td>'
 						+ '<td class="nowrap">' + escHtml(flag) + '</td>'
 						+ '<td class="nowrap">' + escHtml(e.jail || '') + '</td>'
 						+ '<td>' + actionHtml + '</td>'

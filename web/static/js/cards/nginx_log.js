@@ -93,7 +93,7 @@
 			var wl = isWhitelisted(row.ip);
 			var banned = BANNED_IPS[row.ip] || '';
 			var disableCb = wl || !!banned;
-			var ipEsc = escHtml(row.ip);
+			var ipEsc = escHtml(row.ip), ipJs = escapeJsAttr(row.ip);
 			var statusEntries = Object.keys(row.statuses).map(function(sc) { return { sc: sc, count: row.statuses[sc] }; });
 			statusEntries.sort(function(a, b) { return b.count - a.count; });
 			var breakdownHtml = '<span class="nginx-status-breakdown">';
@@ -112,10 +112,10 @@
 			}).join(' ');
 			var actionCell = wl ? '<td class="col-action"></td>' : (banned ? '<td class="col-action"><span class="jail-tag jail-tag-banned">BAN済</span></td>' : '<td class="col-action"><button class="btn-ban btn-sm" onclick="event.stopPropagation(); this.closest(\'tr\').querySelector(\'input[type=checkbox]\').checked=true;this.closest(\'tr\').querySelector(\'input[type=checkbox]\').dispatchEvent(new Event(\'change\',{bubbles:true}));">BAN追加</button></td>');
 			html += '<tr data-ip="' + ipEsc + '" data-country="' + escHtml((row.flag || '').replace(/<[^>]*>/g, '').trim()) + '" data-status-summary="' + escHtml(statusAttr) + '" data-port="' + escHtml(portAttr) + '" data-wl="' + (wl ? '1' : '0') + '" data-banned="' + (banned ? '1' : '0') + '"' + (KNOWN_IPS && KNOWN_IPS[row.ip] ? ' data-known="1"' : '')
-				+ loginHistoryRowToggleAttrs('detail', 'renderNginxLogDetail(this.closest(\'.async-content\'), \'' + ipEsc + '\')')
+				+ loginHistoryRowToggleAttrs('detail', 'renderNginxLogDetail(this.closest(\'.async-content\'), \'' + ipJs + '\')')
 				+ '>';
 			html += '<td class="cb-col" onclick="event.stopPropagation();"><input type="checkbox" name="ban_ips[]" value="' + ipEsc + '" data-section="nginx"' + (disableCb ? ' disabled' : '') + '></td>';
-			html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipEsc + '\')">' + ipEsc + '</code>' + ipBadges(row.ip) + '</td>';
+			html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipJs + '\')">' + ipEsc + '</code>' + ipBadges(row.ip) + '</td>';
 			html += '<td class="col-country nowrap">' + escHtml(row.flag) + '</td>';
 			html += '<td class="col-count">' + row.total.toLocaleString() + '</td>';
 			html += '<td class="col-port nowrap">' + portHtml + '</td>';
@@ -198,12 +198,12 @@
 			var nr = logs[i];
 			var wl = isWhitelisted(nr.ip);
 			var flag = flags[nr.ip] || '';
-			var ipEsc = escHtml(nr.ip);
+			var ipEsc = escHtml(nr.ip), ipJs = escapeJsAttr(nr.ip);
 			html += '<tr data-ip="' + ipEsc + '" data-country="' + escHtml(flag) + '" data-status="' + (nr.status ? nr.status.charAt(0) : '') + '" data-port="' + escHtml(nr.port || '') + '" data-wl="' + (wl ? '1' : '0') + '" data-banned="' + (BANNED_IPS[nr.ip] ? '1' : '0') + '"' + (KNOWN_IPS && KNOWN_IPS[nr.ip] ? ' data-known="1"' : '')
 				+ loginHistoryRowToggleAttrs('summary', 'renderNginxLogSummary(this.closest(\'.async-content\'))')
 				+ '>';
 			html += '<td class="cb-col" onclick="event.stopPropagation();"><input type="checkbox" name="ban_ips[]" value="' + ipEsc + '" data-section="nginx"' + (wl ? ' disabled' : '') + '></td>';
-			html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipEsc + '\')">' + ipEsc + '</code>' + ipBadges(nr.ip) + '</td>';
+			html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipJs + '\')">' + ipEsc + '</code>' + ipBadges(nr.ip) + '</td>';
 			html += '<td class="col-country nowrap">' + escHtml(flag) + '</td>';
 			html += '<td class="col-time nowrap">' + escHtml(formatDisplayDateTime(nr.time, '')) + '</td>';
 			html += '<td class="col-port nowrap">' + (nr.port ? '<span class="port-badge port-' + escHtml(nr.port) + '">' + escHtml(nr.port) + '</span>' : '') + '</td>';

@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"mime"
@@ -140,15 +141,14 @@ func (h *Handler) actionIPRemove(w http.ResponseWriter, r *http.Request) {
 	ip := strings.TrimSpace(r.FormValue("ip"))
 	pin := strings.TrimSpace(r.FormValue("pin"))
 
-	// WLM 削除のみ PIN 検証必須（実際の type をサーバー側 JSON から取得）
-	if GetIPType(ip) == "wlm" {
-		if err := VerifyPIN(h.appCfg, pin, pinLockKey(r)); err != nil {
-			writeActionError(w, err.Error(), http.StatusForbidden)
-			return
-		}
+	// WLM（種別が空の行を含む）の削除は PIN 必須。種別は台帳のロックの中で確かめる。
+	var pinErr error
+	requirePIN := func() error {
+		pinErr = VerifyPIN(h.appCfg, pin, pinLockKey(r))
+		return pinErr
 	}
-	if err := RemoveIP(ip); err != nil {
-		writeActionError(w, err.Error(), http.StatusBadRequest)
+	if err := removeManagedIP(ip, "", requirePIN); err != nil {
+		writeIPMgmtError(w, err, pinErr)
 		return
 	}
 	writeActionOK(w, ip+" を削除しました")
@@ -180,14 +180,14 @@ func (h *Handler) actionIPChangeType(w http.ResponseWriter, r *http.Request) {
 	user := middleware.GetUser(r.Context())
 	pin := strings.TrimSpace(r.FormValue("pin"))
 
-	if ipType == "wlm" {
-		if err := VerifyPIN(h.appCfg, pin, pinLockKey(r)); err != nil {
-			writeActionError(w, err.Error(), http.StatusForbidden)
-			return
-		}
+	// 旧種別（空は wlm）か新種別が WLM なら PIN 必須。旧種別は台帳のロックの中で確かめる。
+	var pinErr error
+	requirePIN := func() error {
+		pinErr = VerifyPIN(h.appCfg, pin, pinLockKey(r))
+		return pinErr
 	}
-	if err := ChangeTypeIP(ip, ipType, user); err != nil {
-		writeActionError(w, err.Error(), http.StatusBadRequest)
+	if err := changeManagedIPType(ip, ipType, user, requirePIN); err != nil {
+		writeIPMgmtError(w, err, pinErr)
 		return
 	}
 	now := time.Now().In(heartdesk.JST())
@@ -215,11 +215,21 @@ func (h *Handler) actionWLAdd(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) actionWLRemove(w http.ResponseWriter, r *http.Request) {
 	ip := strings.TrimSpace(r.FormValue("ip"))
-	if err := RemoveIP(ip); err != nil {
+	// WL の行だけを消す（WLM・WLA・known は ip_remove で扱う）
+	if err := removeManagedIP(ip, "wl", nil); err != nil {
 		writeActionError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	writeActionOK(w, ip+" をWLから削除しました")
+}
+
+// writeIPMgmtError は台帳の操作の失敗を返す。PIN の確認で止まったときは 403、それ以外は 400。
+func writeIPMgmtError(w http.ResponseWriter, err, pinErr error) {
+	if pinErr != nil {
+		writeActionError(w, pinErr.Error(), http.StatusForbidden)
+		return
+	}
+	writeActionError(w, err.Error(), http.StatusBadRequest)
 }
 
 // ---- セキュリティ系アクション ----
@@ -407,7 +417,11 @@ func (h *Handler) actionUpdatePassword(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "確認用パスワードが一致しません", http.StatusBadRequest)
 		return
 	}
-	if _, err := auth.DefaultStore().Authenticate(username, current); err != nil {
+	if err := auth.VerifyCurrentPassword(username, current, auth.ClientIP(r)); err != nil {
+		if errors.Is(err, auth.ErrCurrentPasswordLocked) {
+			writeActionError(w, auth.CurrentPasswordLockedMessage, http.StatusTooManyRequests)
+			return
+		}
 		writeActionError(w, "現在のパスワードが正しくありません", http.StatusBadRequest)
 		return
 	}
@@ -437,7 +451,11 @@ func (h *Handler) actionTOTPGenerate(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "秘密鍵の生成に失敗しました", http.StatusInternalServerError)
 		return
 	}
-	auth.DefaultTOTPManager().SetSecret(username, secret, false)
+	// 2FA が有効なあいだは作り直さない（有効な 2FA を黙って外さない）。
+	if !auth.DefaultTOTPManager().SetSecretIfNotEnabled(username, secret) {
+		writeActionError(w, auth.TOTPRegenerateWhileEnabledMessage, http.StatusConflict)
+		return
+	}
 	uri := auth.TOTPProvisioningURI("", username, secret)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{
@@ -479,7 +497,18 @@ func (h *Handler) actionTOTPDisable(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "未認証", http.StatusUnauthorized)
 		return
 	}
-	auth.DefaultTOTPManager().Disable(username)
+	// 2FA を切るには、認証アプリのいまのコードが要る（セッションだけでは外せない）。
+	if err := auth.DisableTOTPWithCode(username, r.FormValue("totp_code"), auth.ClientIP(r)); err != nil {
+		switch {
+		case errors.Is(err, auth.ErrTOTPNotEnabled):
+			writeActionError(w, auth.TOTPNotEnabledMessage, http.StatusConflict)
+		case errors.Is(err, auth.ErrTOTPDisableLocked):
+			writeActionError(w, auth.CurrentPasswordLockedMessage, http.StatusTooManyRequests)
+		default:
+			writeActionError(w, auth.TOTPDisableCodeInvalidMessage, http.StatusBadRequest)
+		}
+		return
+	}
 	writeActionOK(w, "2FAを無効化しました")
 }
 
@@ -553,13 +582,16 @@ func parseAutoUpdateMode(mode string) (enable, ok bool) {
 	return false, false
 }
 
+// autoUpdateToggler preserves the production executor and permits no-host regression tests.
+var autoUpdateToggler = ToggleAutoUpdate
+
 func (h *Handler) actionToggleAutoUpdate(w http.ResponseWriter, r *http.Request) {
 	enable, ok := parseAutoUpdateMode(r.FormValue("mode"))
 	if !ok {
 		writeActionError(w, "mode は enable か disable を指定してください", http.StatusBadRequest)
 		return
 	}
-	if err := ToggleAutoUpdate(enable); err != nil {
+	if err := autoUpdateToggler(enable); err != nil {
 		writeActionError(w, "自動更新設定の変更に失敗しました: "+err.Error(), http.StatusInternalServerError)
 		return
 	}

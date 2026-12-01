@@ -10,6 +10,7 @@ import (
 	"github.com/ishizakahiroshi/heartdesk/internal/audit"
 	"github.com/ishizakahiroshi/heartdesk/internal/auth"
 	"github.com/ishizakahiroshi/heartdesk/internal/authz"
+	"github.com/ishizakahiroshi/heartdesk/internal/config"
 	"github.com/ishizakahiroshi/heartdesk/internal/middleware"
 	"github.com/ishizakahiroshi/heartdesk/internal/routing"
 	"github.com/ishizakahiroshi/heartdesk/internal/scheduler"
@@ -75,7 +76,7 @@ func (h *Handler) dispatchAction(w http.ResponseWriter, r *http.Request, api str
 		})
 		return
 	}
-	if !isMonitorActionAllowed(r, session, api) {
+	if !isMonitorActionAllowed(r, session, api, h.appCfg) {
 		writeActionError(w, "このアカウントでは実行できない操作です", http.StatusForbidden)
 		audit.LogRequest(r, event, user, role, "fail", "このアカウントでは実行できない操作です", map[string]string{
 			"http_status": strconv.Itoa(http.StatusForbidden),
@@ -282,7 +283,10 @@ func normalizeMonitorActionKey(api string) string {
 	}
 }
 
-func isMonitorActionAllowed(r *http.Request, sess auth.Session, api string) bool {
+// isMonitorActionAllowed は role / tenant / user 層（セッション）と agent 層の禁止を合わせて判定する。
+// ?agent= が無い要求は heartdesk 本体（is_primary の agent）で実行されるため、cfg の
+// is_primary の agent に付けた agent 層の禁止も効かせる。
+func isMonitorActionAllowed(r *http.Request, sess auth.Session, api string, cfg *config.AppConfig) bool {
 	key := normalizeMonitorActionKey(api)
 	if key == "" {
 		return false
@@ -293,35 +297,78 @@ func isMonitorActionAllowed(r *http.Request, sess auth.Session, api string) bool
 	}
 	agentID := strings.TrimSpace(r.URL.Query().Get("agent"))
 	if agentID == "" {
-		return allowed
+		return !primaryAgentLayerDenies(r, sess, cfg, key)
 	}
-	// URL host から解決した tenant が nil でもフェイルオープン
-	// しないよう、agent_id から導出した tenant_id を fallback として使う。
+	// agent 層の禁止は、URL host から解決した tenant・セッションの tenant（users.toml の所属）・
+	// agent_id の先頭から導いた tenant のどれかに禁止があれば禁止にする（primaryAgentLayerDenies と同じ）。
+	// host だけで決めると、別テナントの host を送るだけで agent 自身のテナントの禁止を飛ばせる。
 	// 上流の dispatchAction で enforceAgentTenantBoundary により agent と session
 	// のテナント一致は別途強制されている（vendor_staff のみ bypass）。
-	tenantID := ""
+	requestTenant := ""
 	if tenant := routing.GetTenantByRequest(r); tenant != nil {
-		tenantID = strings.TrimSpace(tenant.TenantID)
-	}
-	if tenantID == "" {
-		tenantID = tenantIDFromAgentID(agentID)
-	}
-	if tenantID == "" {
-		return allowed
+		requestTenant = strings.TrimSpace(tenant.TenantID)
 	}
 	actionsTenants := authz.ActionsTenants()
-	te, ok := actionsTenants.Tenants[tenantID]
-	if !ok {
-		return allowed
-	}
-	ae, ok := te.Agents[agentID]
-	if !ok {
-		return allowed
-	}
-	if v, ok := authz.ActionPolicyValue(ae.Actions, key); ok {
-		return v
+	for _, tenantID := range []string{requestTenant, strings.TrimSpace(sess.TenantID), tenantIDFromAgentID(agentID)} {
+		if tenantID == "" {
+			continue
+		}
+		te, ok := actionsTenants.Tenants[tenantID]
+		if !ok {
+			continue
+		}
+		ae, ok := te.Agents[agentID]
+		if !ok {
+			continue
+		}
+		if v, ok := authz.ActionPolicyValue(ae.Actions, key); ok && !v {
+			return false
+		}
 	}
 	return allowed
+}
+
+// primaryAgentLayerDenies は、cfg の is_primary の agent のどれかに key の禁止が
+// agent 層で書かれていれば true を返す。テナントは ?agent= ありの経路と同じく
+// URL host から解決したもの・セッションのテナント・agent_id の先頭から導いたものを見る。
+func primaryAgentLayerDenies(r *http.Request, sess auth.Session, cfg *config.AppConfig, key string) bool {
+	if cfg == nil || len(cfg.Agents) == 0 {
+		return false
+	}
+	requestTenant := ""
+	if tenant := routing.GetTenantByRequest(r); tenant != nil {
+		requestTenant = strings.TrimSpace(tenant.TenantID)
+	}
+	actionsTenants := authz.ActionsTenants()
+	for id, agent := range cfg.Agents {
+		if !agent.IsPrimary {
+			continue
+		}
+		// ?agent= と照合されるのは map のキー（IsLocalAgent と同じ）。agent_id の値が
+		// 別に書かれていればそちらの名前の禁止も見る。
+		for _, agentID := range []string{strings.TrimSpace(id), strings.TrimSpace(agent.AgentID)} {
+			if agentID == "" {
+				continue
+			}
+			for _, tenantID := range []string{requestTenant, strings.TrimSpace(sess.TenantID), tenantIDFromAgentID(agentID)} {
+				if tenantID == "" {
+					continue
+				}
+				te, ok := actionsTenants.Tenants[tenantID]
+				if !ok {
+					continue
+				}
+				ae, ok := te.Agents[agentID]
+				if !ok {
+					continue
+				}
+				if v, ok := authz.ActionPolicyValue(ae.Actions, key); ok && !v {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func isAgentUnsupportedAction(actionKey string) bool {

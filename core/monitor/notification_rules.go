@@ -52,12 +52,14 @@ var AlertRuleDefOrder = []string{
 	"nc_user_created",
 	"nc_user_first_login",
 	"nc_mass_access",
+	"nc_mass_delete",
 	"nc_folder_sweep",
 	"nc_new_ip_access",
 	"nc_off_hours_access",
 	"nc_public_link_burst",
 	"nc_service_new_ip",
 	"nc_service_volume",
+	"integration_http_error",
 }
 
 // ncCountThresholdMax は Nextcloud の取得ルール（件数で判定する）のしきい値の上限。
@@ -94,6 +96,11 @@ var AlertRuleDefs = map[string]AlertRuleDef{
 		HasThreshold: true, ThresholdMin: 1, ThresholdMax: ncCountThresholdMax, IntegerThreshold: true,
 		DefaultThreshold: 300, DefaultCooldownSec: 10800,
 	},
+	"nc_mass_delete": {
+		Label: "Nextcloud 大量削除", Desc: "1人の直近60分の削除件数（連携アカウントは対象外）",
+		HasThreshold: true, ThresholdMin: 1, ThresholdMax: ncCountThresholdMax, IntegerThreshold: true,
+		DefaultThreshold: 300, DefaultCooldownSec: 10800,
+	},
 	"nc_folder_sweep": {
 		// 数えられるフォルダは 1 人 1 窓あたり alerts 側の上限まで。それより大きいしきい値は届かない。
 		Label: "Nextcloud 多数フォルダ巡回", Desc: "1人の直近60分に取得したフォルダ数",
@@ -124,6 +131,13 @@ var AlertRuleDefs = map[string]AlertRuleDef{
 		Label: "Nextcloud 連携アカウントの大量取得", Desc: "連携アカウントの直近60分の取得件数・0 は判定しない",
 		HasThreshold: true, ThresholdMin: 0, ThresholdMax: ncCountThresholdMax, IntegerThreshold: true,
 		DefaultThreshold: 0, DefaultCooldownSec: 10800,
+	},
+	// 連携アプリ自身が受領書で「失敗した」と申告した HTTP エラー（internal/alerts/integration_http_error.go）。
+	// 既定は無効（保存されていないルールは無効）。継続秒は使わない。
+	"integration_http_error": {
+		Label: "連携アプリのHTTPエラー", Desc: "受領書と突き合わせた連携アプリ自身のHTTPエラー件数・対象と送信元ごとに通知",
+		HasThreshold: true, ThresholdMin: 1, ThresholdMax: ncCountThresholdMax, IntegerThreshold: true,
+		DefaultThreshold: 1, DefaultCooldownSec: 10800,
 	},
 }
 
@@ -162,12 +176,9 @@ func saveAlertRulesFile(cfg *config.AppConfig, f AlertRulesFile) error {
 		return err
 	}
 	// smtp_pass（平文のパスワード）を含むので、所有者だけが読み書きできる権限にする。
-	// WriteFile の権限指定は新規作成時にしか効かないため、既存の 0644 のファイルは Chmod で締め直す。
-	path := alertRulesPath(cfg)
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(path, 0o600)
+	// 書きかけで壊すと scheduler の評価が止まり smtp の設定も読めなくなるため、
+	// 一時ファイルに書いて Sync してから置き換える（置き換えたファイルは 0600）。
+	return alerts.WriteFileAtomic(alertRulesPath(cfg), data, 0o600)
 }
 
 // loadAlertRulesFileForUpdate は保存前に既存の alert_rules.json を読む（書き込みロック済みで呼ぶこと）。

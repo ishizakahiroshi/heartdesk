@@ -78,6 +78,23 @@ var authzActionMetaByID = map[string]authzActionMeta{
 	"search_ip":             {Label: "IP横断検索", Feature: "IP詳細モーダル表示", CardIDs: []string{navmeta.CardSecIPMgmt, navmeta.CardSecThreatScore, navmeta.CardSecNcHighScore, navmeta.CardSecNginxLog, navmeta.CardSecHoneypotAccess, navmeta.CardSecNc4xxAccess}},
 }
 
+// authzReadOnlyActionIDs は利用者管理で禁止できる読み取り系アクション。どれも GET ?api= の
+// 名前と同じで、dispatchAPI は isReadOnlyMonitorAPI でこの一覧を引いて action 権限を確かめる。
+var authzReadOnlyActionIDs = []string{
+	"nginx_log", "nginx_url_detail", "ban_heatmap_cell", "honeypot_heatmap_cell",
+	"honeypot_access", "honeypot_all", "threat_score_history", "threat_event_history", "search_ip",
+}
+
+// isReadOnlyMonitorAPI は api が読み取り系アクションの GET API かを返す。
+func isReadOnlyMonitorAPI(api string) bool {
+	for _, id := range authzReadOnlyActionIDs {
+		if id == api {
+			return true
+		}
+	}
+	return false
+}
+
 func GetAuthzCatalog() authzCatalogResponse {
 	roles := []authzRoleEntry{
 		{ID: string(auth.RoleVendorStaff), DefaultScreens: auth.DefaultAccessScreens(string(auth.RoleVendorStaff))},
@@ -118,10 +135,7 @@ func authzActionList() []authzActionEntry {
 		"highscore_dismiss", "highscore_ban", "bulk_ban",
 		"backup_run", "save_alert_rules", "save_alert_recipients",
 	}
-	readonly := []string{
-		"nginx_log", "nginx_url_detail", "ban_heatmap_cell", "honeypot_heatmap_cell",
-		"honeypot_access", "honeypot_all", "threat_score_history", "threat_event_history", "search_ip",
-	}
+	readonly := authzReadOnlyActionIDs
 	entries := make([]authzActionEntry, 0, len(destructive)+len(readonly))
 	for _, id := range destructive {
 		entries = append(entries, authzActionEntry{
@@ -213,6 +227,7 @@ type authzUserEntry struct {
 	Name          string           `json:"name"`
 	Role          string           `json:"role"`
 	Disabled      bool             `json:"disabled"`
+	TenantID      string           `json:"tenant_id"`
 	AccessScreens []string         `json:"access_screens"`
 	Policy        authzUserPolicy  `json:"policy"`
 	AuthnStatus   authzAuthnStatus `json:"authn_status"`
@@ -260,6 +275,7 @@ func GetAuthzPolicyUsers() authzUsersResponse {
 			Name:          u.Name,
 			Role:          u.Role,
 			Disabled:      u.Disabled,
+			TenantID:      u.TenantID,
 			AccessScreens: screens,
 			Policy:        policy,
 			AuthnStatus: authzAuthnStatus{
@@ -277,6 +293,9 @@ type authzCreateRequest struct {
 	Role          string   `json:"role"`
 	Password      string   `json:"password"`
 	AccessScreens []string `json:"access_screens"`
+	// TenantID は所属テナント（users.toml の tenant_id）。tenants.toml を使う構成では、
+	// tenant_admin / tenant_user に必須（auth.CheckUserTenantForRole）。
+	TenantID string `json:"tenant_id"`
 }
 
 func CreateUser(w http.ResponseWriter, r *http.Request) {
@@ -302,8 +321,12 @@ func CreateUser(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "無効なロール値です: "+req.Role, http.StatusBadRequest)
 		return
 	}
+	if err := auth.CheckUserTenantForRole(string(newRole), req.TenantID); err != nil {
+		writeActionError(w, "所属テナントを確かめてください: "+err.Error(), http.StatusBadRequest)
+		return
+	}
 	store := auth.DefaultStore()
-	if err := store.AddUser(username, req.Name, string(newRole), req.Password); err != nil {
+	if err := store.AddUserWithTenant(username, req.Name, string(newRole), req.Password, req.TenantID); err != nil {
 		writeActionError(w, "ユーザー作成に失敗しました: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -321,6 +344,8 @@ type authzSaveRequest struct {
 	Role          string          `json:"role"`
 	AccessScreens []string        `json:"access_screens"`
 	Policy        authzUserPolicy `json:"policy"`
+	// TenantID は所属テナント（users.toml の tenant_id）。空なら今の値を変えない。
+	TenantID string `json:"tenant_id"`
 }
 
 func SaveAuthzPolicy(w http.ResponseWriter, r *http.Request) {
@@ -348,11 +373,50 @@ func SaveAuthzPolicy(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "無効なロール値です: "+req.Role, http.StatusBadRequest)
 		return
 	}
-	if newRole != currentUser.Role {
+	// tenants.toml を使う構成では、テナントの利用者に所属テナントが要る（次の起動の検証で止まる users.toml を作らない）。
+	// 書き込みを始める前に確かめる。
+	newTenant := strings.TrimSpace(req.TenantID)
+	effectiveTenant := currentUser.TenantID
+	if newTenant != "" {
+		effectiveTenant = newTenant
+	}
+	if err := auth.CheckUserTenantForRole(string(newRole), effectiveTenant); err != nil {
+		writeActionError(w, "所属テナントを確かめてください: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	// ここから先は users.toml / actions_user.toml / cards_user.toml を順に書く。途中で失敗しても
+	// 先に書いた分（ロールの引き下げなど）は残るので、成否にかかわらず対象ユーザーの既存セッションを消す。
+	// 既存セッションには Role / AccessScreens / ActionPermissions / CardModes が焼き込まれているため。
+	defer auth.DefaultSessionManager().DeleteByUsername(username, "")
+	// store の UpdateUserRole / UpdateUserTenant は、書くたびにロールと所属テナントの組み合わせを確かめる。
+	// 途中の状態でも断られないように、テナントのロールへ変えるときは所属テナントを先に、
+	// vendor_staff へ変えるときはロールを先に書く。
+	updateRole := func() bool {
+		if newRole == currentUser.Role {
+			return true
+		}
 		if err := store.UpdateUserRole(username, newRole); err != nil {
 			writeActionError(w, "ロール更新に失敗しました: "+err.Error(), http.StatusInternalServerError)
+			return false
+		}
+		return true
+	}
+	updateTenant := func() bool {
+		if newTenant == "" || newTenant == currentUser.TenantID {
+			return true
+		}
+		if err := store.UpdateUserTenant(username, newTenant); err != nil {
+			writeActionError(w, "所属テナントの更新に失敗しました: "+err.Error(), http.StatusInternalServerError)
+			return false
+		}
+		return true
+	}
+	if auth.Role(newRole) == auth.RoleVendorStaff {
+		if !updateRole() || !updateTenant() {
 			return
 		}
+	} else if !updateTenant() || !updateRole() {
+		return
 	}
 	if err := store.UpdateAccessScreens(username, req.AccessScreens); err != nil {
 		writeActionError(w, "アクセス画面設定の更新に失敗しました: "+err.Error(), http.StatusInternalServerError)
@@ -366,11 +430,7 @@ func SaveAuthzPolicy(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "cards_user.toml の更新に失敗しました: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// role / access_screens / actions deny / cards hide が変わったら
-	// 既存セッションに焼き込まれたキャッシュ（Session.Role / AccessScreens /
-	// ActionPermissions / CardModes / ChildCardModes）が古いまま使われ続けるため、
-	// 対象ユーザーの全セッションを無効化して次回ログインで再評価させる。
-	auth.DefaultSessionManager().DeleteByUsername(username, "")
+	// 対象ユーザーの全セッションの無効化は、上の defer が行う（途中で失敗した場合も含む）。
 	writeActionOK(w, username+" のポリシーを保存しました")
 }
 
@@ -432,6 +492,9 @@ func ResetAuthzPolicy(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "ユーザーが見つかりません: "+username, http.StatusNotFound)
 		return
 	}
+	// SaveAuthzPolicy と同じく、途中で失敗しても先に書いた分は残るので、成否にかかわらず
+	// 対象ユーザーの既存セッション（焼き込みの権限キャッシュ）を消す。
+	defer auth.DefaultSessionManager().DeleteByUsername(username, "")
 	if err := store.ResetAccessScreens(username); err != nil {
 		writeActionError(w, "access_screens のリセットに失敗しました: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -440,8 +503,6 @@ func ResetAuthzPolicy(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "user ポリシーファイルのリセットに失敗しました: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// ポリシーリセットも SaveAuthzPolicy 同様にセッション側の
-	// 焼き込みキャッシュが古くなるため、対象ユーザーの全セッションを無効化する。
-	auth.DefaultSessionManager().DeleteByUsername(username, "")
+	// 対象ユーザーの全セッションの無効化は、上の defer が行う（途中で失敗した場合も含む）。
 	writeActionOK(w, username+" のポリシーを既定値にリセットしました")
 }

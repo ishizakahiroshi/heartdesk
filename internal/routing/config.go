@@ -3,6 +3,7 @@ package routing
 import (
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 	"sync"
@@ -146,7 +147,18 @@ func (c Config) SanitizeNext(raw string) string {
 	if decoded, err := url.QueryUnescape(next); err == nil {
 		next = decoded
 	}
+	// ブラウザは http(s) の URL で '\' を '/' と同じに読み、タブや改行を取り除く。
+	// どちらも外部ホストへの移動に化けうるので、含む値は使わない。
+	if strings.Contains(next, "\\") || containsControlChar(next) {
+		return c.MonitorHome()
+	}
 	if strings.Contains(next, "://") || strings.HasPrefix(next, "//") || !strings.HasPrefix(next, "/") {
+		return c.MonitorHome()
+	}
+	// net/http.Redirect と同じ正規化（'?' より前を path.Clean、末尾の '/' は残す）をしてから判定し、
+	// 正規化した値を返す。判定した値と Location に出る値を一致させる。
+	next = cleanRedirectPath(next)
+	if strings.HasPrefix(next, "//") || !strings.HasPrefix(next, "/") {
 		return c.MonitorHome()
 	}
 
@@ -170,4 +182,27 @@ func (c Config) SanitizeNext(raw string) string {
 	}
 
 	return c.MonitorHome()
+}
+
+func containsControlChar(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// cleanRedirectPath は net/http.Redirect が scheme と host の無い URL に行う正規化と同じことをする。
+func cleanRedirectPath(s string) string {
+	p, query := s, ""
+	if i := strings.Index(p, "?"); i != -1 {
+		p, query = p[:i], p[i:]
+	}
+	trailing := strings.HasSuffix(p, "/")
+	p = path.Clean(p)
+	if trailing && !strings.HasSuffix(p, "/") {
+		p += "/"
+	}
+	return p + query
 }

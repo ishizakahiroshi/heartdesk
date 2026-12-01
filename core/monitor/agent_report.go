@@ -145,6 +145,23 @@ func agentIDFromReportFilename(name string) string {
 	return m[1]
 }
 
+// agentReportFiles は dir にある agentID 自身の月別報告ファイル（report_<agentID>_<YYYYMM>.jsonl）を返す。
+// glob の report_<agentID>_*.jsonl は、名前が「agentID_…」で始まる別 agent のファイルにも一致するため、
+// ファイル名から取り出した agent_id が完全に一致するものだけに絞る。
+func agentReportFiles(dir, agentID string) ([]string, error) {
+	matches, err := filepath.Glob(filepath.Join(dir, fmt.Sprintf("report_%s_*.jsonl", agentID)))
+	if err != nil {
+		return nil, err
+	}
+	out := matches[:0]
+	for _, m := range matches {
+		if agentIDFromReportFilename(filepath.Base(m)) == agentID {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
 // tenantIDFromAgentID は "<tenant_id>-<type>-<name>" 形式の Agent ID からテナント ID を抽出する。
 // 形式が一致しない場合は空文字を返す（呼び出し元がデフォルト値を適用する）。
 func tenantIDFromAgentID(agentID string) string {
@@ -160,9 +177,15 @@ func isValidTenantID(tenantID string) bool {
 	return tenantIDPattern.MatchString(tenantID)
 }
 
+// agentIDMaxLen は認証前に受け取る agent_id の長さの上限（バイト）。
+const agentIDMaxLen = 128
+
 func validateAgentIDTenant(agentID string) (string, error) {
 	// tenant プレフィックスだけでなく agent_id 全体の
 	// 文字種を厳格検証する。これにより `..` / `/` 等を含む agent_id がパス連結に到達しない。
+	if len(agentID) > agentIDMaxLen {
+		return "", fmt.Errorf("invalid agent_id format: too long")
+	}
 	if !isValidAgentID(agentID) {
 		return "", fmt.Errorf("invalid agent_id format: %s", agentID)
 	}
@@ -191,12 +214,6 @@ func agentRemoteAddrHost(r *http.Request) string {
 		return host
 	}
 	return strings.TrimSpace(r.RemoteAddr)
-}
-
-// isLoopbackHost は host（ポートなし IP 文字列）がループバックかを返す。
-func isLoopbackHost(host string) bool {
-	ip := net.ParseIP(strings.TrimSpace(host))
-	return ip != nil && ip.IsLoopback()
 }
 
 // agentReportStrict は StrictLicense（Bearer/JWT 必須）の有効値を返す。
@@ -244,6 +261,12 @@ func AgentReportHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"invalid agent_id format"}`, http.StatusBadRequest)
 		return
 	}
+	// 認証前なので、知らないテナントの設定は読まない（キャッシュを要求の数で増やさない）。
+	if !isKnownAgentTenant(tenantID) {
+		log.Printf("WARN: agent_report: unknown tenant agent=%s", agentID)
+		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
 	// 高頻度経路。毎リクエストの TOML 4 連 DecodeFile + Glob を避け、
 	// プロセス内キャッシュ（tenantID→*AppConfig）を参照する。設定変更時は SIGHUP で
 	// config.ReloadConfigCache() が呼ばれキャッシュが破棄される。
@@ -260,9 +283,10 @@ func AgentReportHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	// 実 TCP 接続元（RemoteAddr）でも allowed_ips を再検証する。:8765 へ nginx を迂回して直結された場合に
 	// X-Real-IP 偽装で allowlist を突破されるのを多層防御で防ぐ。
-	// 正規経路（nginx → loopback プロキシ）では RemoteAddr が loopback になるため
-	// この再検証はスキップし、trustedProxy 経由の realIP 判定に委ねる。
-	if rh := agentRemoteAddrHost(r); rh != "" && !isLoopbackHost(rh) {
+	// 正規経路（nginx 等の信頼プロキシ経由。既定はループバック、追加は [security].trusted_proxies）では
+	// この再検証はスキップし、trustedProxy 経由の realIP 判定に委ねる。判定は realIP（auth.TrustedClientIP）が
+	// ヘッダを採るかどうかと同じ基準にする（ループバック以外のプロキシでプロキシ自身の IP を検査しない）。
+	if rh := agentRemoteAddrHost(r); rh != "" && !auth.IsTrustedProxy(rh) {
 		if err := checkAgentIP(agentID, rh, cfg); err != nil {
 			log.Printf("WARN: agent_report: RemoteAddr not allowed agent=%s remote=%s: %v", agentID, rh, err)
 			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
@@ -576,6 +600,11 @@ func vendorPublicKeyResolver(cfg *config.AppConfig) (func(kid string) (ed25519.P
 		if entry.PublicKeyB64 == "" {
 			continue
 		}
+		// 退役した鍵（state = "retired"）の JWT は受け付けない（ErrUnknownKid で拒否される）。
+		// state を書いていない古い設定（空文字）は、これまでどおり検証に使う。
+		if strings.EqualFold(strings.TrimSpace(entry.State), "retired") {
+			continue
+		}
 		pubKey, err := license.ParsePublicKey(entry.PublicKeyB64)
 		if err != nil {
 			return nil, fmt.Errorf("decode public key %q: %w", kid, err)
@@ -623,10 +652,18 @@ func saveAgentReport(record agentReportRecord, retentionMonths int) error {
 	return nil
 }
 
+// agentReportMonthIndex は年月を通し番号（年*12 + 月 - 1）にする。月の保持の比較に使う。
+func agentReportMonthIndex(year int, month time.Month) int {
+	return year*12 + int(month) - 1
+}
+
+// cleanOldAgentReports は retention_months より古い月のファイルを消す。
+// 当月（now の地域時刻の月。saveAgentReport のファイル名と同じ）とその前の retentionMonths か月は残す。
+// 年月を整数で比べるので、AddDate の月末の繰り越しや、ファイル名の月を UTC で読む時差で
+// 保持期間内の月や当月を消さない。
 func cleanOldAgentReports(dir, agentID string, retentionMonths int, now time.Time) {
-	cutoff := now.AddDate(0, -retentionMonths, 0)
-	pattern := filepath.Join(dir, fmt.Sprintf("report_%s_*.jsonl", agentID))
-	matches, err := filepath.Glob(pattern)
+	keepFrom := agentReportMonthIndex(now.Year(), now.Month()) - retentionMonths
+	matches, err := agentReportFiles(dir, agentID)
 	if err != nil {
 		return
 	}
@@ -646,7 +683,7 @@ func cleanOldAgentReports(dir, agentID string, retentionMonths int, now time.Tim
 		if err != nil {
 			continue
 		}
-		if t.Before(cutoff) {
+		if agentReportMonthIndex(t.Year(), t.Month()) < keepFrom {
 			_ = os.Remove(f)
 		}
 	}
@@ -1059,19 +1096,19 @@ func GetAgentLastSeenByID(agentID string) *AgentLastSeen {
 	return &cp
 }
 
-// GetAgentOverview は全 Agent のサマリーを返す（vendor 向け・フィルタなし）。
+// GetAgentOverview は既定設定の登録 Agent サマリーを返す（vendor 向け）。
 // Monitor 画面・tenant API は GetAgentOverviewForSession / agentOverviewForRequest を使うこと。
 func GetAgentOverview() []AgentOverviewItem {
 	return GetAgentOverviewForSession(string(auth.RoleVendorStaff), "")
 }
 
 // agentOverviewForRequest はセッションの role/tenant でフィルタした overview を返す。
-func agentOverviewForRequest(r *http.Request) []AgentOverviewItem {
+func (h *Handler) agentOverviewForRequest(r *http.Request) []AgentOverviewItem {
 	sess, ok := auth.DefaultSessionManager().SessionFromRequest(r)
 	if !ok {
 		return nil
 	}
-	return GetAgentOverviewForSession(sess.Role, sess.TenantID)
+	return getAgentOverviewForConfig(h.appCfg, sess.Role, sess.TenantID)
 }
 
 // GetAgentOverviewForSession はセッション role/tenant に応じて Agent サマリーを返す。
@@ -1082,6 +1119,29 @@ func GetAgentOverviewForSession(role, tenantID string) []AgentOverviewItem {
 	if err != nil {
 		cfg = &config.AppConfig{}
 	}
+	return getAgentOverviewForConfig(cfg, role, tenantID)
+}
+
+// getAgentOverviewForConfig uses the receiving Monitor's effective inventory.
+// Historical reports remain stored, but must not recreate removed registrations.
+func getAgentOverviewForConfig(cfg *config.AppConfig, role, tenantID string) []AgentOverviewItem {
+	if cfg == nil {
+		cfg = &config.AppConfig{}
+	}
+	registered := make(map[string]config.AgentConfig, len(cfg.Agents)+len(cfg.AggregatorAgentKeys))
+	for id, agent := range cfg.Agents {
+		registered[id] = agent
+	}
+	for id, key := range cfg.AggregatorAgentKeys {
+		if key != "" {
+			if _, exists := registered[id]; !exists {
+				registered[id] = config.AgentConfig{AgentID: id}
+			}
+		}
+	}
+	// An explicitly configured registry is authoritative, including an aggregator
+	// whose keys are all disabled. Keep discovery for legacy unregistered setups.
+	hasRegistry := len(cfg.Agents) > 0 || len(cfg.AggregatorAgentKeys) > 0
 
 	agentLastSeenMu.RLock()
 	seenCopy := make(map[string]*AgentLastSeen, len(agentLastSeen))
@@ -1104,6 +1164,9 @@ func GetAgentOverviewForSession(role, tenantID string) []AgentOverviewItem {
 	sessTenant := strings.TrimSpace(tenantID)
 
 	for _, seen := range seenCopy {
+		if _, ok := registered[seen.AgentID]; hasRegistry && !ok {
+			continue
+		}
 		if !vendorAll {
 			if sessTenant == "" || tenantIDFromAgentID(seen.AgentID) != sessTenant {
 				continue
@@ -1304,9 +1367,7 @@ func loadLatestAgentRecord(agentID string) *agentReportRecord {
 			return rec
 		}
 	}
-	dir := agentReportDirPath()
-	pattern := filepath.Join(dir, fmt.Sprintf("report_%s_*.jsonl", agentID))
-	matches, err := filepath.Glob(pattern)
+	matches, err := agentReportFiles(agentReportDirPath(), agentID)
 	if err != nil || len(matches) == 0 {
 		return nil
 	}

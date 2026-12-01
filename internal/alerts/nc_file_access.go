@@ -24,6 +24,7 @@ import (
 	"hash/fnv"
 	"io"
 	"log"
+	"net"
 	"net/netip"
 	"os"
 	"path"
@@ -43,6 +44,7 @@ import (
 // ルール ID は core/monitor の AlertRuleDefs と一致させる（ラベルの写しは labels.go）。
 const (
 	ruleNCMassAccess      = "nc_mass_access"
+	ruleNCMassDelete      = "nc_mass_delete"
 	ruleNCFolderSweep     = "nc_folder_sweep"
 	ruleNCNewIPAccess     = "nc_new_ip_access"
 	ruleNCOffHoursAccess  = "nc_off_hours_access"
@@ -61,6 +63,7 @@ type ncFADefault struct {
 
 var ncFADefaults = map[string]ncFADefault{
 	ruleNCMassAccess:      {threshold: 300, cooldown: 10800},
+	ruleNCMassDelete:      {threshold: 300, cooldown: 10800},
 	ruleNCFolderSweep:     {threshold: 50, cooldown: 10800},
 	ruleNCNewIPAccess:     {threshold: 50, cooldown: 10800},
 	ruleNCOffHoursAccess:  {threshold: 100, cooldown: 86400},
@@ -120,6 +123,9 @@ var (
 var (
 	// 取得の行: File with id "123" accessed: "/alice@example.com/files/営業/a.pdf"
 	reNCFileAccessed = regexp.MustCompile(`^File with id "?\d+"? accessed: "?(.*?)"?$`)
+	// 削除の行: File with id "123" deleted: "/alice@example.com/files/営業/a.pdf"
+	// 行頭・行末に固定する（ファイル名に同じ文言を入れた行や、ゴミ箱からの復元の行を数えないため）。
+	reNCFileDeleted = regexp.MustCompile(`^File with id "?\d+"? deleted: "?(.*?)"?$`)
 	// 公開リンクの行（Nextcloud の audit.log に出る形）:
 	//   The shared folder with the token "XXXX" by "<持ち主>" has been accessed.
 	//   The shared file with the token "XXXX" by "<持ち主>" has been accessed.
@@ -137,6 +143,9 @@ type ncFileAccessSettings struct {
 	// ServiceAccounts は連携用のサービスアカウント。キー自体が無ければ既定（無し）、
 	// 空配列でも「サービスアカウント無し」として扱う。
 	ServiceAccounts []string `json:"service_accounts"`
+	// TrustedServiceIPs excludes only the specified account and exact IP from
+	// the new-source rule. Other rules and other accounts remain active.
+	TrustedServiceIPs map[string][]string `json:"trusted_service_ips"`
 }
 
 func ncFileAccessSettingsPath() string {
@@ -162,10 +171,13 @@ func loadNCFileAccessSettings() ncFileAccessSettings {
 	return s
 }
 
-func (s ncFileAccessSettings) serviceAccountSet() map[string]bool {
+func (s ncFileAccessSettings) serviceAccountSet(defaults ...[]string) map[string]bool {
 	list := s.ServiceAccounts
 	if list == nil {
 		list = ncFADefaultServiceAccounts
+		if len(defaults) > 0 {
+			list = defaults[0]
+		}
 	}
 	out := map[string]bool{}
 	for _, a := range list {
@@ -245,6 +257,10 @@ type ncFABucket struct {
 	ByIP     map[string]int `json:"ip,omitempty"`
 	ByDevice map[string]int `json:"dev,omitempty"`
 	Lines    map[string]int `json:"lines,omitempty"`
+	// Deleted・DelByIP は削除の件数と接続元（取得の Count・ByIP とは別に数える。
+	// 取得のルール（初めての接続元など）に削除が混ざらないようにするため）。
+	Deleted int            `json:"del,omitempty"`
+	DelByIP map[string]int `json:"dip,omitempty"`
 }
 
 type ncFAUser struct {
@@ -813,6 +829,14 @@ func (g *ncFAIngester) add(raw []byte) {
 				g.addFolder(uid, u, p, ts)
 			}
 		}
+	} else if _, ok := ncFAParseDelete(msg); ok {
+		if uid != "" {
+			b := bucketFor(&g.st.user(uid).Buckets, minute)
+			b.Deleted++
+			if ip != "" {
+				incr(&b.DelByIP, ip)
+			}
+		}
 	} else if token, owner, ok := ncFAParsePublicLink(msg); ok && uid == "" {
 		// 公開リンクの行は user が空（または --）。user が入っている行は公開リンクとして数えない。
 		key := ncFATokenKey(token)
@@ -886,6 +910,15 @@ func ncFANormUser(u string) string {
 // ncFAParseAccess は取得の行からファイルのパスを取り出す。
 func ncFAParseAccess(msg string) (string, bool) {
 	m := reNCFileAccessed.FindStringSubmatch(msg)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+// ncFAParseDelete は削除の行からファイルのパスを取り出す。
+func ncFAParseDelete(msg string) (string, bool) {
+	m := reNCFileDeleted.FindStringSubmatch(msg)
 	if m == nil {
 		return "", false
 	}
@@ -1004,6 +1037,9 @@ func ncFAShellArg(s string) string {
 func evaluateNCFileAccess(cfg *config.AppConfig, rules AlertRules, state *AlertState) []string {
 	settings := loadNCFileAccessSettings()
 	services := settings.serviceAccountSet()
+	if cfg != nil {
+		services = settings.serviceAccountSet(cfg.NCFileAccessDefaultServiceAccounts)
+	}
 	auditPath := ncAuditLogPath(cfg, settings)
 	statePath := ncFAStatePath()
 
@@ -1037,7 +1073,7 @@ func evaluateNCFileAccess(cfg *config.AppConfig, rules AlertRules, state *AlertS
 	ing.logSkipped(auditPath)
 
 	st.prune(now)
-	out := ncFAEvaluate(cfg, rules, state, st, now, services)
+	out := ncFAEvaluate(cfg, rules, state, st, now, services, settings.TrustedServiceIPs)
 	ncFAPruneCooldowns(state, now)
 
 	if err := saveNCFAState(statePath, st); err != nil {
@@ -1070,6 +1106,8 @@ func ncFARuleParams(rules AlertRules, ruleID string) (float64, int, bool) {
 
 type ncFAAgg struct {
 	count    int
+	deleted  int
+	delByIP  map[string]int
 	offHours int
 	byIP     map[string]int
 	byDevice map[string]int
@@ -1077,9 +1115,13 @@ type ncFAAgg struct {
 }
 
 func ncFAAggregate(bs []*ncFABucket) ncFAAgg {
-	a := ncFAAgg{byIP: map[string]int{}, byDevice: map[string]int{}, lines: map[string]int{}}
+	a := ncFAAgg{byIP: map[string]int{}, byDevice: map[string]int{}, lines: map[string]int{}, delByIP: map[string]int{}}
 	for _, b := range bs {
 		a.count += b.Count
+		a.deleted += b.Deleted
+		for k, v := range b.DelByIP {
+			a.delByIP[k] += v
+		}
 		a.offHours += b.OffHours
 		for k, v := range b.ByIP {
 			a.byIP[k] += v
@@ -1150,7 +1192,7 @@ const (
 
 // ncFARuleOrder は通知を組み立てる順（ルールごとの上限もこの単位で数える）。
 var ncFARuleOrder = []string{
-	ruleNCMassAccess, ruleNCFolderSweep, ruleNCNewIPAccess, ruleNCOffHoursAccess,
+	ruleNCMassAccess, ruleNCMassDelete, ruleNCFolderSweep, ruleNCNewIPAccess, ruleNCOffHoursAccess,
 	ruleNCPublicLinkBurst, ruleNCServiceNewIP, ruleNCServiceVolume,
 }
 
@@ -1184,7 +1226,7 @@ func ncFAOverflowFirstStep(ruleID string) string {
 	return ncFAFirstStepUsers
 }
 
-func ncFAEvaluate(cfg *config.AppConfig, rules AlertRules, state *AlertState, st *ncFAState, now time.Time, services map[string]bool) []string {
+func ncFAEvaluate(cfg *config.AppConfig, rules AlertRules, state *AlertState, st *ncFAState, now time.Time, services map[string]bool, trusted map[string][]string) []string {
 	scope := ncFAScopeLabel(cfg)
 	jst := heartdesk.JST()
 	wsTime := now.Add(-ncFAWindow)
@@ -1212,6 +1254,9 @@ func ncFAEvaluate(cfg *config.AppConfig, rules AlertRules, state *AlertState, st
 				// 接続元を判定の単位（IPv6 は /64）にまとめる。本文には実際のアドレスを出す。
 				units := map[string]map[string]int{}
 				for ip, n := range agg.lines {
+					if ncFATrustedServiceIP(trusted[uid], ip) {
+						continue
+					}
 					unit := ncFAIPUnit(ip)
 					if units[unit] == nil {
 						units[unit] = map[string]int{}
@@ -1244,10 +1289,16 @@ func ncFAEvaluate(cfg *config.AppConfig, rules AlertRules, state *AlertState, st
 			continue
 		}
 
+		firstStep := fmt.Sprintf(ncFAFirstStepUserFmt, ncFAShellArg(name))
+		// 削除だけをした利用者（取得が 0 件）も対象にするので、取得が 0 件の判定より前に置く。
+		if th, cd, ok := ncFARuleParams(rules, ruleNCMassDelete); ok && agg.deleted > 0 && float64(agg.deleted) >= th {
+			body := fmt.Sprintf("%s が直近 %d 分で %d 件削除（主な接続元 %s）",
+				name, windowMin, agg.deleted, orUnknown(ncFASanitize(ncFATopKey(agg.delByIP), 64)))
+			add(ruleNCMassDelete, cd, ncFACand{subject: uid, label: name, body: body, firstStep: firstStep})
+		}
 		if agg.count == 0 {
 			continue
 		}
-		firstStep := fmt.Sprintf(ncFAFirstStepUserFmt, ncFAShellArg(name))
 		folders := len(u.Folders)
 
 		if th, cd, ok := ncFARuleParams(rules, ruleNCMassAccess); ok && float64(agg.count) >= th {
@@ -1324,8 +1375,13 @@ func ncFAEvaluate(cfg *config.AppConfig, rules AlertRules, state *AlertState, st
 				over = append(over, c)
 				continue
 			}
+			snap := snapshotAlertKey(key, state)
 			if shouldAlert(key, 0, cd, state, now) {
-				out = append(out, fire(rules, ruleID, format(ruleID, c.body, c.firstStep)))
+				msg, ok := fireTracked(rules, ruleID, key, state, snap, format(ruleID, c.body, c.firstStep))
+				if !ok {
+					continue
+				}
+				out = append(out, msg)
 				sent++
 			}
 		}
@@ -1334,7 +1390,9 @@ func ncFAEvaluate(cfg *config.AppConfig, rules AlertRules, state *AlertState, st
 		}
 		// 上限を超えた分は 1 件にまとめる。まとめにも cooldown を効かせ、まとめた対象はその時点で
 		// 通知済みとして扱う。まとめが cooldown 中なら、対象は次の回の候補に残す。
-		if !shouldAlert(ncFACooldownKey(ruleID, ncFAOverflowSubject), 0, cd, state, now) {
+		overflowKey := ncFACooldownKey(ruleID, ncFAOverflowSubject)
+		overflowSnap := snapshotAlertKey(overflowKey, state)
+		if !shouldAlert(overflowKey, 0, cd, state, now) {
 			continue
 		}
 		labels := make([]string, 0, ncFAOverflowLabels)
@@ -1349,12 +1407,30 @@ func ncFAEvaluate(cfg *config.AppConfig, rules AlertRules, state *AlertState, st
 			example += " など"
 		}
 		body := fmt.Sprintf("ほか %d 件（同じルール）がしきい値を超えた（%s）", len(over), example)
-		out = append(out, fire(rules, ruleID, format(ruleID, body, ncFAOverflowFirstStep(ruleID))))
+		msg, ok := fireTracked(rules, ruleID, overflowKey, state, overflowSnap, format(ruleID, body, ncFAOverflowFirstStep(ruleID)))
+		if !ok {
+			// Failed summaries must not consume the summarized subjects either.
+			continue
+		}
+		out = append(out, msg)
 		for _, c := range over {
 			state.LastAlertTime[ncFACooldownKey(ruleID, c.subject)] = now
 		}
 	}
 	return out
+}
+
+func ncFATrustedServiceIP(allowed []string, value string) bool {
+	ip := net.ParseIP(strings.TrimSpace(value))
+	if ip == nil {
+		return false
+	}
+	for _, entry := range allowed {
+		if candidate := net.ParseIP(strings.TrimSpace(entry)); candidate != nil && candidate.Equal(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // ncFAPruneCooldowns は本機能の cooldown キーのうち、十分に古いものを alert_state.json から消す

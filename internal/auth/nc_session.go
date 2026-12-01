@@ -176,6 +176,26 @@ func (h *HTTPHandler) loginNCWithBase(w http.ResponseWriter, r *http.Request, ba
 		return
 	}
 
+	// パスワードの経路と同じく、ロックアウト中なら入れない。
+	if DefaultLockoutManager().IsLocked(user.Username, ip, time.Now()) {
+		log.Printf("auth: login blocked (lockout) user=%s ip=%s (nc_session)", user.Username, ip)
+		AppendLoginLog(LoginLogEntry{Result: "fail", User: user.Username, IP: ip, UA: r.UserAgent(), Reason: "lockout"})
+		audit.LogRequest(r, "LOGIN_FAILED", user.Username, user.Role, "fail", "lockout", nil)
+		h.renderLogin(w, r, genericLoginError, "")
+		return
+	}
+
+	// 所属テナントと宛先が合わなければ、TOTP の画面へも進ませずに断る（パスワードの経路と同じ）。
+	if h.refuseLoginByTenant(w, r, user, ip) {
+		return
+	}
+
+	// heartdesk で 2FA を有効にした利用者は、Nextcloud のログインだけでは入れない。
+	// パスワードの経路と同じ TOTP の入力画面へ回す（成功後の access_screens の確認もそちらで行う）。
+	if h.beginTOTPChallengeIfEnabled(w, r, user, next) {
+		return
+	}
+
 	if len(user.AccessScreens) == 0 {
 		log.Printf("auth: login blocked (no access screens) user=%s ip=%s (nc_session)", user.Username, ip)
 		AppendLoginLog(LoginLogEntry{Result: "fail", User: user.Username, IP: ip, UA: r.UserAgent(), Reason: "no_access_screens"})

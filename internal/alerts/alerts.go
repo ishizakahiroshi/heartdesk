@@ -14,6 +14,7 @@ package alerts
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -74,11 +75,14 @@ type AlertRules struct {
 //     uid（キーは "<スコープ>|<uid>"、値は作成検出時刻）。evaluateNCUserEvents 専用。
 //     ncPendingUserTTL を超えたエントリは古いものとして破棄する。
 type AlertState struct {
-	Active         map[string]bool      `json:"active"`
-	LastAlertTime  map[string]time.Time `json:"last_alert_time"`
-	FirstBreach    map[string]time.Time `json:"first_breach"`
-	Offsets        map[string]int64     `json:"offsets"`
-	PendingNCUsers map[string]time.Time `json:"pending_nc_users"`
+	Active            map[string]bool      `json:"active"`
+	LastAlertTime     map[string]time.Time `json:"last_alert_time"`
+	FirstBreach       map[string]time.Time `json:"first_breach"`
+	Offsets           map[string]int64     `json:"offsets"`
+	PendingNCUsers    map[string]time.Time `json:"pending_nc_users"`
+	DeliveredNCEvents map[string]time.Time `json:"delivered_nc_events,omitempty"`
+	// IntegrationHTTP: integration_http_error の未送信・送信済みの控え（キーはルール ID + 対象のハッシュ）。
+	IntegrationHTTP map[string]*IntegrationHTTPItem `json:"integration_http,omitempty"`
 }
 
 // nowFn は現在時刻取得（テストで差し替え可能）。
@@ -169,6 +173,12 @@ func Run(cfg *config.AppConfig) ([]string, error) {
 		return nil, fmt.Errorf("load alert rules: %w", err)
 	}
 	state, err := loadAlertState(statePath(cfg))
+	if errors.Is(err, errAlertStateCorrupt) {
+		// 書きかけで壊れた state のまま止まり続けないよう、退避して空の状態から続ける。
+		// （rules のほうは smtp を失わないよう、壊れていたら従来どおりエラーで止める。）
+		state = recoverCorruptAlertState(statePath(cfg), err)
+		err = nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("load alert state: %w", err)
 	}
@@ -186,6 +196,8 @@ func Run(cfg *config.AppConfig) ([]string, error) {
 	fired = append(fired, evaluateNCUserEvents(cfg, rules, state)...)
 	// 6. Nextcloud のファイル大量取得（audit.log を直接読む。集計は nc_file_access_state.json）
 	fired = append(fired, evaluateNCFileAccess(cfg, rules, state)...)
+	// 7. 連携アプリ自身の HTTP エラー（受領書と突き合わせた結果。既定は無効）
+	fired = append(fired, evaluateIntegrationHTTPError(cfg, rules, state)...)
 
 	if err := saveAlertState(statePath(cfg), state); err != nil {
 		// state 保存失敗は致命ではない（次回ログから再評価できる）が記録する。
@@ -235,10 +247,60 @@ func loadAlertState(path string) (*AlertState, error) {
 	var st AlertState
 	if err := json.Unmarshal(data, &st); err != nil {
 		log.Printf("alerts: state unmarshal error: %v", err)
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errAlertStateCorrupt, err)
 	}
 	st.ensureMaps()
 	return &st, nil
+}
+
+// errAlertStateCorrupt は state ファイルを JSON として読めなかったことを表す。
+var errAlertStateCorrupt = errors.New("alert state file is corrupt")
+
+// recoverCorruptAlertState は壊れた state ファイルを <path>.corrupt-<時刻> へ退避し、空の state を返す。
+// 退避できなかったときも空の state で続ける（次の保存で上書きされる）。
+func recoverCorruptAlertState(path string, cause error) *AlertState {
+	aside := path + ".corrupt-" + time.Now().Format("20060102-150405")
+	if err := os.Rename(path, aside); err != nil {
+		log.Printf("alerts: state file is corrupt (%v); could not move it aside: %v; continuing with an empty state", cause, err)
+	} else {
+		log.Printf("alerts: state file is corrupt (%v); moved to %s and continuing with an empty state", cause, aside)
+	}
+	return newAlertState()
+}
+
+// WriteFileAtomic は path と同じディレクトリの一時ファイルに書き、Sync してから rename で置き換える。
+// 書いている途中で落ちても・ディスクが一杯でも、元のファイルを途中までの内容で壊さない。
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	fail := func(err error) error {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Chmod(tmpName, perm); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 // newAlertState は初期化済みの空 state を返す。
@@ -264,6 +326,9 @@ func (st *AlertState) ensureMaps() {
 	if st.PendingNCUsers == nil {
 		st.PendingNCUsers = map[string]time.Time{}
 	}
+	if st.IntegrationHTTP == nil {
+		st.IntegrationHTTP = map[string]*IntegrationHTTPItem{}
+	}
 }
 
 // saveAlertState は状態ファイルを書く。
@@ -275,7 +340,8 @@ func saveAlertState(path string, st *AlertState) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	// 書きかけで壊すと以後の評価が毎回止まるため、一時ファイルを経由して置き換える。
+	return WriteFileAtomic(path, data, 0o644)
 }
 
 // shouldAlert は cooldown + sustainSec を考慮して発報すべきか判定する。

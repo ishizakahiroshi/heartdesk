@@ -83,7 +83,7 @@
 				for (var i = 0; i < entries.length; i++) {
 					var e  = entries[i];
 					var ip = e.ip || '';
-					var ipEsc = escHtml(ip);
+					var ipEsc = escHtml(ip), ipJs = escapeJsAttr(ip);
 					var wl = (typeof isWhitelisted === 'function') ? isWhitelisted(ip) : false;
 					var isBannedNow = (typeof BANNED_IPS !== 'undefined' && BANNED_IPS) ? !!BANNED_IPS[ip] : false;
 					var actionHtml = '';
@@ -97,7 +97,7 @@
 					var tl = escHtml(trigLabels[e.trigger] || e.trigger || '');
 					html += '<tr>';
 					html += '<td class="nowrap">' + escHtml(e.ts || '') + '</td>';
-					html += '<td class="nowrap"><code class="ip-clickable" onclick="closeHpHeatmapModal(); openIpModal(\'' + ipEsc + '\')">' + ipEsc + '</code>' + (typeof ipBadges === 'function' ? ipBadges(ip) : '') + '</td>';
+					html += '<td class="nowrap"><code class="ip-clickable" onclick="closeHpHeatmapModal(); openIpModal(\'' + ipJs + '\')">' + ipEsc + '</code>' + (typeof ipBadges === 'function' ? ipBadges(ip) : '') + '</td>';
 					html += '<td class="col-country nowrap">' + escHtml((flags[ip] || '-')) + '</td>';
 					html += '<td>' + escHtml(e.method || '') + '</td>';
 					html += '<td class="text-ellipsis-220" title="' + escHtml(e.path || '') + '">' + escHtml(e.path || '') + '</td>';

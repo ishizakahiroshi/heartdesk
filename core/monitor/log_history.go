@@ -312,6 +312,31 @@ func getNginxLoginHistories(agentID ...string) NginxLoginHistoriesResponse {
 	}
 }
 
+// loginHistoryMaxLineBytes はログイン履歴の 1 行として読む長さの上限。超える行は飛ばす。
+const loginHistoryMaxLineBytes = 64 << 10
+
+// readLoginLogLine は改行までの 1 行を返す（改行は含めない）。max を超える行は中身を捨てて
+// tooLong=true を返し、続きの行から読めるようにする。err はファイルの終わりか読み込みの失敗。
+func readLoginLogLine(br *bufio.Reader, max int) (line []byte, tooLong bool, err error) {
+	for {
+		chunk, isPrefix, e := br.ReadLine()
+		if !tooLong {
+			if len(line)+len(chunk) > max {
+				tooLong = true
+				line = nil
+			} else {
+				line = append(line, chunk...)
+			}
+		}
+		if e != nil {
+			return line, tooLong, e
+		}
+		if !isPrefix {
+			return line, tooLong, nil
+		}
+	}
+}
+
 // GetLoginHistory は heartdesk のログインイベントJSONLを読んで返す
 func GetLoginHistory() NginxLoginResponse {
 	const windowMin = 30
@@ -327,11 +352,18 @@ func GetLoginHistory() NginxLoginResponse {
 
 	type rawEntry = auth.LoginLogEntry
 	var lines []rawEntry
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		var e rawEntry
-		if json.Unmarshal(sc.Bytes(), &e) == nil {
-			lines = append(lines, e)
+	// 長すぎる行（認証前の入力が入った古い記録など）は飛ばして、その後の行を読み続ける。
+	br := bufio.NewReaderSize(f, 64<<10)
+	for {
+		line, tooLong, err := readLoginLogLine(br, loginHistoryMaxLineBytes)
+		if len(line) > 0 && !tooLong {
+			var e rawEntry
+			if json.Unmarshal(line, &e) == nil {
+				lines = append(lines, e)
+			}
+		}
+		if err != nil {
+			break
 		}
 	}
 
@@ -350,7 +382,7 @@ func GetLoginHistory() NginxLoginResponse {
 		}
 		uaInfo := ParseUA(e.UA)
 		entries = append(entries, NginxLoginEntry{
-			Time:     t.Format("02/Jan/2006:15:04:05 +0900"),
+			Time:     t.In(heartdesk.JST()).Format("02/Jan/2006:15:04:05 +0900"),
 			Result:   e.Result,
 			App:      CurrentMonitorIdentity().LoginLogAppName,
 			AppLabel: CurrentMonitorIdentity().AppName,
