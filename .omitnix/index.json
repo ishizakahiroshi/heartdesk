@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "b55c256d57b7895a8c387b6eda6e4c3bd9c8a9a6",
+    "commit": "5a1932badb703a557efb3b46986c409d90f19ddd",
     "dirty": false,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,9 +138,9 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 441,
-    "analyzed": 385,
-    "unresolved": 22,
+    "discovered": 444,
+    "analyzed": 387,
+    "unresolved": 23,
     "unknown": 3,
     "unclaimed": 31,
     "skipped_by_config": 0
@@ -2101,6 +2101,64 @@
     },
     {
       "path": "core/monitor/cron_status.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/cve_check.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/cve_check_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -11946,6 +12004,41 @@
         {
           "code": "dynamic_endpoint",
           "detail": "the address of this request is a run-time value: buildApiUrl(params)"
+        }
+      ]
+    },
+    {
+      "path": "web/static/js/cards/vendor_cve_check.js",
+      "adapter": "tsjs",
+      "status": "unresolved",
+      "fields": {
+        "summary": {
+          "state": "value",
+          "value": "heartdesk カード: CVE で当たる台を調べる (vendor-cve-check)"
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "none_observed",
+          "value": []
+        }
+      },
+      "unresolved": [
+        {
+          "code": "dynamic_endpoint",
+          "detail": "the address of this request is a run-time value: url"
         }
       ]
     },

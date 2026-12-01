@@ -125,7 +125,7 @@ func builtinAPICollision(api string) bool {
 	}
 	if isVendorAPI(api) {
 		switch api {
-		case "vendor_dashboard", "vendor_tenants", "vendor_agents", "vendor_license_audit", "vendor_licenses", "vendor_license_offline", "vendor_license_rotation", "vendor_nc_overview", "vendor_audit_log", "vendor_server_health":
+		case "vendor_dashboard", "vendor_tenants", "vendor_agents", "vendor_license_audit", "vendor_licenses", "vendor_license_offline", "vendor_license_rotation", "vendor_nc_overview", "vendor_audit_log", "vendor_server_health", "vendor_cve_check":
 			return true
 		}
 		return false
@@ -148,7 +148,7 @@ func builtinAliasTarget(kind, name string) bool {
 		// These are the concrete built-in switch cases, not the broader registry
 		// namespace (which can also contain application extensions).
 		switch name {
-		case "agent_overview", "agent_memo", "nc_storage", "r2_metrics", "backups", "alert_rules", "disk", "services", "ssl", "agent_status", "resource_graph", "nginx_log", "nginx_url_detail", "ban_heatmap_cell", "honeypot_heatmap_cell", "honeypot_access", "honeypot_all", "nc4xx_access", "threat_score_history", "threat_event_history", "search_ip", "vendor_dashboard", "vendor_tenants", "vendor_agents", "vendor_license_audit", "vendor_licenses", "vendor_license_offline", "vendor_license_rotation", "vendor_nc_overview", "vendor_audit_log", "vendor_server_health":
+		case "agent_overview", "agent_memo", "nc_storage", "r2_metrics", "backups", "alert_rules", "disk", "services", "ssl", "agent_status", "resource_graph", "nginx_log", "nginx_url_detail", "ban_heatmap_cell", "honeypot_heatmap_cell", "honeypot_access", "honeypot_all", "nc4xx_access", "threat_score_history", "threat_event_history", "search_ip", "vendor_dashboard", "vendor_tenants", "vendor_agents", "vendor_license_audit", "vendor_licenses", "vendor_license_offline", "vendor_license_rotation", "vendor_nc_overview", "vendor_audit_log", "vendor_server_health", "vendor_cve_check":
 			return true
 		}
 	}

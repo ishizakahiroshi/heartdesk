@@ -16,6 +16,16 @@ All notable changes to this project are documented in this file.
   running) and `updates_collection_failed` (the agent could not read the update list;
   once a day per reason). All disabled by default. Like the inventory rules, they read
   the stored agent reports, so they work from the scheduler process.
+- Vendor Console card "CVE で当たる台を調べる": enter a CVE ID and each VPS is judged
+  against Canonical's Ubuntu OSV record (fetched by CVE ID only; nothing about the hosts
+  is sent) using the source package names and versions in the agent's inventory
+  (heartpost `inventory_package_sources = true`). Results: vulnerable without a fix,
+  fix available, fix installed but the old kernel still running, fixed, not affected,
+  or unknown. A missing, stale or incomplete inventory, or an unreachable or missing
+  record, is shown as unknown, never as not affected. The running kernel is judged by
+  the packages of the kernel that is running; a fix that exists only in Ubuntu Pro
+  counts as no fix. Debian version comparison uses `github.com/knqyf263/go-deb-version`
+  (MIT).
 
 ### Fixed
 

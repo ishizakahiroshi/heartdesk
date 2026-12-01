@@ -1036,6 +1036,24 @@ h1 { color: #90caf9; font-size: 1.4rem; margin-bottom: 20px; }
 </section>
 {{end}}
 
+{{define "card-vendor-cve-check"}}
+<section id="vendor-cve-check" class="card"
+         data-card-id="vendor-cve-check"
+         data-card-no-refresh="1">
+	<div class="card-header section-toggle" data-target="vendor-cve-check">
+		<h2>{{cardLabel "vendor-cve-check"}}</h2>
+	</div>
+	<div class="card-body">
+		<form id="vendor-cve-check-form" class="vcc-form" autocomplete="off">
+			<label for="vendor-cve-check-input">CVE 番号</label>
+			<input id="vendor-cve-check-input" name="cve" type="text" inputmode="text" placeholder="CVE-2024-6387" maxlength="20" required>
+			<button type="submit">調べる</button>
+		</form>
+		<div id="vendor-cve-check-content" class="async-content"></div>
+	</div>
+</section>
+{{end}}
+
 {{define "card-vendor-server-health"}}
 <section id="vendor-server-health" class="card"
          data-card-id="vendor-server-health"

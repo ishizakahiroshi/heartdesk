@@ -51,6 +51,7 @@ const (
 	CardVendorLicenseRotation = "vendor-license-rotation"
 	CardVendorNcOverview      = "vendor-nc-overview"
 	CardVendorServerHealth    = "vendor-server-health"
+	CardVendorCVECheck        = "vendor-cve-check"
 )
 
 // MonitorCardMeta は Monitor カードのレジストリ定義。
@@ -110,6 +111,7 @@ var monitorCardRegistry = []MonitorCardMeta{
 	{Key: "VENDOR_NC_OVERVIEW", ID: CardVendorNcOverview, API: "vendor_nc_overview", JSModule: "cards/vendor_nc_overview.js", Renderer: "VendorNcOverview"},
 	{Key: "SSL", ID: CardSecSSL, API: "ssl", JSModule: "cards/ssl.js", Renderer: "SSL"},
 	{Key: "VENDOR_SERVER_HEALTH", ID: CardVendorServerHealth, API: "vendor_server_health", JSModule: "cards/vendor_server_health.js", Renderer: "VendorServerHealth"},
+	{Key: "VENDOR_CVE_CHECK", ID: CardVendorCVECheck, API: "vendor_cve_check", JSModule: "cards/vendor_cve_check.js", Renderer: "VendorCVECheck"},
 }
 
 // cardNav はカードの既定ナビ分類（グループ・表示順）を保持する。
@@ -255,6 +257,7 @@ var sharedLabelByID = map[string]string{
 	CardVendorNcOverview:      "🌐 Nextcloud 運用監視",
 	CardSecSSL:                "🔒 SSL 証明書",
 	CardVendorServerHealth:    "🌡️ サーバー健全性",
+	CardVendorCVECheck:        "🛡️ CVE で当たる台を調べる",
 }
 
 // Label は共有ラベルを返す。未登録IDの場合は ok=false。
@@ -324,6 +327,7 @@ var cardScreens = map[string][]string{
 	CardVendorLicenseRotation: {"vendor"},
 	CardVendorNcOverview:      {"vendor"},
 	CardVendorServerHealth:    {"vendor"},
+	CardVendorCVECheck:        {"vendor"},
 	CardSecSSL:                {"monitor"},
 	CardSecStorageForecast:    {"monitor"},
 	CardSecCPUTop:             {"monitor"},

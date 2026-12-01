@@ -38,20 +38,10 @@ type vendorServerHealthResp struct {
 	Rows []vendorServerHealthRow `json:"rows"`
 }
 
-// GetVendorServerHealth は Vendor Console 向けに全 VPS エージェントの
-// SSL 残日数・カーネル更新状況・apt hold 状態を集約して返す。
-func GetVendorServerHealth(r *http.Request, appCfg *config.AppConfig) interface{} {
-	if auth.Role(middleware.GetRole(r.Context())) != auth.RoleVendorStaff {
-		return map[string]interface{}{"error": "forbidden"}
-	}
-
-	// 対象エージェント一覧（config に登録済みの VPS のみ）
-	type agentEntry struct {
-		agentID string
-		label   string
-	}
-	var entries []agentEntry
-
+// vendorVPSAgents は Vendor Console が対象にする台（config に登録済みの VPS）を、
+// テナント・agent ID の順に返す。「サーバー健全性」と「CVE で当たる台を調べる」が使う。
+func vendorVPSAgents(appCfg *config.AppConfig) []vendorAgentRef {
+	var entries []vendorAgentRef
 	if appCfg != nil {
 		for agentID, cfg := range appCfg.Agents {
 			if config.NormalizeAgentType(cfg.AgentType) != "vps" {
@@ -61,10 +51,9 @@ func GetVendorServerHealth(r *http.Request, appCfg *config.AppConfig) interface{
 			if label == "" {
 				label = agentID
 			}
-			entries = append(entries, agentEntry{agentID: agentID, label: label})
+			entries = append(entries, vendorAgentRef{agentID: agentID, label: label})
 		}
 	}
-
 	sort.Slice(entries, func(i, j int) bool {
 		ti := tenantIDFromAgentIDVendor(entries[i].agentID)
 		tj := tenantIDFromAgentIDVendor(entries[j].agentID)
@@ -73,7 +62,25 @@ func GetVendorServerHealth(r *http.Request, appCfg *config.AppConfig) interface{
 		}
 		return entries[i].agentID < entries[j].agentID
 	})
+	return entries
+}
 
+// GetVendorCVECheck は Vendor Console 向けに、?cve= の CVE 番号について各台の判定を返す。
+func GetVendorCVECheck(r *http.Request, appCfg *config.AppConfig) interface{} {
+	if auth.Role(middleware.GetRole(r.Context())) != auth.RoleVendorStaff {
+		return map[string]interface{}{"error": "forbidden"}
+	}
+	return checkCVEForAgents(r.Context(), r.URL.Query().Get("cve"), vendorVPSAgents(appCfg))
+}
+
+// GetVendorServerHealth は Vendor Console 向けに全 VPS エージェントの
+// SSL 残日数・カーネル更新状況・apt hold 状態を集約して返す。
+func GetVendorServerHealth(r *http.Request, appCfg *config.AppConfig) interface{} {
+	if auth.Role(middleware.GetRole(r.Context())) != auth.RoleVendorStaff {
+		return map[string]interface{}{"error": "forbidden"}
+	}
+
+	entries := vendorVPSAgents(appCfg)
 	rows := make([]vendorServerHealthRow, 0, len(entries))
 	for _, e := range entries {
 		row := vendorServerHealthRow{

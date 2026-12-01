@@ -3219,6 +3219,13 @@ tr.authz-edit-panel-row > td {
 .vsh-agent-link { color: var(--link-color, #3498db); text-decoration: none; }
 .vsh-agent-link:hover { text-decoration: underline; }
 
+/* ---- vendor-cve-check (vcc-*) ---- */
+.vcc-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.vcc-form input { min-width: 14em; }
+.vcc-source,
+.vcc-hint { font-size: 0.82rem; color: var(--text-secondary); }
+.vcc-pkg { font-size: 0.8rem; line-height: 1.5; }
+
 /* SSL 手動更新ボタンの状態色を意味色トークン/状態クラスへ集約（JS の inline hex を置換）。 */
 :root,
 [data-theme="dark"] {

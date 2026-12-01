@@ -270,6 +270,8 @@ func (h *Handler) dispatchAPI(w http.ResponseWriter, r *http.Request, api string
 		data = GetVendorAuditLog(r, h.appCfg)
 	case "vendor_server_health":
 		data = GetVendorServerHealth(r, h.appCfg)
+	case "vendor_cve_check":
+		data = GetVendorCVECheck(r, h.appCfg)
 	default:
 		http.Error(w, `{"error":"unknown api"}`, http.StatusNotFound)
 		return
