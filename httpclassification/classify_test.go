@@ -179,6 +179,31 @@ func TestLateReceiptRecompute(t *testing.T) {
 	}
 }
 
+// Receipts can arrive independently of the access log. In a batch containing
+// both a conflicting pair and a valid match, neither receipt order nor the
+// conflicting pair should change the result at any other event's index.
+func TestReceiptOrderDoesNotChooseAWinner(t *testing.T) {
+	missing, failed := pair("GET", 404, OpFetchFile, "integration_error")
+	uploaded, success := pair("PUT", 201, OpUploadFile, "success")
+	uploaded.RequestID, success.RequestID = id2, id2
+	conflict := failed
+	conflict.Outcome = "expected"
+	events := []RawEvent{uploaded, missing}
+	want := []Result{
+		{Class: Success, Operation: OpUploadFile, PathHash: success.PathHash, Reason: "matched"},
+		{Class: Unclassified, Reason: "ambiguous_receipt"},
+	}
+	for _, receipts := range [][]Receipt{
+		{failed, success, conflict}, {conflict, success, failed},
+		{success, conflict, failed}, {failed, conflict, success},
+	} {
+		got := Classify(events, receipts)
+		if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+			t.Fatalf("classification in raw event order: %+v", got)
+		}
+	}
+}
+
 func TestEventWithoutRequestIDUnchanged(t *testing.T) {
 	raw, rc := pair("MKCOL", 405, OpEnsureCollection, "expected")
 	raw.RequestID = ""
