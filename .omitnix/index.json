@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "8279487652d1a76798f3228a3cf54f9bd98efc46",
-    "dirty": true,
+    "commit": "9c35b88b37f623db60259b9214a1385d99da1184",
+    "dirty": false,
     "tool": "omitnix 0.1.4",
     "partial": false,
     "adapters": [
@@ -138,8 +138,8 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 439,
-    "analyzed": 383,
+    "discovered": 441,
+    "analyzed": 385,
     "unresolved": 22,
     "unknown": 3,
     "unclaimed": 31,
@@ -4546,6 +4546,64 @@
       "unresolved": []
     },
     {
+      "path": "core/monitor/updates_events.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/updates_events_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "core/monitor/vendor_agents_api.go",
       "adapter": "go",
       "status": "analyzed",
@@ -6069,11 +6127,19 @@
       "unresolved": [
         {
           "code": "dynamic_sql",
-          "detail": "assembled at run time: SELECT COUNT(*) FROM audit_log_aggregated omitnix_placeholder"
+          "detail": "assembled at run time: SELECT COUNT(*) FROM audit_log_aggregatedomitnix_placeholder"
+        },
+        {
+          "code": "dynamic_table_name",
+          "detail": "the table name is a run-time value: SELECT COUNT(*) FROM audit_log_aggregatedomitnix_placeholder"
         },
         {
           "code": "dynamic_sql",
           "detail": "assembled at run time: SELECT id, agent_id, tenant_id, ts, event_type, user, ip_address, resu..."
+        },
+        {
+          "code": "dynamic_table_name",
+          "detail": "the table name is a run-time value: SELECT id, agent_id, tenant_id, ts, event_type, user, ip_address, resu..."
         }
       ]
     },
@@ -12721,7 +12787,8 @@
       "internal/scheduler/daemon/purge_old_reports.go",
       "internal/vendorsvc/store/sqlite_reports.go"
     ],
-    "unresolved_count": 5,
-    "note": "5 statements in 3 files could not be read, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names."
+    "unresolved_count": 7,
+    "unknown_count": 0,
+    "note": "7 statements in 3 files could not be read, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names."
   }
 }

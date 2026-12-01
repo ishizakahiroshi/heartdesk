@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Security updates: the monitor counts the pending updates whose suite ends in
+  `-security` (Ubuntu's security pocket, including the ESM `*-infra-security` /
+  `*-apps-security`) from the agent's `update_list`, and the Vendor Console
+  "サーバー健全性" card shows that count under the update count. Older agents work
+  unchanged; the count comes from the list they already send.
+- Alert rules `security_updates_pending` (once each time the set of pending security
+  updates changes), `reboot_required` (once per newly installed kernel that is not
+  running) and `updates_collection_failed` (the agent could not read the update list;
+  once a day per reason). All disabled by default. Like the inventory rules, they read
+  the stored agent reports, so they work from the scheduler process.
+
+### Fixed
+
+- Vendor Console "サーバー健全性": a server without update data, or whose agent could not
+  read the update list (heartpost `update_list_status: error`), no longer shows a green
+  "0 件". It shows "-" or "取れなかった".
+
 ## [0.3.8] - 2026-11-24
 
 ### Added

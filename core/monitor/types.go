@@ -374,6 +374,16 @@ type UpdatesData struct {
 	HeldCount      int            `json:"held_count"`
 	HeldPackages   []string       `json:"held_packages"`
 	Unavailable    bool           `json:"unavailable,omitempty"`
+
+	// UpdateListStatus は Agent が apt list --upgradable を読めたかどうか（"ok" / "error"）。
+	// 古い Agent は送らないので空。"error" のとき UpdateCount の 0 は「取れなかった」。
+	UpdateListStatus string `json:"update_list_status,omitempty"`
+	// UpdateListError は "error" のときの短い理由（not_found / timeout / failed）。
+	UpdateListError string `json:"update_list_error,omitempty"`
+	// SecurityCount / SecurityList は UpdateList のうち、配布元が *-security のもの
+	// （Ubuntu がセキュリティの修正として配った更新）。Monitor が UpdateList から数える。
+	SecurityCount int      `json:"security_count"`
+	SecurityList  []string `json:"security_list,omitempty"`
 	// IsLocal は Monitor 本体（default_agent）か否か。
 	// テンプレート側で apt-get 操作ボタン群を出すかどうかの判定に使う。
 	IsLocal bool `json:"is_local,omitempty"`

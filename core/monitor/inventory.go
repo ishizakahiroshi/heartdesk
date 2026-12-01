@@ -124,7 +124,17 @@ func GetInventory(agentID string) InventoryView {
 	return view
 }
 
+// inventoryHistoryMax は構成情報の履歴として読む最大件数。
+const inventoryHistoryMax = 100
+
 func inventoryHistory(agentID string) ([]json.RawMessage, bool, error) {
+	return collectorHistory(agentID, "inventory", inventoryHistoryMax)
+}
+
+// collectorHistory は agentID の報告の記録から、collector の観測を新しい順に最大 max 件返す。
+// 2 つ目の戻り値は、上限や読み込みの予算で打ち切ったか。構成情報（inventory）と
+// 更新（updates）の通知が、scheduler のプロセスから同じ読み方で使う。
+func collectorHistory(agentID, collector string, max int) ([]json.RawMessage, bool, error) {
 	out := []json.RawMessage{}
 	if _, _, reports, ok := currentAgentReportStores(); ok {
 		limit := 4000
@@ -133,29 +143,36 @@ func inventoryHistory(agentID string) ([]json.RawMessage, bool, error) {
 		if filtered, ok := reports.(interface {
 			ListRawReportsForCollector(context.Context, string, string, string, int) ([]store.RawReport, error)
 		}); ok {
-			limit = 100
-			rows, err = filtered.ListRawReportsForCollector(context.Background(), tenantIDFromAgentID(agentID), agentID, "inventory", limit)
+			limit = max
+			rows, err = filtered.ListRawReportsForCollector(context.Background(), tenantIDFromAgentID(agentID), agentID, collector, limit)
 		} else {
 			rows, err = reports.ListRawReports(context.Background(), tenantIDFromAgentID(agentID), agentID, time.Unix(0, 0), time.Now().Add(latestReportFutureBuffer), limit)
 		}
 		if err != nil {
-			return nil, false, fmt.Errorf("inventory history unavailable")
+			return nil, false, fmt.Errorf("%s history unavailable", collector)
 		}
 		for _, row := range rows {
 			var cols map[string]json.RawMessage
 			if json.Unmarshal([]byte(row.CollectorsJSON), &cols) != nil {
 				return nil, false, fmt.Errorf("invalid history")
 			}
-			if raw, ok := cols["inventory"]; ok {
+			if raw, ok := cols[collector]; ok {
 				out = append(out, raw)
+				if len(out) == max {
+					return out, true, nil
+				}
 			}
 		}
 		return out, len(rows) == limit, nil
 	}
-	return inventoryJSONLHistory(agentReportDirPath(), agentID)
+	return collectorJSONLHistory(agentReportDirPath(), agentID, collector, max)
 }
 
 func inventoryJSONLHistory(dir, agentID string) ([]json.RawMessage, bool, error) {
+	return collectorJSONLHistory(dir, agentID, "inventory", inventoryHistoryMax)
+}
+
+func collectorJSONLHistory(dir, agentID, collector string, max int) ([]json.RawMessage, bool, error) {
 	out := []json.RawMessage{}
 	files, err := filepath.Glob(filepath.Join(dir, "report_"+agentID+"_*.jsonl"))
 	if err != nil {
@@ -215,9 +232,9 @@ func inventoryJSONLHistory(dir, agentID string) ([]json.RawMessage, bool, error)
 				return nil, false, fmt.Errorf("invalid history")
 			}
 			if row.AgentID == agentID {
-				if raw, ok := row.Collectors["inventory"]; ok {
+				if raw, ok := row.Collectors[collector]; ok {
 					out = append(out, raw)
-					if len(out) == 100 {
+					if len(out) == max {
 						return out, true, nil
 					}
 				}

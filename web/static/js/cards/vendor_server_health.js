@@ -87,12 +87,19 @@
 				heldCell = '<span class="svc-dot svc-ok"></span> なし';
 			}
 
-			// 更新可能数セル
+			// 更新可能数セル。更新の情報が届いていない・一覧が取れなかった台を「0 件」に見せない。
 			var updateCell;
-			if (!row.has_data) {
+			if (!row.has_data || !row.has_updates_data) {
 				updateCell = '<span class="vsh-na">-</span>';
+			} else if (row.update_list_failed) {
+				updateCell = '<span class="svc-dot svc-down"></span> 取れなかった'
+					+ (row.update_list_error ? '<br><small>' + esc(row.update_list_error) + '</small>' : '');
+			} else if (row.security_count > 0) {
+				updateCell = '<span class="svc-dot svc-down"></span> ' + esc(String(row.update_count)) + ' 件'
+					+ '<br><small>うちセキュリティ ' + esc(String(row.security_count)) + ' 件</small>';
 			} else if (row.update_count > 0) {
-				updateCell = '<span class="svc-dot svc-warn"></span> ' + esc(String(row.update_count)) + ' 件';
+				updateCell = '<span class="svc-dot svc-warn"></span> ' + esc(String(row.update_count)) + ' 件'
+					+ '<br><small>セキュリティ 0 件</small>';
 			} else {
 				updateCell = '<span class="svc-dot svc-ok"></span> 0 件';
 			}

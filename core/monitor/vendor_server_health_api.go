@@ -26,6 +26,12 @@ type vendorServerHealthRow struct {
 	UpdateCount    int      `json:"update_count"`
 	HasData        bool     `json:"has_data"`
 	HasUpdatesData bool     `json:"has_updates_data"`
+	// SecurityCount は更新のうち Ubuntu のセキュリティの修正（*-security）の件数。
+	SecurityCount int `json:"security_count"`
+	// UpdateListError は Agent が更新の一覧を読めなかったときの理由（読めたときは空）。
+	UpdateListError string `json:"update_list_error,omitempty"`
+	// UpdateListFailed は一覧を読めなかった（件数の 0 は「更新なし」ではない）。
+	UpdateListFailed bool `json:"update_list_failed,omitempty"`
 }
 
 type vendorServerHealthResp struct {
@@ -97,8 +103,7 @@ func GetVendorServerHealth(r *http.Request, appCfg *config.AppConfig) interface{
 
 		// updates collector データ（カーネル・held）
 		if raw, ok := GetAgentLatestCollector(e.agentID, "updates"); ok && len(raw) > 0 && string(raw) != "null" {
-			var u UpdatesData
-			if err := json.Unmarshal(raw, &u); err == nil {
+			if u, ok := updatesDataFromRaw(raw); ok {
 				row.HasUpdatesData = true
 				row.KernelOutdated = u.KernelOutdated
 				row.KernelCurrent = u.KernelCurrent
@@ -106,6 +111,11 @@ func GetVendorServerHealth(r *http.Request, appCfg *config.AppConfig) interface{
 				row.HeldCount = u.HeldCount
 				row.HeldPackages = u.HeldPackages
 				row.UpdateCount = u.UpdateCount
+				row.SecurityCount = u.SecurityCount
+				if u.UpdateListStatus == "error" {
+					row.UpdateListFailed = true
+					row.UpdateListError = u.UpdateListError
+				}
 			}
 		}
 

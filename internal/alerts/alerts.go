@@ -192,7 +192,8 @@ func Run(cfg *config.AppConfig) ([]string, error) {
 	fired = append(fired, evaluateNCFileAccess(cfg, rules, state)...)
 	// 7. 連携アプリ自身の HTTP エラー（受領書と突き合わせた結果。既定は無効）
 	fired = append(fired, evaluateIntegrationHTTPError(cfg, rules, state)...)
-	// 8. 構成情報などの観測イベント（inventory_changed / inventory_stale / inventory_collection_failed）
+	// 8. 構成情報などの観測イベント（inventory_changed / inventory_stale / inventory_collection_failed、
+	//    security_updates_pending / reboot_required / updates_collection_failed）
 	observationEvents, eventErr := evaluateEvents(cfg, rules, state)
 	fired = append(fired, observationEvents...)
 

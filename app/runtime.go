@@ -361,6 +361,7 @@ func New(options Options) (*Runtime, error) {
 		alerts.RegisterNotifier(n)
 	}
 	alerts.RegisterEventSource(monitor.InventoryAlertEvents, "inventory_changed", "inventory_stale", "inventory_collection_failed")
+	alerts.RegisterEventSource(monitor.UpdatesAlertEvents, monitor.UpdatesAlertRuleIDs...)
 	if opts.SchedulerOnly {
 		ctx, cancel := context.WithCancel(context.Background())
 		return &Runtime{opts: opts, config: cfg, ctx: ctx, cancel: cancel, handler: http.NotFoundHandler()}, nil

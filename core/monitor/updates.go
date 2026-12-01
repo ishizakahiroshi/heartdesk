@@ -74,7 +74,7 @@ func GetUpdatesData(agentID ...string) UpdatesData {
 		}
 	}
 
-	return UpdatesData{
+	d := UpdatesData{
 		UpdateSvc:      updateSvc,
 		UpdateAuto:     updateAuto,
 		AutoEnabled:    autoEnabled,
@@ -91,6 +91,45 @@ func GetUpdatesData(agentID ...string) UpdatesData {
 		HeldPackages:   heldPackages,
 		IsLocal:        true,
 	}
+	d.withSecurity()
+	return d
+}
+
+// withSecurity は UpdateList から、配布元が *-security の更新を数えて詰める。
+// 一覧が取れなかった報告（UpdateListStatus が "error"）では数えない（0 件に見せない）。
+func (d *UpdatesData) withSecurity() {
+	d.SecurityList = nil
+	d.SecurityCount = 0
+	if d.UpdateListStatus == "error" {
+		return
+	}
+	d.SecurityList = securityUpdates(d.UpdateList)
+	d.SecurityCount = len(d.SecurityList)
+}
+
+// securityUpdates は apt list --upgradable の行のうち、セキュリティの修正を返す。
+// 行の形は「名前/配布元[,配布元…] 版 アーキテクチャ [upgradable from: 旧版]」で、
+// 配布元のどれかが "-security" で終われば、Ubuntu がセキュリティの修正として配った更新
+// （noble-security・ESM の noble-infra-security / noble-apps-security を含む）。
+func securityUpdates(lines []string) []string {
+	var out []string
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		slash := strings.Index(fields[0], "/")
+		if slash < 0 {
+			continue
+		}
+		for _, suite := range strings.Split(fields[0][slash+1:], ",") {
+			if strings.HasSuffix(suite, "-security") {
+				out = append(out, line)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // updatesDataFromAgentReport は agentID の最新レポートから updates collector を取り出して
@@ -100,13 +139,44 @@ func updatesDataFromAgentReport(agentID string) UpdatesData {
 	if !ok || !collectorObject(raw, "update_count") {
 		return UpdatesData{Unavailable: true}
 	}
+	d, ok := updatesDataFromRaw(raw)
+	if !ok {
+		return UpdatesData{Unavailable: true}
+	}
+	return d
+}
+
+// updatesDataFromRaw は Agent が送った updates collector の JSON を UpdatesData にする。
+// 読めない・件数が負なら false。
+func updatesDataFromRaw(raw json.RawMessage) (UpdatesData, bool) {
 	var d UpdatesData
 	if err := json.Unmarshal(raw, &d); err != nil || d.UpdateCount < 0 {
-		return UpdatesData{Unavailable: true}
+		return UpdatesData{}, false
 	}
 	// IsLocal は明示的に false（リモート Agent）にする
 	d.IsLocal = false
-	return d
+	d.withSecurity()
+	return d, true
+}
+
+// latestUpdatesFromHistory は、保存された報告の記録から agentID の最新の updates を返す。
+// 通知の評価は scheduler（Monitor とは別のプロセス）で動き、Monitor の手元の最新値
+// （GetAgentLatestCollector）を持たないので、構成情報の通知と同じく記録を読む。
+// 戻り値: (データ, 見つかったか, 記録を読めなかったか)。
+func latestUpdatesFromHistory(agentID string) (UpdatesData, bool, error) {
+	rows, _, err := collectorHistory(agentID, "updates", 1)
+	if err != nil {
+		return UpdatesData{}, false, err
+	}
+	for _, raw := range rows {
+		if !collectorObject(raw, "update_count") {
+			continue
+		}
+		if d, ok := updatesDataFromRaw(raw); ok {
+			return d, true, nil
+		}
+	}
+	return UpdatesData{}, false, nil
 }
 
 // formatStatMtime は `stat -c '%y'` の出力（例: "2026-04-15 12:34:56.123456789 +0900"）から
