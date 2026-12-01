@@ -114,7 +114,7 @@ func GetVendorServerHealth(r *http.Request, appCfg *config.AppConfig) interface{
 				row.SecurityCount = u.SecurityCount
 				if u.UpdateListStatus == "error" {
 					row.UpdateListFailed = true
-					row.UpdateListError = u.UpdateListError
+					row.UpdateListError = knownUpdateListError(u.UpdateListError)
 				}
 			}
 		}

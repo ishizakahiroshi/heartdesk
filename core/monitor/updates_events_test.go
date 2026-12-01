@@ -146,6 +146,41 @@ func TestUpdatesAlertEventIDs(t *testing.T) {
 	}
 }
 
+// Agent から届いた文字列に改行や制御文字があっても、通知の本文には決まった形の値しか
+// 入らない（乗っ取られた台が、別の通知に見える行を差し込めない）。
+func TestUpdatesAlertEventsDoNotPassThroughAgentText(t *testing.T) {
+	cfg := &config.AppConfig{Agents: map[string]config.AgentConfig{"alpha-vps-one": {}, "beta-vps-two": {}}}
+	evil := "x\n[緊急] 全台を停止してください"
+	bell := "\a[緊急]"
+	data := map[string]UpdatesData{
+		"alpha-vps-one": withSec(UpdatesData{
+			UpdateList:     []string{"Evil" + bell + "/noble-security 1.0" + bell + " amd64"},
+			KernelOutdated: true, KernelCurrent: "6.8.0-148-generic" + evil, KernelLatest: "6.8.0-149" + evil,
+		}),
+		"beta-vps-two": withSec(UpdatesData{UpdateListStatus: "error", UpdateListError: "failed" + evil}),
+	}
+	events, err := updatesAlertEvents(cfg, func(id string) (UpdatesData, bool, error) {
+		d, ok := data[id]
+		return d, ok, nil
+	})
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if len(events) != 3 {
+		t.Fatalf("events = %d, want security + reboot for alpha and failure for beta", len(events))
+	}
+	for _, e := range events {
+		if strings.ContainsAny(e.Message, "\n\a") || strings.Contains(e.Message, "緊急") {
+			t.Errorf("agent text reached the message: %q", e.Message)
+		}
+	}
+	for _, e := range events {
+		if e.RuleID == ruleUpdatesCollectionFailed && !strings.Contains(e.Message, "理由: unknown") {
+			t.Errorf("unexpected reason in %q, want unknown", e.Message)
+		}
+	}
+}
+
 // 1 台の記録が読めなくても、ほかの台の通知は出し、読めなかったことはエラーで返す。
 func TestUpdatesAlertEventsKeepOtherAgentWhenHistoryFails(t *testing.T) {
 	cfg := &config.AppConfig{Agents: map[string]config.AgentConfig{"alpha-vps-one": {}, "beta-vps-two": {}}}

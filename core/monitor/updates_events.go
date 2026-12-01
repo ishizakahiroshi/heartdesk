@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -27,6 +28,34 @@ const securityListShown = 10
 
 // updatesEventsNow は「1 日 1 回」の日付を決める時計（テストで差し替える）。
 var updatesEventsNow = time.Now
+
+// 通知の本文と ID に入れる、Agent から届いた文字列の形。乗っ取られた台が改行や
+// 制御文字を混ぜて別の通知に見える文を作れないよう、決まった形だけを通す。
+var (
+	debPackageName = regexp.MustCompile(`^[a-z0-9][a-z0-9.+-]{0,99}$`)
+	debVersion     = regexp.MustCompile(`^[0-9A-Za-z.+~:_-]{1,128}$`)
+	kernelRelease  = regexp.MustCompile(`^[0-9A-Za-z.+~_-]{1,64}$`)
+)
+
+// unreadableValue は形の合わない値の代わりに出す文字。
+const unreadableValue = "(読めない形)"
+
+// knownUpdateListError は取得失敗の理由を、heartpost が送る 3 つに限る（ほかは unknown）。
+func knownUpdateListError(reason string) string {
+	switch reason {
+	case "not_found", "timeout", "failed":
+		return reason
+	}
+	return "unknown"
+}
+
+// safeKernelRelease はカーネルの版（uname -r の形）だけを通す。
+func safeKernelRelease(s string) string {
+	if kernelRelease.MatchString(s) {
+		return s
+	}
+	return unreadableValue
+}
 
 // UpdatesAlertEvents は各 VPS の最新の updates から、通知を出す観測を作る。
 //
@@ -72,10 +101,7 @@ func updatesAlertEvents(cfg *config.AppConfig, get func(string) (UpdatesData, bo
 			events = append(events, alerts.Event{ID: hex.EncodeToString(sum[:]), RuleID: rule, Message: message})
 		}
 		if d.UpdateListStatus == "error" {
-			reason := d.UpdateListError
-			if reason == "" {
-				reason = "unknown"
-			}
+			reason := knownUpdateListError(d.UpdateListError)
 			add(ruleUpdatesCollectionFailed, reason+"\x00"+today,
 				fmt.Sprintf("更新の一覧が取れません: %s（理由: %s）。セキュリティ更新が残っているかは分かりません", id, reason))
 		} else if d.SecurityCount > 0 {
@@ -84,8 +110,9 @@ func updatesAlertEvents(cfg *config.AppConfig, get func(string) (UpdatesData, bo
 				fmt.Sprintf("セキュリティ更新が入っていません: %s（%d 件: %s）", id, d.SecurityCount, shortNameList(keys)))
 		}
 		if d.KernelOutdated && d.KernelLatest != "" {
-			add(ruleRebootRequired, d.KernelLatest,
-				fmt.Sprintf("再起動待ち: %s（動いているカーネル %s、入っている最新 %s）", id, d.KernelCurrent, d.KernelLatest))
+			latest := safeKernelRelease(d.KernelLatest)
+			add(ruleRebootRequired, latest,
+				fmt.Sprintf("再起動待ち: %s（動いているカーネル %s、入っている最新 %s）", id, safeKernelRelease(d.KernelCurrent), latest))
 		}
 	}
 	if failed {
@@ -95,6 +122,7 @@ func updatesAlertEvents(cfg *config.AppConfig, get func(string) (UpdatesData, bo
 }
 
 // securityUpdateKeys は apt list の行を「名前 版」にして並べ替える（通知の ID と本文に使う）。
+// 名前と版は Debian の形に合うものだけを通し、合わないものは unreadableValue にする。
 func securityUpdateKeys(lines []string) []string {
 	keys := make([]string, 0, len(lines))
 	for _, line := range lines {
@@ -106,8 +134,11 @@ func securityUpdateKeys(lines []string) []string {
 		if slash := strings.Index(name, "/"); slash >= 0 {
 			name = name[:slash]
 		}
+		if !debPackageName.MatchString(name) {
+			name = unreadableValue
+		}
 		key := name
-		if len(fields) > 1 {
+		if len(fields) > 1 && debVersion.MatchString(fields[1]) {
 			key += " " + fields[1]
 		}
 		keys = append(keys, key)
