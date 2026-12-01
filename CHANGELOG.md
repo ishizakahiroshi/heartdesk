@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.10] - 2026-12-02
+
 ### Added
 
 - Vendor Console "Agent 一覧": a version column compares each agent's reported build
