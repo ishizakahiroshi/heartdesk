@@ -3162,6 +3162,16 @@ tr.authz-edit-panel-row > td {
 .vag-status-warn { background: rgba(243,156,18,.15); color: #f39c12; }
 .vag-status-alert { background: rgba(231,76,60,.15); color: #e74c3c; }
 .vag-status-unknown { background: var(--bg-input); color: var(--text-secondary); }
+.vag-build { display: inline-block; padding: 1px 7px; border-radius: 3px; font-size: 0.78rem; font-weight: 600; }
+.vag-build-same { background: rgba(39,174,96,.15); color: #27ae60; }
+.vag-build-different { background: rgba(231,76,60,.15); color: #e74c3c; }
+.vag-build-unknown,
+.vag-build-monitor_unknown { background: var(--bg-input); color: var(--text-secondary); }
+.vag-build-note { font-size: 0.72rem; color: var(--text-secondary); margin-top: 2px; }
+.vag-build-banner { margin: 0 0 8px; }
+.vag-build-banner-line { margin: 0 0 4px; padding: 6px 10px; border-radius: 4px; font-size: 0.82rem; }
+.vag-build-banner-different { background: rgba(231,76,60,.12); color: #c0392b; }
+.vag-build-banner-unknown { background: rgba(243,156,18,.12); color: #b9770e; }
 
 /* ---- vendor-license-audit (vla-*) ---- */
 .vla-table th,

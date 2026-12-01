@@ -16,8 +16,49 @@
 		window.loadJsonCard(el, 'vendor_agents', renderVendorAgents, { includeAgent: false });
 	}
 
-	function renderVendorAgents(el, data) {
-		if (data && data.error) {
+	// Agent の版（agent_build）と Monitor の版との比べ。値はサーバーで形を確かめてから届く。
+	var BUILD_LABEL = {
+		same: 'Monitor と同じ',
+		different: 'Monitor と違う',
+		unknown: '分からない',
+		monitor_unknown: '比べられない'
+	};
+
+	function buildCell(a) {
+		var state = Object.prototype.hasOwnProperty.call(BUILD_LABEL, a.build_state) ? a.build_state : 'unknown';
+		var notes = [];
+		if (a.build_modified) notes.push('変更あり');
+		if (a.build_heartpost) notes.push('heartpost ' + esc(a.build_heartpost));
+		return '<span class="vag-build vag-build-' + state + '">' + esc(BUILD_LABEL[state]) + '</span>'
+			+ (a.build_revision ? ' <span class="mono">' + esc(a.build_revision) + '</span>' : '')
+			+ (notes.length ? '<div class="vag-build-note">' + notes.join('・') + '</div>' : '');
+	}
+
+	function escList(ids) {
+		var out = [];
+		for (var i = 0; i < ids.length; i++) out.push(esc(ids[i]));
+		return out.join('、');
+	}
+
+	// 配り漏れの Agent を、表を見なくても上に名指しで出す。
+	function buildBanner(data) {
+		var diff = (data && data.build_different) || [];
+		var unknown = (data && data.build_unknown) || [];
+		if (!diff.length && !unknown.length) return '';
+		var monitorRev = data.monitor_revision ? '（<span class="mono">' + esc(data.monitor_revision) + '</span>）' : '';
+		var html = '<div class="vag-build-banner">';
+		if (diff.length) {
+			html += '<p class="vag-build-banner-line vag-build-banner-different">Monitor' + monitorRev + ' と版が違う Agent が '
+				+ diff.length + ' つあります: ' + escList(diff) + '</p>';
+		}
+		if (unknown.length) {
+			html += '<p class="vag-build-banner-line vag-build-banner-unknown">版が分からない Agent が '
+				+ unknown.length + ' つあります（版を報告しない古い Agent か、まだ報告が届いていない）: ' + escList(unknown) + '</p>';
+		}
+		return html + '</div>';
+	}
+
+	function renderVendorAgents(el, data) {		if (data && data.error) {
 			el.innerHTML = '<p class="section-error">' + esc(data.error) + '</p>';
 			return;
 		}
@@ -53,9 +94,10 @@
 			{key: 'agent_type', label: 'タイプ'},
 			{key: 'minutes_ago', label: '最終報告'},
 			{key: 'status', label: '状態'},
+			{key: 'build_state', label: '版'},
 		];
 
-		var html = '<div class="table-scroll"><table class="log-table vag-table"><thead><tr>';
+		var html = buildBanner(data) + '<div class="table-scroll"><table class="log-table vag-table"><thead><tr>';
 		for (var ci = 0; ci < cols.length; ci++) {
 			var col = cols[ci];
 			var indicator = '';
@@ -77,6 +119,7 @@
 				+ '<td class="mono">' + esc(a.agent_type || '') + '</td>'
 				+ '<td class="mono">' + lastReport + '</td>'
 				+ '<td><span class="vag-status ' + statusClass + '">' + esc(a.status || 'unknown') + '</span></td>'
+				+ '<td>' + buildCell(a) + '</td>'
 				+ '</tr>';
 		}
 		html += '</tbody></table></div>';

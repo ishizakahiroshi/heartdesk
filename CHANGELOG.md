@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Vendor Console "Agent 一覧": a version column compares each agent's reported build
+  (heartpost `agent_build`: commit, modified flag, heartpost version) with the Monitor's own
+  build commit and shows same / different / unknown. Agents on a different build, and agents
+  whose build is unknown (an old agent that does not report it, or no report yet), are named
+  above the table. Values from agents are shape-checked before they are shown.
+
 ## [0.3.9] - 2026-12-02
 
 ### Added

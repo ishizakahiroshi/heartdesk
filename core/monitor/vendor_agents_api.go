@@ -18,10 +18,21 @@ type vendorAgentRow struct {
 	MinutesAgo int    `json:"minutes_ago"`
 	HasData    bool   `json:"has_data"`
 	Status     string `json:"status"` // "ok" | "warn" | "alert" | "unknown"
+	// Agent が報告したビルド（agent_build）と、Monitor 自身のビルドとの比べ。
+	BuildRevision  string `json:"build_revision"`  // 先頭 12 桁。分からなければ空
+	BuildModified  bool   `json:"build_modified"`  // コミットしていない変更を含むビルドか
+	BuildHeartpost string `json:"build_heartpost"` // その Agent の heartpost の版
+	BuildState     string `json:"build_state"`     // same | different | unknown | monitor_unknown
 }
 
 type vendorAgentsResp struct {
 	Agents []vendorAgentRow `json:"agents"`
+	// MonitorRevision は、この Monitor のバイナリの commit（先頭 12 桁）。分からなければ空。
+	MonitorRevision string `json:"monitor_revision"`
+	// BuildDifferent・BuildUnknown は、Monitor と版が違う Agent と、版の分からない Agent の ID。
+	// 配り漏れの Agent を、表を見なくても上に名指しで出すために使う。
+	BuildDifferent []string `json:"build_different"`
+	BuildUnknown   []string `json:"build_unknown"`
 }
 
 func GetVendorAgents(r *http.Request, appCfg *config.AppConfig) interface{} {
@@ -60,8 +71,14 @@ func GetVendorAgents(r *http.Request, appCfg *config.AppConfig) interface{} {
 	}
 
 	// 最終報告状況を反映
+	monitorRev := monitorRevisionFunc()
 	agents := make([]vendorAgentRow, 0, len(agentMap))
 	for _, row := range agentMap {
+		build := agentBuildForAgent(row.AgentID, monitorRev)
+		row.BuildRevision = build.Revision
+		row.BuildModified = build.Modified
+		row.BuildHeartpost = build.Heartpost
+		row.BuildState = build.State
 		if seen := GetAgentLastSeenByID(row.AgentID); seen != nil {
 			cell := vendorTenantsAgentCell{
 				AgentID:   row.AgentID,
@@ -90,5 +107,14 @@ func GetVendorAgents(r *http.Request, appCfg *config.AppConfig) interface{} {
 		return agents[i].AgentID < agents[j].AgentID
 	})
 
-	return vendorAgentsResp{Agents: agents}
+	resp := vendorAgentsResp{Agents: agents, MonitorRevision: shortRevision(monitorRev), BuildDifferent: []string{}, BuildUnknown: []string{}}
+	for _, row := range agents {
+		switch row.BuildState {
+		case agentBuildDifferent:
+			resp.BuildDifferent = append(resp.BuildDifferent, row.AgentID)
+		case agentBuildUnknown:
+			resp.BuildUnknown = append(resp.BuildUnknown, row.AgentID)
+		}
+	}
+	return resp
 }
