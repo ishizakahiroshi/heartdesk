@@ -155,6 +155,8 @@ func eventKindAndSource(collectorName string, ev map[string]interface{}) (string
 	switch collectorName {
 	case "ssh":
 		return "ssh", "ssh"
+	case "activity":
+		return "activity", "activity"
 	case "nginx":
 		return "web_access", "nginx"
 	case "apache_log":
@@ -199,7 +201,7 @@ func buildAgentEventDedupeKey(source, ts string, ev map[string]interface{}) stri
 	// Events that carry a request id (and receipts, which carry a path hash and
 	// an operation) must not collapse into each other when everything else is
 	// equal. Appended only when present so existing keys do not change.
-	for _, k := range []string{"request_id", "path_hash", "operation", "outcome"} {
+	for _, k := range []string{"request_id", "path_hash", "operation", "outcome", "host", "command"} {
 		if v := eventString(ev, k); v != "" {
 			parts = append(parts, k+"="+v)
 		}

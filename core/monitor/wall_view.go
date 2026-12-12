@@ -1,0 +1,1037 @@
+package monitor
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"log"
+	"math"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ishizakahiroshi/heartdesk/internal"
+	"github.com/ishizakahiroshi/heartdesk/internal/auth"
+	"github.com/ishizakahiroshi/heartdesk/internal/config"
+	"github.com/ishizakahiroshi/heartdesk/internal/middleware"
+)
+
+// WallActivitySession represents an active SSH session on a server.
+type WallActivitySession struct {
+	ID          string   `json:"id"`
+	Kind        string   `json:"kind"`
+	PID         int      `json:"pid"`
+	LocalUser   string   `json:"local_user"`
+	RemoteUser  string   `json:"remote_user,omitempty"`
+	RemoteIP    string   `json:"remote_ip,omitempty"`
+	RemoteHost  string   `json:"remote_host,omitempty"`
+	DeviceLabel string   `json:"device_label,omitempty"`
+	DeviceIcon  string   `json:"device_icon,omitempty"`
+	DeviceColor string   `json:"device_color,omitempty"`
+	KnownDevice bool     `json:"known_device"`
+	ElapsedSec  int64    `json:"elapsed_sec,omitempty"`
+	Commands    []string `json:"commands,omitempty"`
+}
+
+// WallAIProcess represents a running AI agent/CLI process on a server.
+type WallAIProcess struct {
+	PID        int     `json:"pid"`
+	Name       string  `json:"name"`
+	User       string  `json:"user"`
+	ElapsedSec int64   `json:"elapsed_sec"`
+	CPUPercent float64 `json:"cpu_percent,omitempty"`
+	MemPercent float64 `json:"mem_percent,omitempty"`
+	Summary    string  `json:"summary,omitempty"`
+}
+
+// WallEvent represents a timeline/history event for a server (SSH login/logout, sudo, AI).
+type WallEvent struct {
+	TS          string `json:"ts"`
+	TimeDisplay string `json:"time_display"`
+	MinuteOfDay int    `json:"minute_of_day"` // 0..1439 in JST
+	Event       string `json:"event"`         // "ssh_login" | "ssh_logout" | "sudo" | "ai_start"
+	User        string `json:"user,omitempty"`
+	RemoteUser  string `json:"remote_user,omitempty"`
+	IP          string `json:"ip,omitempty"`
+	Host        string `json:"host,omitempty"`
+	DeviceLabel string `json:"device_label,omitempty"`
+	DeviceIcon  string `json:"device_icon,omitempty"`
+	DeviceColor string `json:"device_color,omitempty"`
+	KnownDevice bool   `json:"known_device"`
+	TargetUser  string `json:"target_user,omitempty"`
+	Command     string `json:"command,omitempty"`
+	Method      string `json:"method,omitempty"`
+}
+
+// WallSparkPoint represents a timestamped metric percentage for sparklines and 24h charts.
+type WallSparkPoint struct {
+	TS     string  `json:"ts"`
+	Minute int     `json:"minute"` // minute of day (0..1439) for 24h charts
+	Value  float64 `json:"value"`
+}
+
+// WallAISpan represents an AI activity interval on the 24h timeline.
+type WallAISpan struct {
+	StartMinute int    `json:"start_minute"`
+	EndMinute   int    `json:"end_minute"`
+	Label       string `json:"label"`
+}
+
+// WallServerSummary is one server card/row in S-01 / S-03 / S-04 / S-05.
+type WallServerSummary struct {
+	AgentID           string                `json:"agent_id"`
+	Label             string                `json:"label"`
+	Subtitle          string                `json:"subtitle,omitempty"`
+	AgentType         string                `json:"agent_type"`
+	Status            string                `json:"status"` // "ok" | "warn" | "bad"
+	StatusReason      string                `json:"status_reason"`
+	Stale             bool                  `json:"stale"`
+	LastSeenAt        string                `json:"last_seen_at,omitempty"`
+	LastSeenDisplay   string                `json:"last_seen_display"`
+	LastSeenSec       int64                 `json:"last_seen_sec"`
+	CPUPercent        *float64              `json:"cpu_percent,omitempty"`
+	MemPercent        *float64              `json:"mem_percent,omitempty"`
+	DiskPercent       *float64              `json:"disk_percent,omitempty"`
+	CPUSpark          []float64             `json:"cpu_spark,omitempty"`
+	MemSpark          []float64             `json:"mem_spark,omitempty"`
+	ActiveSSHCount    int                   `json:"active_ssh_count"`
+	ActiveSSHSessions []WallActivitySession `json:"active_ssh_sessions,omitempty"`
+	ActiveAICount     int                   `json:"active_ai_count"`
+	LongestAISec      int64                 `json:"longest_ai_sec,omitempty"`
+	ActiveAIProcesses []WallAIProcess       `json:"active_ai_processes,omitempty"`
+	SudoToday         int                   `json:"sudo_today"`
+	UnknownSSHCount   int                   `json:"unknown_ssh_count"`
+	LatestUnknownSSH  *WallEvent            `json:"latest_unknown_ssh,omitempty"`
+	TodayEvents       []WallEvent           `json:"today_events,omitempty"`
+	TodayAISpans      []WallAISpan          `json:"today_ai_spans,omitempty"`
+}
+
+// WallAlertBanner is shown at the top of the board when an anomaly needs attention.
+type WallAlertBanner struct {
+	Kind       string `json:"kind"` // "unknown_ssh" | "offline"
+	AgentID    string `json:"agent_id"`
+	AgentLabel string `json:"agent_label"`
+	Time       string `json:"time"`
+	Message    string `json:"message"`
+	MatchHost  string `json:"match_host,omitempty"`
+	MatchIP    string `json:"match_ip,omitempty"`
+}
+
+// WallCounts holds summary pill counts.
+type WallCounts struct {
+	OK   int `json:"ok"`
+	Warn int `json:"warn"`
+	Bad  int `json:"bad"`
+}
+
+// WallSummaryResponse is returned by GET ?api=wall_summary.
+type WallSummaryResponse struct {
+	GeneratedAt   string              `json:"generated_at"`
+	UpdatedTime   string              `json:"updated_time"`
+	NowMinute     int                 `json:"now_minute"`
+	Counts        WallCounts          `json:"counts"`
+	BannerEnabled bool                `json:"banner_enabled"`
+	Alerts        []WallAlertBanner   `json:"alerts"`
+	Servers       []WallServerSummary `json:"servers"`
+}
+
+// WallDetailResponse is returned by GET ?api=wall_detail&agent=<id>.
+type WallDetailResponse struct {
+	GeneratedAt   string                `json:"generated_at"`
+	Server        WallServerSummary     `json:"server"`
+	CPU24h        []WallSparkPoint      `json:"cpu_24h"`
+	Mem24h        []WallSparkPoint      `json:"mem_24h"`
+	Sessions      []WallActivitySession `json:"sessions"`
+	AIProcesses   []WallAIProcess       `json:"ai_processes"`
+	Events        []WallEvent           `json:"events"`
+	RetentionDays int                   `json:"retention_days"`
+}
+
+// WallPageData is passed to web/templates/wall.html.
+type WallPageData struct {
+	PageTitle      string
+	AppName        string
+	MonitorBase    string
+	StaticBase     string
+	AssetVersion   string
+	FaviconPath    string
+	CSRFToken      string
+	CompactDefault bool
+	CurrentUser    string
+	CurrentRole    string
+}
+
+// rawActivityCollector mirrors heartpost/collector/vps/activity.Result.
+type rawActivityCollector struct {
+	CollectedAt string `json:"collected_at"`
+	Sessions    []struct {
+		ID         string   `json:"id"`
+		Kind       string   `json:"kind"`
+		PID        int      `json:"pid"`
+		LocalUser  string   `json:"local_user"`
+		RemoteUser string   `json:"remote_user"`
+		RemoteIP   string   `json:"remote_ip"`
+		RemoteHost string   `json:"remote_host"`
+		ElapsedSec int64    `json:"elapsed_sec"`
+		Commands   []string `json:"commands"`
+	} `json:"sessions"`
+	AIProcesses []struct {
+		PID        int     `json:"pid"`
+		Name       string  `json:"name"`
+		User       string  `json:"user"`
+		ElapsedSec int64   `json:"elapsed_sec"`
+		CPUPercent float64 `json:"cpu_percent"`
+		MemPercent float64 `json:"mem_percent"`
+		Summary    string  `json:"summary"`
+	} `json:"ai_processes"`
+	Events []struct {
+		TS         string `json:"ts"`
+		Event      string `json:"event"`
+		User       string `json:"user"`
+		RemoteUser string `json:"remote_user"`
+		IP         string `json:"ip"`
+		Host       string `json:"host"`
+		TargetUser string `json:"target_user"`
+		Command    string `json:"command"`
+		Method     string `json:"method"`
+	} `json:"events"`
+	Summary struct {
+		ActiveSSHSessions int   `json:"active_ssh_sessions"`
+		ActiveAIProcesses int   `json:"active_ai_processes"`
+		LongestAISec      int64 `json:"longest_ai_sec"`
+		SudoToday         int   `json:"sudo_today"`
+	} `json:"summary"`
+}
+
+type rawSSHCollector struct {
+	Events []struct {
+		TS     string `json:"ts"`
+		Event  string `json:"event"`
+		User   string `json:"user"`
+		IP     string `json:"ip"`
+		Port   string `json:"port"`
+		Method string `json:"method"`
+	} `json:"events"`
+}
+
+type rawProcessEntry struct {
+	User    string `json:"user"`
+	PID     string `json:"pid"`
+	CPU     string `json:"cpu"`
+	Mem     string `json:"mem"`
+	Time    string `json:"time"`
+	Command string `json:"command"`
+}
+
+var defaultWallAINames = []string{
+	"claude", "codex", "gemini", "antigravity", "opencode", "aider", "goose", "hermes",
+}
+
+// renderWallView renders ?view=wall (S-01..S-06 standalone dark-theme wall board).
+func (h *Handler) renderWallView(w http.ResponseWriter, r *http.Request) {
+	csrfToken := auth.EnsureCSRFCookie(w, r)
+	compact := r.URL.Query().Get("compact") == "1" || r.URL.Query().Get("mode") == "split"
+	prefix := auth.TrustedProxyPrefix(r)
+	data := WallPageData{
+		PageTitle:      "サーバー監視 | " + CurrentMonitorIdentity().AppName,
+		AppName:        CurrentMonitorIdentity().AppName,
+		MonitorBase:    prefix + h.routes.MonitorBase,
+		StaticBase:     prefix + h.routes.StaticBase,
+		AssetVersion:   h.systemInfo.AssetVersion,
+		FaviconPath:    prefix + h.routes.MonitorFaviconPath(),
+		CSRFToken:      csrfToken,
+		CompactDefault: compact,
+		CurrentUser:    middleware.GetUser(r.Context()),
+		CurrentRole:    middleware.GetRole(r.Context()),
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	middleware.SetHTMLSecurityHeaders(w)
+	if err := h.tmpl.ExecuteTemplate(w, "wall", data); err != nil {
+		log.Printf("ERROR: monitor: wall template error: %v", err)
+		http.Error(w, "template error", http.StatusInternalServerError)
+	}
+}
+
+// GetWallSummary builds the S-01 / S-03 / S-05 summary payload for all tenant-visible agents.
+func (h *Handler) GetWallSummary(r *http.Request) WallSummaryResponse {
+	now := time.Now().In(heartdesk.JST())
+	settings := LoadWallSettings()
+	items := h.agentOverviewForRequest(r)
+
+	resp := WallSummaryResponse{
+		GeneratedAt:   now.Format(time.RFC3339),
+		UpdatedTime:   now.Format("15:04"),
+		NowMinute:     now.Hour()*60 + now.Minute(),
+		BannerEnabled: settings.BannerEnabled,
+		Alerts:        []WallAlertBanner{},
+		Servers:       make([]WallServerSummary, 0, len(items)),
+	}
+
+	for _, item := range items {
+		summary := buildWallServerSummary(h.appCfg, item, settings, now)
+		resp.Servers = append(resp.Servers, summary)
+		switch summary.Status {
+		case "bad":
+			resp.Counts.Bad++
+		case "warn":
+			resp.Counts.Warn++
+		default:
+			resp.Counts.OK++
+		}
+		if summary.LatestUnknownSSH != nil {
+			ev := summary.LatestUnknownSSH
+			resp.Alerts = append(resp.Alerts, WallAlertBanner{
+				Kind:       "unknown_ssh",
+				AgentID:    summary.AgentID,
+				AgentLabel: summary.Label,
+				Time:       ev.TimeDisplay,
+				Message:    fmt.Sprintf("%s %s に登録外の端末（%s）から入室", ev.TimeDisplay, summary.Label, formatEventSource(ev.Host, ev.IP)),
+				MatchHost:  ev.Host,
+				MatchIP:    ev.IP,
+			})
+		}
+		if summary.Stale {
+			resp.Alerts = append(resp.Alerts, WallAlertBanner{
+				Kind:       "offline",
+				AgentID:    summary.AgentID,
+				AgentLabel: summary.Label,
+				Time:       summary.LastSeenDisplay,
+				Message:    fmt.Sprintf("%s から %d 分以上連絡がありません", summary.Label, settings.OfflineMinutes),
+			})
+		}
+	}
+
+	return resp
+}
+
+// GetWallDetail builds the S-02 detail payload for one server.
+func (h *Handler) GetWallDetail(r *http.Request, agentID string) (WallDetailResponse, int) {
+	now := time.Now().In(heartdesk.JST())
+	settings := LoadWallSettings()
+	items := h.agentOverviewForRequest(r)
+	var target *AgentOverviewItem
+	for i := range items {
+		if items[i].AgentID == agentID {
+			target = &items[i]
+			break
+		}
+	}
+	if target == nil {
+		return WallDetailResponse{}, http.StatusNotFound
+	}
+
+	summary := buildWallServerSummary(h.appCfg, *target, settings, now)
+
+	// 24h resource time series.
+	from24 := now.Add(-24 * time.Hour)
+	reports := loadGraphReports(agentID, from24, now, 300)
+	sort.Slice(reports, func(i, j int) bool { return reports[i].ts.Before(reports[j].ts) })
+	cpu24 := make([]WallSparkPoint, 0, len(reports))
+	mem24 := make([]WallSparkPoint, 0, len(reports))
+	for _, rep := range reports {
+		tLoc := rep.ts.In(heartdesk.JST())
+		minOfDay := tLoc.Hour()*60 + tLoc.Minute()
+		cpu24 = append(cpu24, WallSparkPoint{
+			TS:     tLoc.Format("15:04"),
+			Minute: minOfDay,
+			Value:  round1(rep.sys.CPU.UsagePercent),
+		})
+		mem24 = append(mem24, WallSparkPoint{
+			TS:     tLoc.Format("15:04"),
+			Minute: minOfDay,
+			Value:  round1(rep.sys.Memory.UsagePercent),
+		})
+	}
+
+	// Recent events up to RetentionDays (newest first).
+	rec := loadLatestAgentRecord(agentID)
+	cutoff := now.AddDate(0, 0, -settings.RetentionDays)
+	events := loadMergedWallEvents(agentID, rec, settings.KnownDevices, cutoff, 120)
+	// Sort newest first for S-02 detail panel.
+	sort.Slice(events, func(i, j int) bool { return events[i].TS > events[j].TS })
+
+	return WallDetailResponse{
+		GeneratedAt:   now.Format(time.RFC3339),
+		Server:        summary,
+		CPU24h:        cpu24,
+		Mem24h:        mem24,
+		Sessions:      summary.ActiveSSHSessions,
+		AIProcesses:   summary.ActiveAIProcesses,
+		Events:        events,
+		RetentionDays: settings.RetentionDays,
+	}, http.StatusOK
+}
+
+func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, settings WallSettings, now time.Time) WallServerSummary {
+	label := item.AgentLabel
+	if label == "" {
+		label = item.AgentID
+	}
+	sub := resolveAgentDisplayIP(cfg, item.AgentID)
+
+	var lastSeenSec int64 = -1
+	lastSeenDisplay := "未受信"
+	if item.ReceivedAt != "" {
+		if t, err := time.Parse(time.RFC3339, item.ReceivedAt); err == nil {
+			diff := int64(now.Sub(t).Seconds())
+			if diff < 0 {
+				diff = 0
+			}
+			lastSeenSec = diff
+			lastSeenDisplay = formatElapsedAgo(diff)
+		}
+	}
+
+	stale := lastSeenSec < 0 || lastSeenSec >= int64(settings.OfflineMinutes*60)
+
+	rec := loadLatestAgentRecord(item.AgentID)
+	var cpuPct, memPct, diskPct *float64
+	if rec != nil {
+		if sys, ok := decodeSystemCollectorResult(rec.Collectors["system"]); ok {
+			c := round1(sys.CPU.UsagePercent)
+			m := round1(sys.Memory.UsagePercent)
+			cpuPct = &c
+			memPct = &m
+			for _, d := range sys.Disk {
+				if d.MountPoint == "/" {
+					dv := round1(d.UsagePercent)
+					diskPct = &dv
+					break
+				}
+			}
+			if sub == "" && sys.Host.OSName != "" {
+				sub = strings.TrimSpace(sys.Host.OSName + " " + sys.Host.OSVersion)
+			}
+		}
+	}
+
+	// 1-hour sparkline points (max 24 points).
+	cpuSpark, memSpark := loadWallSparklines(item.AgentID, now.Add(-1*time.Hour), now, 24)
+	if len(cpuSpark) == 0 && cpuPct != nil {
+		cpuSpark = []float64{*cpuPct}
+	}
+	if len(memSpark) == 0 && memPct != nil {
+		memSpark = []float64{*memPct}
+	}
+
+	// Extract live SSH sessions and AI processes from activity collector (or fallback to process collector).
+	sessions, aiProcs, actSummary := extractLiveActivity(rec, settings.KnownDevices)
+
+	// Today's events (since 00:00 JST) for timeline + unknown SSH + sudo count.
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, heartdesk.JST())
+	todayEvents := loadMergedWallEvents(item.AgentID, rec, settings.KnownDevices, dayStart, 100)
+
+	sudoToday := actSummary.SudoToday
+	countedSudo := 0
+	unknownCount := 0
+	var latestUnknown *WallEvent
+	for i := range todayEvents {
+		ev := todayEvents[i]
+		if ev.Event == "sudo" {
+			countedSudo++
+		}
+		if ev.Event == "ssh_login" && !ev.KnownDevice {
+			unknownCount++
+			evCopy := ev
+			latestUnknown = &evCopy
+		}
+	}
+	if countedSudo > sudoToday {
+		sudoToday = countedSudo
+	}
+	// Also flag any currently active unknown SSH session.
+	for _, s := range sessions {
+		if !s.KnownDevice {
+			if latestUnknown == nil {
+				latestUnknown = &WallEvent{
+					TS:          now.Format(time.RFC3339),
+					TimeDisplay: now.Format("15:04"),
+					MinuteOfDay: now.Hour()*60 + now.Minute(),
+					Event:       "ssh_login",
+					User:        s.LocalUser,
+					RemoteUser:  s.RemoteUser,
+					IP:          s.RemoteIP,
+					Host:        s.RemoteHost,
+					KnownDevice: false,
+				}
+			}
+			if unknownCount == 0 {
+				unknownCount = 1
+			}
+		}
+	}
+
+	var longestAI int64 = actSummary.LongestAISec
+	for _, p := range aiProcs {
+		if p.ElapsedSec > longestAI {
+			longestAI = p.ElapsedSec
+		}
+	}
+
+	// Build AI spans on today's timeline from currently active AI processes.
+	nowMin := now.Hour()*60 + now.Minute()
+	var aiSpans []WallAISpan
+	for _, p := range aiProcs {
+		durMin := int(p.ElapsedSec / 60)
+		if durMin < 5 {
+			durMin = 5
+		}
+		startMin := nowMin - durMin
+		if startMin < 0 {
+			startMin = 0
+		}
+		aiSpans = append(aiSpans, WallAISpan{
+			StartMinute: startMin,
+			EndMinute:   nowMin,
+			Label:       p.Name,
+		})
+	}
+
+	// Determine status & reason per S-01 / S-03 specification.
+	status := "ok"
+	reason := "正常"
+	switch {
+	case stale:
+		status = "bad"
+		if lastSeenSec < 0 {
+			reason = "未受信"
+		} else {
+			reason = fmt.Sprintf("連絡なし %d分", lastSeenSec/60)
+		}
+	case unknownCount > 0:
+		status = "bad"
+		reason = "見覚えのない入室"
+	case memPct != nil && *memPct >= float64(settings.MemWarnPercent):
+		status = "warn"
+		reason = fmt.Sprintf("メモリ %.0f%%", *memPct)
+	case cpuPct != nil && *cpuPct >= float64(settings.CPUWarnPercent):
+		status = "warn"
+		reason = fmt.Sprintf("CPU %.0f%%", *cpuPct)
+	case longestAI >= int64(settings.AIWarnMinutes*60):
+		status = "warn"
+		reason = fmt.Sprintf("AI %s", formatDurationJA(longestAI))
+	}
+
+	return WallServerSummary{
+		AgentID:           item.AgentID,
+		Label:             label,
+		Subtitle:          sub,
+		AgentType:         item.AgentType,
+		Status:            status,
+		StatusReason:      reason,
+		Stale:             stale,
+		LastSeenAt:        item.ReceivedAt,
+		LastSeenDisplay:   lastSeenDisplay,
+		LastSeenSec:       lastSeenSec,
+		CPUPercent:        cpuPct,
+		MemPercent:        memPct,
+		DiskPercent:       diskPct,
+		CPUSpark:          cpuSpark,
+		MemSpark:          memSpark,
+		ActiveSSHCount:    len(sessions),
+		ActiveSSHSessions: sessions,
+		ActiveAICount:     len(aiProcs),
+		LongestAISec:      longestAI,
+		ActiveAIProcesses: aiProcs,
+		SudoToday:         sudoToday,
+		UnknownSSHCount:   unknownCount,
+		LatestUnknownSSH:  latestUnknown,
+		TodayEvents:       todayEvents,
+		TodayAISpans:      aiSpans,
+	}
+}
+
+func loadWallSparklines(agentID string, from, to time.Time, maxPoints int) ([]float64, []float64) {
+	reports := loadGraphReports(agentID, from, to, maxPoints*2)
+	if len(reports) == 0 {
+		return nil, nil
+	}
+	sort.Slice(reports, func(i, j int) bool { return reports[i].ts.Before(reports[j].ts) })
+	if len(reports) > maxPoints {
+		reports = reports[len(reports)-maxPoints:]
+	}
+	cpu := make([]float64, 0, len(reports))
+	mem := make([]float64, 0, len(reports))
+	for _, r := range reports {
+		cpu = append(cpu, round1(r.sys.CPU.UsagePercent))
+		mem = append(mem, round1(r.sys.Memory.UsagePercent))
+	}
+	return cpu, mem
+}
+
+func extractLiveActivity(rec *agentReportRecord, knownDevices []WallKnownDevice) ([]WallActivitySession, []WallAIProcess, struct {
+	LongestAISec int64
+	SudoToday    int
+}) {
+	var summary struct {
+		LongestAISec int64
+		SudoToday    int
+	}
+	if rec == nil || rec.Collectors == nil {
+		return nil, nil, summary
+	}
+
+	if raw, ok := rec.Collectors["activity"]; ok && len(raw) > 0 {
+		var act rawActivityCollector
+		if err := json.Unmarshal(raw, &act); err == nil {
+			sessions := make([]WallActivitySession, 0, len(act.Sessions))
+			for _, s := range act.Sessions {
+				dev, known := MatchesKnownDevice(knownDevices, s.RemoteHost, s.RemoteIP, s.LocalUser)
+				sessions = append(sessions, WallActivitySession{
+					ID:          s.ID,
+					Kind:        s.Kind,
+					PID:         s.PID,
+					LocalUser:   s.LocalUser,
+					RemoteUser:  s.RemoteUser,
+					RemoteIP:    s.RemoteIP,
+					RemoteHost:  s.RemoteHost,
+					DeviceLabel: dev.Label,
+					DeviceIcon:  dev.Icon,
+					DeviceColor: dev.Color,
+					KnownDevice: known,
+					ElapsedSec:  s.ElapsedSec,
+					Commands:    s.Commands,
+				})
+			}
+			aiProcs := make([]WallAIProcess, 0, len(act.AIProcesses))
+			for _, p := range act.AIProcesses {
+				aiProcs = append(aiProcs, WallAIProcess{
+					PID:        p.PID,
+					Name:       p.Name,
+					User:       p.User,
+					ElapsedSec: p.ElapsedSec,
+					CPUPercent: p.CPUPercent,
+					MemPercent: p.MemPercent,
+					Summary:    p.Summary,
+				})
+			}
+			summary.LongestAISec = act.Summary.LongestAISec
+			summary.SudoToday = act.Summary.SudoToday
+			return sessions, aiProcs, summary
+		}
+	}
+
+	// Fallback: detect AI processes from standard heartpost "process" collector.
+	if raw, ok := rec.Collectors["process"]; ok && len(raw) > 0 {
+		var entries []rawProcessEntry
+		if err := json.Unmarshal(raw, &entries); err == nil {
+			var aiProcs []WallAIProcess
+			for _, e := range entries {
+				matched := matchFallbackAIProcess(e.Command)
+				if matched == "" {
+					continue
+				}
+				pid, _ := strconv.Atoi(e.PID)
+				cpuF, _ := strconv.ParseFloat(e.CPU, 64)
+				memF, _ := strconv.ParseFloat(e.Mem, 64)
+				aiProcs = append(aiProcs, WallAIProcess{
+					PID:        pid,
+					Name:       matched,
+					User:       e.User,
+					CPUPercent: cpuF,
+					MemPercent: memF,
+					Summary:    truncateStr(e.Command, 120),
+				})
+			}
+			return nil, aiProcs, summary
+		}
+	}
+	return nil, nil, summary
+}
+
+func matchFallbackAIProcess(cmd string) string {
+	fields := strings.Fields(cmd)
+	if len(fields) == 0 {
+		return ""
+	}
+	base0 := strings.ToLower(filepath.Base(strings.TrimPrefix(fields[0], "-")))
+	if base0 == "grep" || base0 == "rg" || base0 == "heartpost-agent" {
+		return ""
+	}
+	for _, pat := range defaultWallAINames {
+		if base0 == pat || strings.HasPrefix(base0, pat+"-") {
+			return pat
+		}
+	}
+	if base0 == "node" || base0 == "bun" || base0 == "python" || base0 == "python3" {
+		for _, tok := range fields[1:min(len(fields), 4)] {
+			if strings.HasPrefix(tok, "-") {
+				continue
+			}
+			b := strings.ToLower(filepath.Base(tok))
+			for _, pat := range defaultWallAINames {
+				if b == pat || b == pat+".js" || b == pat+".mjs" || strings.Contains(strings.ToLower(tok), "/"+pat+"/") {
+					return pat
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func extractReportWallEvents(rec agentReportRecord) []WallEvent {
+	var out []WallEvent
+	if raw, ok := rec.Collectors["activity"]; ok && len(raw) > 0 {
+		var act rawActivityCollector
+		if err := json.Unmarshal(raw, &act); err == nil {
+			for _, ev := range act.Events {
+				if we, ok := normalizeWallEvent(ev.TS, ev.Event, ev.User, ev.RemoteUser, ev.IP, ev.Host, ev.TargetUser, ev.Command, ev.Method, nil); ok {
+					out = append(out, we)
+				}
+			}
+		}
+	}
+	if raw, ok := rec.Collectors["ssh"]; ok && len(raw) > 0 {
+		var sshRes rawSSHCollector
+		if err := json.Unmarshal(raw, &sshRes); err == nil {
+			for _, ev := range sshRes.Events {
+				kind := ""
+				switch ev.Event {
+				case "accepted":
+					kind = "ssh_login"
+				case "disconnect":
+					kind = "ssh_logout"
+				default:
+					continue
+				}
+				if we, ok := normalizeWallEvent(ev.TS, kind, ev.User, "", ev.IP, "", "", "", ev.Method, nil); ok {
+					out = append(out, we)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func loadMergedWallEvents(agentID string, latestRec *agentReportRecord, knownDevices []WallKnownDevice, since time.Time, limit int) []WallEvent {
+	seen := make(map[string]struct{})
+	var all []WallEvent
+	add := func(we WallEvent) {
+		t, err := time.Parse(time.RFC3339, we.TS)
+		if err != nil || t.Before(since) {
+			return
+		}
+		if we.Event == "ssh_login" || we.Event == "ssh_logout" {
+			dev, known := MatchesKnownDevice(knownDevices, we.Host, we.IP, we.User)
+			we.KnownDevice = known
+			we.DeviceLabel = dev.Label
+			we.DeviceIcon = dev.Icon
+			we.DeviceColor = dev.Color
+		} else {
+			we.KnownDevice = true
+		}
+		key := we.TS + "|" + we.Event + "|" + we.User + "|" + we.IP + "|" + we.Command
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
+		all = append(all, we)
+	}
+
+	// 1. Persisted event streams (activity.jsonl + ssh.jsonl).
+	dir := agentEventDirPath(agentID)
+	for _, stream := range []string{"activity", "ssh"} {
+		path := filepath.Join(dir, stream+".jsonl")
+		for _, ev := range readWallEventsJSONL(path, stream, knownDevices) {
+			add(ev)
+		}
+	}
+
+	// 2. Latest report snapshot (covers reports not yet flushed or tests using in-memory state).
+	if latestRec != nil {
+		for _, ev := range extractReportWallEvents(*latestRec) {
+			add(ev)
+		}
+	}
+
+	sort.Slice(all, func(i, j int) bool { return all[i].TS < all[j].TS })
+	if limit > 0 && len(all) > limit {
+		all = all[len(all)-limit:]
+	}
+	return all
+}
+
+func readWallEventsJSONL(path, stream string, knownDevices []WallKnownDevice) []WallEvent {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	// Read tail up to 512KB so huge logs never stall the UI.
+	if st, err := f.Stat(); err == nil && st.Size() > 512*1024 {
+		_, _ = f.Seek(st.Size()-512*1024, 0)
+	}
+	var out []WallEvent
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 512*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var m map[string]interface{}
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			continue
+		}
+		evType := eventString(m, "event")
+		if stream == "ssh" {
+			switch evType {
+			case "accepted":
+				evType = "ssh_login"
+			case "disconnect":
+				evType = "ssh_logout"
+			default:
+				continue
+			}
+		}
+		if we, ok := normalizeWallEvent(
+			eventString(m, "ts"),
+			evType,
+			eventString(m, "user"),
+			eventString(m, "remote_user"),
+			eventString(m, "ip"),
+			eventString(m, "host"),
+			eventString(m, "target_user"),
+			eventString(m, "command"),
+			eventString(m, "method"),
+			knownDevices,
+		); ok {
+			out = append(out, we)
+		}
+	}
+	return out
+}
+
+func normalizeWallEvent(ts, evType, user, remoteUser, ip, host, targetUser, command, method string, knownDevices []WallKnownDevice) (WallEvent, bool) {
+	if ts == "" || evType == "" {
+		return WallEvent{}, false
+	}
+	t, err := time.Parse(time.RFC3339, ts)
+	if err != nil {
+		return WallEvent{}, false
+	}
+	tLoc := t.In(heartdesk.JST())
+	known := true
+	devLabel := ""
+	devIcon := ""
+	devColor := ""
+	if (evType == "ssh_login" || evType == "ssh_logout") && knownDevices != nil {
+		dev, ok := MatchesKnownDevice(knownDevices, host, ip, user)
+		known = ok
+		devLabel = dev.Label
+		devIcon = dev.Icon
+		devColor = dev.Color
+	}
+	return WallEvent{
+		TS:          tLoc.Format(time.RFC3339),
+		TimeDisplay: tLoc.Format("15:04"),
+		MinuteOfDay: tLoc.Hour()*60 + tLoc.Minute(),
+		Event:       evType,
+		User:        user,
+		RemoteUser:  remoteUser,
+		IP:          ip,
+		Host:        host,
+		DeviceLabel: devLabel,
+		DeviceIcon:  devIcon,
+		DeviceColor: devColor,
+		KnownDevice: known,
+		TargetUser:  targetUser,
+		Command:     command,
+		Method:      method,
+	}, true
+}
+
+// ---- POST action handlers for Wall View (S-06) ----
+
+type wallSettingsSaveRequest struct {
+	NotifyUnknownSSH       bool   `json:"notify_unknown_ssh"`
+	NotifyOffline          bool   `json:"notify_offline"`
+	NotifyAllSSH           bool   `json:"notify_all_ssh"`
+	NotifySudo             bool   `json:"notify_sudo"`
+	NotifyHighLoadOrLongAI bool   `json:"notify_high_load_or_long_ai"`
+	BannerEnabled          bool   `json:"banner_enabled"`
+	OfflineMinutes         int    `json:"offline_minutes"`
+	MemWarnPercent         int    `json:"mem_warn_percent"`
+	CPUWarnPercent         int    `json:"cpu_warn_percent"`
+	AIWarnMinutes          int    `json:"ai_warn_minutes"`
+	RetentionDays          int    `json:"retention_days"`
+	NtfyEnabled            bool   `json:"ntfy_enabled"`
+	NtfyURL                string `json:"ntfy_url"`
+	NtfyTopic              string `json:"ntfy_topic"`
+	NtfyTokenFile          string `json:"ntfy_token_file"`
+	NtfyToken              string `json:"ntfy_token"`
+	ClearNtfyToken         bool   `json:"clear_ntfy_token"`
+}
+
+func (h *Handler) handleWallSettingsSave(w http.ResponseWriter, r *http.Request) {
+	var req wallSettingsSaveRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(&req); err != nil {
+		writeActionError(w, "リクエスト形式が不正です", http.StatusBadRequest)
+		return
+	}
+	cur := LoadWallSettings()
+	cur.NotifyUnknownSSH = req.NotifyUnknownSSH
+	cur.NotifyOffline = req.NotifyOffline
+	cur.NotifyAllSSH = req.NotifyAllSSH
+	cur.NotifySudo = req.NotifySudo
+	cur.NotifyHighLoadOrLongAI = req.NotifyHighLoadOrLongAI
+	cur.BannerEnabled = req.BannerEnabled
+	cur.OfflineMinutes = req.OfflineMinutes
+	cur.MemWarnPercent = req.MemWarnPercent
+	cur.CPUWarnPercent = req.CPUWarnPercent
+	cur.AIWarnMinutes = req.AIWarnMinutes
+	cur.RetentionDays = req.RetentionDays
+	cur.NtfyEnabled = req.NtfyEnabled
+	cur.NtfyURL = req.NtfyURL
+	cur.NtfyTopic = req.NtfyTopic
+	cur.NtfyTokenFile = req.NtfyTokenFile
+	if req.ClearNtfyToken {
+		cur.NtfyToken = ""
+	} else if strings.TrimSpace(req.NtfyToken) != "" {
+		cur.NtfyToken = strings.TrimSpace(req.NtfyToken)
+	}
+	if err := SaveWallSettings(cur); err != nil {
+		writeActionError(w, "設定の保存に失敗しました", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"ok":       true,
+		"message":  "通知設定を保存しました",
+		"settings": LoadWallSettings().ToView(),
+	})
+}
+
+func (h *Handler) handleWallKnownDeviceAdd(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Label     string `json:"label"`
+		Icon      string `json:"icon"`
+		Color     string `json:"color"`
+		MatchHost string `json:"match_host"`
+		MatchIP   string `json:"match_ip"`
+		MatchUser string `json:"match_user"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
+		writeActionError(w, "リクエスト形式が不正です", http.StatusBadRequest)
+		return
+	}
+	dev, err := AddWallKnownDevice(req.Label, req.Icon, req.Color, req.MatchHost, req.MatchIP, req.MatchUser)
+	if err != nil {
+		writeActionError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"ok":      true,
+		"message": "知っている端末に登録しました",
+		"device":  dev,
+	})
+}
+
+func (h *Handler) handleWallKnownDeviceUpdate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID        string `json:"id"`
+		Label     string `json:"label"`
+		Icon      string `json:"icon"`
+		Color     string `json:"color"`
+		MatchHost string `json:"match_host"`
+		MatchIP   string `json:"match_ip"`
+		MatchUser string `json:"match_user"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
+		writeActionError(w, "リクエスト形式が不正です", http.StatusBadRequest)
+		return
+	}
+	dev, err := UpdateWallKnownDevice(req.ID, req.Label, req.Icon, req.Color, req.MatchHost, req.MatchIP, req.MatchUser)
+	if err != nil {
+		writeActionError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"ok":      true,
+		"message": "端末の印を更新しました",
+		"device":  dev,
+	})
+}
+
+func (h *Handler) handleWallKnownDeviceDelete(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&req); err != nil {
+		writeActionError(w, "リクエスト形式が不正です", http.StatusBadRequest)
+		return
+	}
+	if err := DeleteWallKnownDevice(req.ID); err != nil {
+		writeActionError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"ok":      true,
+		"message": "端末を削除しました",
+	})
+}
+
+func (h *Handler) handleWallNtfyTest(w http.ResponseWriter, r *http.Request) {
+	settings := LoadWallSettings()
+	if !settings.NtfyEnabled {
+		writeActionError(w, "ntfy 通知が OFF になっています。先に ON にして保存してください。", http.StatusBadRequest)
+		return
+	}
+	nowStr := time.Now().In(heartdesk.JST()).Format("15:04:05")
+	if err := SendWallNtfy(settings, "heartdesk 監視ボード テスト通知", "サーバー監視ボードからの疎通テストです（"+nowStr+"）", "default", "white_check_mark"); err != nil {
+		writeActionError(w, "ntfy 送信に失敗しました: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"ok":      true,
+		"message": "テスト通知を送信しました",
+	})
+}
+
+func round1(v float64) float64 {
+	return math.Round(v*10) / 10
+}
+
+func formatElapsedAgo(sec int64) string {
+	switch {
+	case sec < 60:
+		return fmt.Sprintf("%d 秒前", sec)
+	case sec < 3600:
+		return fmt.Sprintf("%d 分前", sec/60)
+	case sec < 86400:
+		return fmt.Sprintf("%d 時間前", sec/3600)
+	default:
+		return fmt.Sprintf("%d 日前", sec/86400)
+	}
+}
+
+func formatDurationJA(sec int64) string {
+	if sec < 60 {
+		return fmt.Sprintf("%d秒", sec)
+	}
+	mins := sec / 60
+	if mins < 60 {
+		return fmt.Sprintf("%d分", mins)
+	}
+	h := mins / 60
+	m := mins % 60
+	if m == 0 {
+		return fmt.Sprintf("%d時間", h)
+	}
+	return fmt.Sprintf("%d時間%d分", h, m)
+}
+
+func truncateStr(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "…"
+}

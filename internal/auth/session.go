@@ -229,13 +229,14 @@ func (m *SessionManager) DeleteByUsername(username, exceptID string) int {
 	return removed
 }
 
-// SessionFromRequest は Cookie からセッションを引く。
+// SessionFromRequest は Cookie（または信頼済みループバックプロキシ）からセッションを引く。
 func (m *SessionManager) SessionFromRequest(r *http.Request) (Session, bool) {
-	c, err := r.Cookie(m.cookieName)
-	if err != nil || c.Value == "" {
-		return Session{}, false
+	if c, err := r.Cookie(m.cookieName); err == nil && c.Value != "" {
+		if s, ok := m.Get(c.Value); ok {
+			return s, true
+		}
 	}
-	return m.Get(c.Value)
+	return trustedProxySession(r)
 }
 
 // CSRFTokenForRequest はリクエストのセッションに束縛された CSRF トークンを返す。

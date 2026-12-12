@@ -66,6 +66,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// ?view=server_detail → サーバー詳細画面
 	// ?view=server_doc|security_doc → docs/infra の設計書ビュー
 	if view := r.URL.Query().Get("view"); view != "" {
+		if view == "wall" {
+			h.renderWallView(w, r)
+			return
+		}
 		if view == "agents_overview" {
 			h.renderAgentsOverview(w, r)
 			return

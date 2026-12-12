@@ -372,6 +372,7 @@ func AgentReportHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	EvaluateWallAlertsOnReport(cfg, record)
 	AfterAgentReportSaved(cfg, report)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_, _ = w.Write([]byte(`{"ok":true}`))

@@ -220,6 +220,17 @@ func (h *Handler) dispatchAction(w http.ResponseWriter, r *http.Request, api str
 	// --- agent memo ---
 	case "agent_memo_save":
 		h.actionAgentMemo(aw, r)
+	// --- wall view settings & known devices ---
+	case "wall_settings_save":
+		h.handleWallSettingsSave(aw, r)
+	case "wall_known_device_add":
+		h.handleWallKnownDeviceAdd(aw, r)
+	case "wall_known_device_update":
+		h.handleWallKnownDeviceUpdate(aw, r)
+	case "wall_known_device_delete":
+		h.handleWallKnownDeviceDelete(aw, r)
+	case "wall_ntfy_test":
+		h.handleWallNtfyTest(aw, r)
 	case "vendor_license_issue":
 		h.actionVendorLicenseIssue(aw, r)
 	case "vendor_license_revoke":
