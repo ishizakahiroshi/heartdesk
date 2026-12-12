@@ -804,7 +804,13 @@ h1 { color: #90caf9; font-size: 1.4rem; margin-bottom: 20px; }
 }
 </style>
 <section id="agents-overview" class="agents-overview-shell">
-	<h2 class="agents-title">🖥️ 全サーバー概要</h2>
+	<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px;">
+		<h2 class="agents-title" style="margin-bottom:0;">🖥️ 全サーバー概要</h2>
+		<div style="display:flex;gap:8px;flex-wrap:wrap;">
+			<a href="{{.MonitorBase}}/?view=wall" style="padding:6px 12px;background:#1f4d33;color:#8ee6ad;border:1px solid #2f7d52;border-radius:6px;font-size:0.84rem;font-weight:600;text-decoration:none;">壁掛け監視ボード</a>
+			<a href="{{.MonitorBase}}/?view=wall&amp;compact=1" style="padding:6px 12px;background:#1e293b;color:#cbd5e1;border:1px solid #334155;border-radius:6px;font-size:0.84rem;font-weight:600;text-decoration:none;">iPad 2分割モード</a>
+		</div>
+	</div>
 	{{if .Items}}
 	<div class="agents-grid">
 	{{range .Items}}

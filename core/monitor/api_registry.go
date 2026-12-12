@@ -150,6 +150,34 @@ func (h *Handler) dispatchAPI(w http.ResponseWriter, r *http.Request, api string
 		}
 		return
 	}
+	// wall_summary / wall_detail / wall_settings は壁掛け・iPad 監視ボード用 API。
+	if api == "wall_summary" {
+		if err := json.NewEncoder(w).Encode(h.GetWallSummary(r)); err != nil {
+			log.Printf("ERROR: monitor: api/%s encode error: %v", api, err)
+		}
+		return
+	}
+	if api == "wall_detail" {
+		if rawAgentID == "" {
+			http.Error(w, `{"error":"agent required"}`, http.StatusBadRequest)
+			return
+		}
+		detail, status := h.GetWallDetail(r, rawAgentID)
+		if status != http.StatusOK {
+			http.Error(w, `{"error":"agent not found"}`, status)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(detail); err != nil {
+			log.Printf("ERROR: monitor: api/%s encode error: %v", api, err)
+		}
+		return
+	}
+	if api == "wall_settings" {
+		if err := json.NewEncoder(w).Encode(LoadWallSettings().ToView()); err != nil {
+			log.Printf("ERROR: monitor: api/%s encode error: %v", api, err)
+		}
+		return
+	}
 	// agent_memo 一覧はカード非紐付けだが Monitor 画面権限下で許可（テナント横断メモは vendor 運用想定）。
 	// 書込は action 側で agent_id 検証。
 	if api == "agent_memo" {
@@ -320,7 +348,7 @@ func resolveCardIDForAPI(api string) (cardID string, mapped bool) {
 		return navmeta.CardSecIPMgmt, true
 	case "nginx_url_detail":
 		return navmeta.CardSecNginxLog, true
-	case "agent_overview", "agent_memo", "scheduler_states":
+	case "agent_overview", "agent_memo", "scheduler_states", "wall_summary", "wall_detail", "wall_settings":
 		return "", true
 	case "user_mgmt_catalog":
 		return navmeta.CardSecUserMgmt, true
