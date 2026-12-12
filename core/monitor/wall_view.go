@@ -39,13 +39,22 @@ type WallActivitySession struct {
 
 // WallAIProcess represents a running AI agent/CLI process on a server.
 type WallAIProcess struct {
-	PID        int     `json:"pid"`
-	Name       string  `json:"name"`
-	User       string  `json:"user"`
-	ElapsedSec int64   `json:"elapsed_sec"`
-	CPUPercent float64 `json:"cpu_percent,omitempty"`
-	MemPercent float64 `json:"mem_percent,omitempty"`
-	Summary    string  `json:"summary,omitempty"`
+	PID         int     `json:"pid"`
+	Name        string  `json:"name"`
+	User        string  `json:"user"`
+	ElapsedSec  int64   `json:"elapsed_sec"`
+	CPUPercent  float64 `json:"cpu_percent,omitempty"`
+	MemPercent  float64 `json:"mem_percent,omitempty"`
+	RSSMB       float64 `json:"rss_mb,omitempty"`
+	TotalRSSMB  float64 `json:"total_rss_mb,omitempty"`
+	CPUTimeSec  int64   `json:"cpu_time_sec,omitempty"`
+	CPUDeltaSec int64   `json:"cpu_delta_sec,omitempty"`
+	IdleSec     int64   `json:"idle_sec,omitempty"`
+	State       string  `json:"state,omitempty"`  // "active" | "idle" | "stale_idle" | "bridge"
+	Role        string  `json:"role,omitempty"`   // "interactive" | "bridge" | "background"
+	Origin      string  `json:"origin,omitempty"` // "tty:pts/2" | "tmux:rc" | "ssh:pts/1" | "background"
+	ChildCount  int     `json:"child_count,omitempty"`
+	Summary     string  `json:"summary,omitempty"`
 }
 
 // WallEvent represents a timeline/history event for a server (SSH login/logout, sudo, AI).
@@ -102,6 +111,11 @@ type WallServerSummary struct {
 	ActiveSSHSessions []WallActivitySession `json:"active_ssh_sessions,omitempty"`
 	ActiveAICount     int                   `json:"active_ai_count"`
 	LongestAISec      int64                 `json:"longest_ai_sec,omitempty"`
+	TotalAIRSSMB      float64               `json:"total_ai_rss_mb,omitempty"`
+	WorkingAICount    int                   `json:"working_ai_count,omitempty"`
+	IdleAICount       int                   `json:"idle_ai_count,omitempty"`
+	StaleIdleAICount  int                   `json:"stale_idle_ai_count,omitempty"`
+	BridgeAICount     int                   `json:"bridge_ai_count,omitempty"`
 	ActiveAIProcesses []WallAIProcess       `json:"active_ai_processes,omitempty"`
 	SudoToday         int                   `json:"sudo_today"`
 	UnknownSSHCount   int                   `json:"unknown_ssh_count"`
@@ -180,13 +194,22 @@ type rawActivityCollector struct {
 		Commands   []string `json:"commands"`
 	} `json:"sessions"`
 	AIProcesses []struct {
-		PID        int     `json:"pid"`
-		Name       string  `json:"name"`
-		User       string  `json:"user"`
-		ElapsedSec int64   `json:"elapsed_sec"`
-		CPUPercent float64 `json:"cpu_percent"`
-		MemPercent float64 `json:"mem_percent"`
-		Summary    string  `json:"summary"`
+		PID         int     `json:"pid"`
+		Name        string  `json:"name"`
+		User        string  `json:"user"`
+		ElapsedSec  int64   `json:"elapsed_sec"`
+		CPUPercent  float64 `json:"cpu_percent"`
+		MemPercent  float64 `json:"mem_percent"`
+		RSSMB       float64 `json:"rss_mb"`
+		TotalRSSMB  float64 `json:"total_rss_mb"`
+		CPUTimeSec  int64   `json:"cpu_time_sec"`
+		CPUDeltaSec int64   `json:"cpu_delta_sec"`
+		IdleSec     int64   `json:"idle_sec"`
+		State       string  `json:"state"`
+		Role        string  `json:"role"`
+		Origin      string  `json:"origin"`
+		ChildCount  int     `json:"child_count"`
+		Summary     string  `json:"summary"`
 	} `json:"ai_processes"`
 	Events []struct {
 		TS         string `json:"ts"`
@@ -465,11 +488,43 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 		}
 	}
 
-	var longestAI int64 = actSummary.LongestAISec
+	longestAI := int64(0)
+	var longestAIState string
+	var totalAIRSS float64
+	workingAI := 0
+	idleAI := 0
+	staleIdleAI := 0
+	bridgeAI := 0
+	var staleIdleRSS float64
 	for _, p := range aiProcs {
+		memMB := p.TotalRSSMB
+		if memMB <= 0 {
+			memMB = p.RSSMB
+		}
+		totalAIRSS += memMB
+		if p.Role == "bridge" {
+			bridgeAI++
+			if p.State == "active" {
+				workingAI++
+			}
+			continue
+		}
 		if p.ElapsedSec > longestAI {
 			longestAI = p.ElapsedSec
+			longestAIState = p.State
 		}
+		switch p.State {
+		case "active":
+			workingAI++
+		case "stale_idle":
+			staleIdleAI++
+			staleIdleRSS += memMB
+		default:
+			idleAI++
+		}
+	}
+	if longestAI == 0 && bridgeAI == 0 && actSummary.LongestAISec > 0 {
+		longestAI = actSummary.LongestAISec
 	}
 
 	// Build AI spans on today's timeline from currently active AI processes.
@@ -511,9 +566,23 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 	case cpuPct != nil && *cpuPct >= float64(settings.CPUWarnPercent):
 		status = "warn"
 		reason = fmt.Sprintf("CPU %.0f%%", *cpuPct)
+	case staleIdleAI > 0:
+		status = "warn"
+		if staleIdleRSS > 0 {
+			reason = fmt.Sprintf("AI 放置 %d件 (%.0fMB)", staleIdleAI, math.Round(staleIdleRSS))
+		} else {
+			reason = fmt.Sprintf("AI 放置 %d件", staleIdleAI)
+		}
 	case longestAI >= int64(settings.AIWarnMinutes*60):
 		status = "warn"
-		reason = fmt.Sprintf("AI %s", formatDurationJA(longestAI))
+		switch longestAIState {
+		case "active":
+			reason = fmt.Sprintf("AI 稼働中 %s", formatDurationJA(longestAI))
+		case "idle":
+			reason = fmt.Sprintf("AI 待機 %s", formatDurationJA(longestAI))
+		default:
+			reason = fmt.Sprintf("AI %s", formatDurationJA(longestAI))
+		}
 	}
 
 	return WallServerSummary{
@@ -536,6 +605,11 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 		ActiveSSHSessions: sessions,
 		ActiveAICount:     len(aiProcs),
 		LongestAISec:      longestAI,
+		TotalAIRSSMB:      round1(totalAIRSS),
+		WorkingAICount:    workingAI,
+		IdleAICount:       idleAI,
+		StaleIdleAICount:  staleIdleAI,
+		BridgeAICount:     bridgeAI,
 		ActiveAIProcesses: aiProcs,
 		SudoToday:         sudoToday,
 		UnknownSSHCount:   unknownCount,
@@ -600,13 +674,22 @@ func extractLiveActivity(rec *agentReportRecord, knownDevices []WallKnownDevice)
 			aiProcs := make([]WallAIProcess, 0, len(act.AIProcesses))
 			for _, p := range act.AIProcesses {
 				aiProcs = append(aiProcs, WallAIProcess{
-					PID:        p.PID,
-					Name:       p.Name,
-					User:       p.User,
-					ElapsedSec: p.ElapsedSec,
-					CPUPercent: p.CPUPercent,
-					MemPercent: p.MemPercent,
-					Summary:    p.Summary,
+					PID:         p.PID,
+					Name:        p.Name,
+					User:        p.User,
+					ElapsedSec:  p.ElapsedSec,
+					CPUPercent:  p.CPUPercent,
+					MemPercent:  p.MemPercent,
+					RSSMB:       p.RSSMB,
+					TotalRSSMB:  p.TotalRSSMB,
+					CPUTimeSec:  p.CPUTimeSec,
+					CPUDeltaSec: p.CPUDeltaSec,
+					IdleSec:     p.IdleSec,
+					State:       p.State,
+					Role:        p.Role,
+					Origin:      p.Origin,
+					ChildCount:  p.ChildCount,
+					Summary:     p.Summary,
 				})
 			}
 			summary.LongestAISec = act.Summary.LongestAISec
