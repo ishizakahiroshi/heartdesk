@@ -268,3 +268,73 @@ func TestWallSummaryDetailAndTemplate(t *testing.T) {
 		t.Errorf("unexpected wall HTML output")
 	}
 }
+
+func TestWallAIStateClassification(t *testing.T) {
+	t.Setenv("HEARTDESK_BASE_DIR", t.TempDir())
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.FixedZone("JST", 9*3600))
+	settings := DefaultWallSettings()
+	cfg := &config.AppConfig{}
+
+	// 1. Bridge-only long-running process must keep status "ok".
+	recBridge := agentReportRecord{
+		AgentID:    "alpha-vps-bridge",
+		AgentLabel: "Bridge Host",
+		AgentType:  "vps",
+		ReceivedAt: now.Format(time.RFC3339),
+		Collectors: map[string]json.RawMessage{
+			"system": json.RawMessage(`{"cpu":{"usage_percent":5},"memory":{"usage_percent":30}}`),
+			"activity": json.RawMessage(`{
+				"ai_processes": [{
+					"pid": 701, "name": "claude", "user": "ops",
+					"elapsed_sec": 36000, "rss_mb": 60, "total_rss_mb": 260,
+					"state": "bridge", "role": "bridge", "origin": "tmux:rc", "child_count": 2
+				}]
+			}`),
+		},
+	}
+	if err := saveAgentReport(recBridge, 1); err != nil {
+		t.Fatal(err)
+	}
+	bridgeOnly := buildWallServerSummary(cfg, AgentOverviewItem{
+		AgentID:    "alpha-vps-bridge",
+		AgentLabel: "Bridge Host",
+		AgentType:  "vps",
+		ReceivedAt: now.Format(time.RFC3339),
+	}, settings, now)
+	if bridgeOnly.Status != "ok" || bridgeOnly.BridgeAICount != 1 || bridgeOnly.TotalAIRSSMB != 260 {
+		t.Errorf("bridge-only server should stay ok, got status=%s reason=%s bridge=%d rss=%.1f",
+			bridgeOnly.Status, bridgeOnly.StatusReason, bridgeOnly.BridgeAICount, bridgeOnly.TotalAIRSSMB)
+	}
+
+	// 2. Stale idle interactive AI should show clear "AI 放置" warn with MB.
+	recIdle := agentReportRecord{
+		AgentID:    "alpha-vps-idle",
+		AgentLabel: "Idle Host",
+		AgentType:  "vps",
+		ReceivedAt: now.Format(time.RFC3339),
+		Collectors: map[string]json.RawMessage{
+			"system": json.RawMessage(`{"cpu":{"usage_percent":5},"memory":{"usage_percent":30}}`),
+			"activity": json.RawMessage(`{
+				"ai_processes": [
+					{"pid": 601, "name": "claude", "user": "alice", "elapsed_sec": 10000, "rss_mb": 185, "total_rss_mb": 185, "idle_sec": 2400, "state": "stale_idle", "role": "interactive", "origin": "tty:pts/2"},
+					{"pid": 701, "name": "claude", "user": "ops", "elapsed_sec": 36000, "rss_mb": 60, "total_rss_mb": 260, "state": "bridge", "role": "bridge", "origin": "tmux:rc", "child_count": 2}
+				]
+			}`),
+		},
+	}
+	if err := saveAgentReport(recIdle, 1); err != nil {
+		t.Fatal(err)
+	}
+	staleHost := buildWallServerSummary(cfg, AgentOverviewItem{
+		AgentID:    "alpha-vps-idle",
+		AgentLabel: "Idle Host",
+		AgentType:  "vps",
+		ReceivedAt: now.Format(time.RFC3339),
+	}, settings, now)
+	if staleHost.Status != "warn" || !strings.Contains(staleHost.StatusReason, "AI 放置") || !strings.Contains(staleHost.StatusReason, "185MB") {
+		t.Errorf("expected stale idle warn with 185MB, got status=%s reason=%s", staleHost.Status, staleHost.StatusReason)
+	}
+	if staleHost.StaleIdleAICount != 1 || staleHost.BridgeAICount != 1 || staleHost.TotalAIRSSMB != 445 {
+		t.Errorf("unexpected counts: stale=%d bridge=%d rss=%.1f", staleHost.StaleIdleAICount, staleHost.BridgeAICount, staleHost.TotalAIRSSMB)
+	}
+}

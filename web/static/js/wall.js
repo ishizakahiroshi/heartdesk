@@ -270,6 +270,94 @@
     return pills.join('');
   }
 
+  function formatMB(mb) {
+    if (!mb || mb <= 0) return '';
+    if (mb >= 1024) return (mb / 1024).toFixed(1) + 'GB';
+    return Math.round(mb) + 'MB';
+  }
+
+  function formatAIState(p) {
+    const role = p.role || '';
+    const st = p.state || '';
+    if (role === 'bridge' && st === 'active') {
+      return { cls: 'st-bridge-active', dot: '🔵', label: '常駐・稼働' };
+    }
+    if (role === 'bridge' || st === 'bridge') {
+      return { cls: 'st-bridge', dot: '🔵', label: '常駐待機' };
+    }
+    if (st === 'active') {
+      return { cls: 'st-active', dot: '🟢', label: '稼働中' };
+    }
+    if (st === 'stale_idle') {
+      return { cls: 'st-stale', dot: '🔴', label: '放置疑い' };
+    }
+    return { cls: 'st-idle', dot: '🟡', label: '待機中' };
+  }
+
+  function formatAIOrigin(origin) {
+    if (!origin) return '';
+    if (origin.startsWith('tty:')) return origin.slice(4);
+    if (origin.startsWith('ssh:')) return 'SSH ' + origin.slice(4);
+    if (origin === 'ssh') return 'SSH';
+    if (origin.startsWith('tmux:')) return 'tmux:' + origin.slice(5);
+    if (origin === 'tmux') return 'tmux';
+    if (origin === 'background') return '背景';
+    return origin;
+  }
+
+  function formatAIFreshness(p) {
+    if (p.state === 'active') {
+      if (p.cpu_delta_sec > 0) return '動作中 +' + p.cpu_delta_sec + 's';
+      return '動作中 CPU ' + Math.round(p.cpu_percent || 0) + '%';
+    }
+    if (p.idle_sec >= 60) {
+      return '無動作 ' + fmtDuration(p.idle_sec);
+    }
+    if (p.elapsed_sec > 0) {
+      return '起動 ' + fmtDuration(p.elapsed_sec);
+    }
+    return '';
+  }
+
+  function renderAIProcessList(procs) {
+    if (!procs || procs.length === 0) return '';
+    const rows = procs.slice(0, 4).map((p) => {
+      const st = formatAIState(p);
+      const mem = formatMB(p.total_rss_mb || p.rss_mb);
+      const orig = formatAIOrigin(p.origin);
+      const child = p.child_count > 0 ? ('子' + p.child_count) : '';
+      const fresh = formatAIFreshness(p);
+      const meta = [p.user, orig, child].filter(Boolean).join(' · ');
+      return '<div class="wall-ai-item ' + st.cls + '">' +
+        '<span class="wall-ai-badge">' + st.dot + ' ' + esc(st.label) + '</span>' +
+        '<span class="wall-ai-name" title="' + esc(p.summary || p.name) + '">' + esc(p.name) + (meta ? ' <small>' + esc(meta) + '</small>' : '') + '</span>' +
+        '<span class="wall-ai-right">' +
+          (mem ? '<span class="wall-ai-mem">' + esc(mem) + '</span>' : '') +
+          (fresh ? '<span class="wall-ai-fresh">' + esc(fresh) + '</span>' : '') +
+        '</span>' +
+      '</div>';
+    });
+    if (procs.length > 4) {
+      rows.push('<div class="wall-ai-more">ほか ' + (procs.length - 4) + ' 件（タップで詳細）</div>');
+    }
+    return '<div class="wall-ai-list">' + rows.join('') + '</div>';
+  }
+
+  function renderCompactAISummary(s) {
+    if (s.stale) return '古い情報';
+    if (!s.active_ai_count) return '';
+    const parts = [];
+    if (s.working_ai_count > 0) parts.push('🟢' + s.working_ai_count);
+    if (s.stale_idle_ai_count > 0) parts.push('🔴' + s.stale_idle_ai_count);
+    if (s.idle_ai_count > 0) parts.push('🟡' + s.idle_ai_count);
+    if (s.bridge_ai_count > 0) parts.push('🔵' + s.bridge_ai_count);
+    const mem = formatMB(s.total_ai_rss_mb);
+    if (parts.length > 0) {
+      return '🤖 ' + parts.join(' ') + (mem ? ' (' + mem + ')' : '');
+    }
+    return '🤖 ' + (s.longest_ai_sec ? fmtDuration(s.longest_ai_sec) : s.active_ai_count + '本');
+  }
+
   function renderTile(s) {
     const stClass = esc(s.status || 'ok');
     const cpuTxt = s.stale || s.cpu_percent == null ? '—' : Math.round(s.cpu_percent) + '%';
@@ -282,6 +370,11 @@
       actorsHTML = '<div class="wall-actors">' + renderSessionActorPills(s.active_ssh_sessions, false) + '</div>';
     }
 
+    let aiListHTML = '';
+    if (!s.stale && s.active_ai_processes && s.active_ai_processes.length > 0) {
+      aiListHTML = renderAIProcessList(s.active_ai_processes);
+    }
+
     const icons = [];
     if (s.stale) {
       icons.push('<span class="wall-ic alert">古い情報です。止まっているかもしれません</span>');
@@ -289,9 +382,11 @@
       if (s.unknown_ssh_count > 0 && s.latest_unknown_ssh) {
         icons.push('<span class="wall-ic alert">◆ ' + esc(s.latest_unknown_ssh.time_display) + ' 登録外の端末から入室</span>');
       }
-      if (s.active_ai_count > 0) {
+      if (s.active_ai_count > 0 && !aiListHTML) {
         const dur = s.longest_ai_sec ? ('・' + fmtDuration(s.longest_ai_sec)) : '';
         icons.push('<span class="wall-ic ai">🤖 AI ' + s.active_ai_count + ' 本' + esc(dur) + '</span>');
+      } else if (s.total_ai_rss_mb > 0) {
+        icons.push('<span class="wall-ic ai">🤖 AI 計 ' + esc(formatMB(s.total_ai_rss_mb)) + '</span>');
       }
       if (s.active_ssh_count === 0) {
         icons.push('<span class="wall-ic">👤 入室 0</span>');
@@ -328,6 +423,7 @@
       '</div>' +
       actorsHTML +
       liveCmdHTML +
+      aiListHTML +
       '<div class="wall-icons">' + icons.join('') + '</div>' +
     '</button>';
   }
@@ -343,7 +439,13 @@
       badges.push('<span class="wall-mini-ic bad" title="連絡途絶">📡</span>');
     } else {
       if (s.active_ai_count > 0) {
-        badges.push('<span class="wall-mini-ic ai" title="AI ' + s.active_ai_count + '本">🤖' + (s.active_ai_count > 1 ? s.active_ai_count : '') + '</span>');
+        let aiCls = 'ai';
+        let aiIcon = '🤖';
+        if (s.stale_idle_ai_count > 0) { aiCls = 'ai-stale'; aiIcon = '🔴'; }
+        else if (s.working_ai_count > 0) { aiCls = 'ai-active'; aiIcon = '🟢'; }
+        else if (s.bridge_ai_count === s.active_ai_count) { aiCls = 'ai-bridge'; aiIcon = '🔵'; }
+        const tip = renderCompactAISummary(s);
+        badges.push('<span class="wall-mini-ic ' + aiCls + '" title="' + esc(tip) + '">' + aiIcon + (s.active_ai_count > 1 ? s.active_ai_count : '') + '</span>');
       }
       if (s.active_ssh_sessions && s.active_ssh_sessions.length > 0) {
         const seen = new Set();
@@ -371,7 +473,7 @@
   function renderCompactRow(s) {
     const stClass = esc(s.status || 'ok') + (s.stale ? ' is-stale' : '');
     const sparkColor = s.status === 'warn' ? '#ffd666' : '#8ee6ad';
-    const aiTxt = s.stale ? '古い情報' : (s.active_ai_count > 0 ? ('🤖' + (s.longest_ai_sec ? fmtDuration(s.longest_ai_sec) : s.active_ai_count + '本')) : '');
+    const aiTxt = renderCompactAISummary(s);
     let sshHTML = '';
     if (!s.stale) {
       if (s.active_ssh_sessions && s.active_ssh_sessions.length > 0) {
@@ -485,12 +587,27 @@
 
     const activeRows = [];
     (data.ai_processes || []).forEach((p) => {
+      const st = formatAIState(p);
+      const mem = formatMB(p.total_rss_mb || p.rss_mb);
+      const orig = formatAIOrigin(p.origin);
+      const childTxt = p.child_count > 0 ? ('・子 ' + p.child_count + ' 本') : '';
+      const fresh = formatAIFreshness(p);
+      const metaParts = [
+        p.name + '（' + p.user + '）',
+        orig ? '[' + orig + ']' : '',
+        childTxt ? childTxt.slice(1) : '',
+      ].filter(Boolean).join(' ');
+      const statsParts = [
+        mem ? 'メモリ ' + mem : '',
+        '起動 ' + fmtDuration(p.elapsed_sec),
+        fresh,
+        'CPU ' + Math.round(p.cpu_percent || 0) + '%',
+      ].filter(Boolean).join(' · ');
       activeRows.push(
-        '<div class="wall-row">' +
-          '<span class="wall-k k-ai">AI</span>' +
-          '<span>' + esc(fmtDuration(p.elapsed_sec)) + '</span>' +
-          '<span>' + esc(p.name) + '（' + esc(p.user) + '）</span>' +
-          '<span class="wall-muted">CPU ' + Math.round(p.cpu_percent || 0) + '%</span>' +
+        '<div class="wall-row' + (p.state === 'stale_idle' ? ' hl' : '') + '">' +
+          '<span class="wall-ai-badge ' + st.cls + '">' + st.dot + ' ' + esc(st.label) + '</span>' +
+          '<span>' + esc(metaParts) + '</span>' +
+          '<span class="wall-muted">' + esc(statsParts) + '</span>' +
           (p.summary ? '<div class="wall-row-cmd">' + esc(p.summary) + '</div>' : '') +
         '</div>'
       );
