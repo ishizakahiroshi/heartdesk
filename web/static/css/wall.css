@@ -219,6 +219,7 @@ body.wall-body {
 .wall-actor-pill.c-red { background: #4a1917; border-color: #d24a3f; color: #ffb4ab; }
 .wall-actor-pill.c-red .wall-actor-dot { background: #ff8a80; }
 .wall-actor-pill.sm { padding: 1px 7px; font-size: 11.5px; }
+.wall-actor-pill.recent { opacity: 0.72; border-style: dashed; }
 
 .wall-picker-row {
   display: flex;
@@ -596,6 +597,6 @@ body.is-compact .wall-tl-lane { grid-template-columns: 78px 1fr; min-height: 28p
 }
 @media (max-width: 560px) {
   .wall-servers { grid-template-columns: 1fr; }
-  .wall-row-compact { grid-template-columns: 90px 88px 66px 1fr; }
-  .wall-rc-ci-extra { display: none; }
+  .wall-row-compact { grid-template-columns: 90px 76px 1fr auto; }
+  .wall-rc-spark { display: none; }
 }
