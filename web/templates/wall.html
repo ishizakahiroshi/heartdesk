@@ -171,6 +171,12 @@
               <option value="purple">紫（AI）</option>
               <option value="amber">黄（その他）</option>
             </select>
+            <span class="wall-muted">扱い:</span>
+            <select name="role" class="wall-color-select" aria-label="扱い">
+              <option value="actor">通常（入室表示）</option>
+              <option value="machine">機械連携（非表示・集計のみ）</option>
+              <option value="inactive">休止経路（出たら赤警告）</option>
+            </select>
           </div>
           <div class="wall-field-grid">
             <label>表示名（印の名前）<input type="text" name="label" placeholder="例: 母艦 / 本人スマホ / 外部AI"></label>

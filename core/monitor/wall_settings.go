@@ -22,6 +22,7 @@ type WallKnownDevice struct {
 	Label     string `json:"label"`
 	Icon      string `json:"icon,omitempty"`       // e.g. "💻", "👤", "📱", "🔧", "🤖"
 	Color     string `json:"color,omitempty"`      // "blue" | "green" | "purple" | "amber"
+	Role      string `json:"role,omitempty"`       // "actor" (default) | "machine" (hidden+summary) | "inactive" (red alert)
 	MatchHost string `json:"match_host,omitempty"` // short hostname or FQDN (case-insensitive)
 	MatchIP   string `json:"match_ip,omitempty"`   // exact IP or CIDR
 	MatchUser string `json:"match_user,omitempty"` // optional SSH local or remote user
@@ -207,9 +208,15 @@ func (s WallSettings) ResolveNtfyToken() string {
 
 // AddWallKnownDevice appends a known device/actor if not already matched and saves settings.
 func AddWallKnownDevice(label, icon, color, matchHost, matchIP, matchUser string) (WallKnownDevice, error) {
+	return AddWallKnownDeviceWithRole(label, icon, color, "", matchHost, matchIP, matchUser)
+}
+
+// AddWallKnownDeviceWithRole appends a known device/actor with an explicit role ("actor" | "machine" | "inactive").
+func AddWallKnownDeviceWithRole(label, icon, color, role, matchHost, matchIP, matchUser string) (WallKnownDevice, error) {
 	label = strings.TrimSpace(label)
 	icon = sanitizeWallIcon(icon)
 	color = normalizeWallColor(color)
+	role = normalizeWallDeviceRole(role)
 	matchHost = normalizeHostForMatch(matchHost)
 	matchIP = strings.TrimSpace(matchIP)
 	matchUser = strings.TrimSpace(matchUser)
@@ -240,7 +247,7 @@ func AddWallKnownDevice(label, icon, color, matchHost, matchIP, matchUser string
 		sameIP := matchIP != "" && strings.EqualFold(strings.TrimSpace(d.MatchIP), matchIP)
 		sameUser := strings.EqualFold(strings.TrimSpace(d.MatchUser), matchUser)
 		if (sameHost || sameIP || (matchHost == "" && matchIP == "" && matchUser != "")) && sameUser {
-			// Update label/icon/color if explicitly supplied on re-register.
+			// Update label/icon/color/role if explicitly supplied on re-register.
 			if label != "" {
 				s.KnownDevices[i].Label = label
 			}
@@ -249,6 +256,9 @@ func AddWallKnownDevice(label, icon, color, matchHost, matchIP, matchUser string
 			}
 			if color != "" {
 				s.KnownDevices[i].Color = color
+			}
+			if role != "" {
+				s.KnownDevices[i].Role = role
 			}
 			if err := saveWallSettingsUnlocked(s); err != nil {
 				return WallKnownDevice{}, err
@@ -261,6 +271,7 @@ func AddWallKnownDevice(label, icon, color, matchHost, matchIP, matchUser string
 		Label:     label,
 		Icon:      icon,
 		Color:     color,
+		Role:      role,
 		MatchHost: matchHost,
 		MatchIP:   matchIP,
 		MatchUser: matchUser,
@@ -275,6 +286,11 @@ func AddWallKnownDevice(label, icon, color, matchHost, matchIP, matchUser string
 
 // UpdateWallKnownDevice updates an existing known device's display mark and match criteria.
 func UpdateWallKnownDevice(id, label, icon, color, matchHost, matchIP, matchUser string) (WallKnownDevice, error) {
+	return UpdateWallKnownDeviceWithRole(id, label, icon, color, "", matchHost, matchIP, matchUser)
+}
+
+// UpdateWallKnownDeviceWithRole updates an existing known device including its role.
+func UpdateWallKnownDeviceWithRole(id, label, icon, color, role, matchHost, matchIP, matchUser string) (WallKnownDevice, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return WallKnownDevice{}, fmt.Errorf("device id is required")
@@ -282,6 +298,7 @@ func UpdateWallKnownDevice(id, label, icon, color, matchHost, matchIP, matchUser
 	label = strings.TrimSpace(label)
 	icon = sanitizeWallIcon(icon)
 	color = normalizeWallColor(color)
+	role = normalizeWallDeviceRole(role)
 	matchHost = normalizeHostForMatch(matchHost)
 	matchIP = strings.TrimSpace(matchIP)
 	matchUser = strings.TrimSpace(matchUser)
@@ -311,6 +328,9 @@ func UpdateWallKnownDevice(id, label, icon, color, matchHost, matchIP, matchUser
 			s.KnownDevices[i].Label = label
 			s.KnownDevices[i].Icon = icon
 			s.KnownDevices[i].Color = color
+			if role != "" {
+				s.KnownDevices[i].Role = role
+			}
 			s.KnownDevices[i].MatchHost = matchHost
 			s.KnownDevices[i].MatchIP = matchIP
 			s.KnownDevices[i].MatchUser = matchUser
@@ -342,6 +362,15 @@ func normalizeWallColor(color string) string {
 		return strings.ToLower(strings.TrimSpace(color))
 	default:
 		return "blue"
+	}
+}
+
+func normalizeWallDeviceRole(role string) string {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "machine", "inactive", "actor":
+		return strings.ToLower(strings.TrimSpace(role))
+	default:
+		return ""
 	}
 }
 
@@ -388,11 +417,13 @@ func normalizeHostForMatch(host string) string {
 
 // MatchesKnownDevice returns the matching WallKnownDevice if host/ip/user is trusted.
 // More specific rules (matching both device and SSH user) take precedence over device-only rules.
+// Rules with role="inactive" are fail-closed: when matched, they take precedence over active rules
+// and return (matchedDevice, false) so the caller flags them as untrusted/red with the inactive label.
 // Loopback addresses are always considered local/known.
 func MatchesKnownDevice(devices []WallKnownDevice, host, ip, user string) (WallKnownDevice, bool) {
 	cleanIP := strings.TrimSpace(ip)
 	if parsed := net.ParseIP(cleanIP); parsed != nil && parsed.IsLoopback() {
-		return WallKnownDevice{Label: "localhost", Icon: "🏠", Color: "green", MatchIP: cleanIP}, true
+		return WallKnownDevice{Label: "localhost", Icon: "🏠", Color: "green", Role: "actor", MatchIP: cleanIP}, true
 	}
 	normHost := normalizeHostForMatch(host)
 	parsedIP := net.ParseIP(cleanIP)
@@ -400,6 +431,8 @@ func MatchesKnownDevice(devices []WallKnownDevice, host, ip, user string) (WallK
 
 	var best WallKnownDevice
 	bestScore := 0
+	var inactiveBest WallKnownDevice
+	inactiveScore := 0
 
 	for _, d := range devices {
 		hasDeviceRule := d.MatchHost != "" || d.MatchIP != ""
@@ -436,8 +469,27 @@ func MatchesKnownDevice(devices []WallKnownDevice, host, ip, user string) (WallK
 				score = 1
 			}
 		}
+		if score == 0 {
+			continue
+		}
+		role := normalizeWallDeviceRole(d.Role)
+		if role == "inactive" {
+			if score > inactiveScore {
+				inactiveBest = d
+				inactiveBest.Role = "inactive"
+				if inactiveBest.Icon == "" {
+					inactiveBest.Icon = "⚠️"
+				}
+				if inactiveBest.Color == "" {
+					inactiveBest.Color = "amber"
+				}
+				inactiveScore = score
+			}
+			continue
+		}
 		if score > bestScore {
 			best = d
+			best.Role = role
 			if best.Icon == "" {
 				best.Icon = "👤"
 			}
@@ -446,6 +498,9 @@ func MatchesKnownDevice(devices []WallKnownDevice, host, ip, user string) (WallK
 			}
 			bestScore = score
 		}
+	}
+	if inactiveScore > 0 {
+		return inactiveBest, false
 	}
 	if bestScore > 0 {
 		return best, true

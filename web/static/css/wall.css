@@ -355,6 +355,39 @@ body.is-compact .wall-link-btn { display: none; }
 .wall-row-compact.warn .wall-rc-st { color: var(--w-warn); }
 .wall-row-compact.bad .wall-rc-st { color: var(--w-bad); }
 .wall-rc-ci { color: #c4ced9; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wall-rc-sync {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  color: var(--w-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.85;
+}
+.wall-machine-sync {
+  font-size: 11px;
+  color: var(--w-muted);
+  margin-top: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wall-machine-sync.detail {
+  white-space: normal;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--w-sub);
+}
+.wall-role-badge {
+  display: inline-block;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.wall-role-badge.role-machine { background: #1e3128; color: #8ee6ad; }
+.wall-role-badge.role-inactive { background: #3a1d1b; color: #ff8a80; }
 
 /* Timeline card */
 .wall-tl-card {
