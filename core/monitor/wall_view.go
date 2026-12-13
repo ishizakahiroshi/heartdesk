@@ -32,6 +32,7 @@ type WallActivitySession struct {
 	DeviceLabel string   `json:"device_label,omitempty"`
 	DeviceIcon  string   `json:"device_icon,omitempty"`
 	DeviceColor string   `json:"device_color,omitempty"`
+	DeviceRole  string   `json:"device_role,omitempty"`
 	KnownDevice bool     `json:"known_device"`
 	ElapsedSec  int64    `json:"elapsed_sec,omitempty"`
 	Commands    []string `json:"commands,omitempty"`
@@ -70,6 +71,7 @@ type WallEvent struct {
 	DeviceLabel string `json:"device_label,omitempty"`
 	DeviceIcon  string `json:"device_icon,omitempty"`
 	DeviceColor string `json:"device_color,omitempty"`
+	DeviceRole  string `json:"device_role,omitempty"`
 	KnownDevice bool   `json:"known_device"`
 	TargetUser  string `json:"target_user,omitempty"`
 	Command     string `json:"command,omitempty"`
@@ -90,38 +92,50 @@ type WallAISpan struct {
 	Label       string `json:"label"`
 }
 
+// WallMachineSyncSummary aggregates automated machine-to-machine SSH syncs
+// (role="machine") so they are hidden from login pills/timelines and shown only
+// as compact latest-success timestamps.
+type WallMachineSyncSummary struct {
+	Label           string `json:"label"`
+	User            string `json:"user,omitempty"`
+	CountToday      int    `json:"count_today"`
+	LastTS          string `json:"last_ts"`
+	LastTimeDisplay string `json:"last_time_display"`
+}
+
 // WallServerSummary is one server card/row in S-01 / S-03 / S-04 / S-05.
 type WallServerSummary struct {
-	AgentID           string                `json:"agent_id"`
-	Label             string                `json:"label"`
-	Subtitle          string                `json:"subtitle,omitempty"`
-	AgentType         string                `json:"agent_type"`
-	Status            string                `json:"status"` // "ok" | "warn" | "bad"
-	StatusReason      string                `json:"status_reason"`
-	Stale             bool                  `json:"stale"`
-	LastSeenAt        string                `json:"last_seen_at,omitempty"`
-	LastSeenDisplay   string                `json:"last_seen_display"`
-	LastSeenSec       int64                 `json:"last_seen_sec"`
-	CPUPercent        *float64              `json:"cpu_percent,omitempty"`
-	MemPercent        *float64              `json:"mem_percent,omitempty"`
-	DiskPercent       *float64              `json:"disk_percent,omitempty"`
-	CPUSpark          []float64             `json:"cpu_spark,omitempty"`
-	MemSpark          []float64             `json:"mem_spark,omitempty"`
-	ActiveSSHCount    int                   `json:"active_ssh_count"`
-	ActiveSSHSessions []WallActivitySession `json:"active_ssh_sessions,omitempty"`
-	ActiveAICount     int                   `json:"active_ai_count"`
-	LongestAISec      int64                 `json:"longest_ai_sec,omitempty"`
-	TotalAIRSSMB      float64               `json:"total_ai_rss_mb,omitempty"`
-	WorkingAICount    int                   `json:"working_ai_count,omitempty"`
-	IdleAICount       int                   `json:"idle_ai_count,omitempty"`
-	StaleIdleAICount  int                   `json:"stale_idle_ai_count,omitempty"`
-	BridgeAICount     int                   `json:"bridge_ai_count,omitempty"`
-	ActiveAIProcesses []WallAIProcess       `json:"active_ai_processes,omitempty"`
-	SudoToday         int                   `json:"sudo_today"`
-	UnknownSSHCount   int                   `json:"unknown_ssh_count"`
-	LatestUnknownSSH  *WallEvent            `json:"latest_unknown_ssh,omitempty"`
-	TodayEvents       []WallEvent           `json:"today_events,omitempty"`
-	TodayAISpans      []WallAISpan          `json:"today_ai_spans,omitempty"`
+	AgentID           string                   `json:"agent_id"`
+	Label             string                   `json:"label"`
+	Subtitle          string                   `json:"subtitle,omitempty"`
+	AgentType         string                   `json:"agent_type"`
+	Status            string                   `json:"status"` // "ok" | "warn" | "bad"
+	StatusReason      string                   `json:"status_reason"`
+	Stale             bool                     `json:"stale"`
+	LastSeenAt        string                   `json:"last_seen_at,omitempty"`
+	LastSeenDisplay   string                   `json:"last_seen_display"`
+	LastSeenSec       int64                    `json:"last_seen_sec"`
+	CPUPercent        *float64                 `json:"cpu_percent,omitempty"`
+	MemPercent        *float64                 `json:"mem_percent,omitempty"`
+	DiskPercent       *float64                 `json:"disk_percent,omitempty"`
+	CPUSpark          []float64                `json:"cpu_spark,omitempty"`
+	MemSpark          []float64                `json:"mem_spark,omitempty"`
+	ActiveSSHCount    int                      `json:"active_ssh_count"`
+	ActiveSSHSessions []WallActivitySession    `json:"active_ssh_sessions,omitempty"`
+	ActiveAICount     int                      `json:"active_ai_count"`
+	LongestAISec      int64                    `json:"longest_ai_sec,omitempty"`
+	TotalAIRSSMB      float64                  `json:"total_ai_rss_mb,omitempty"`
+	WorkingAICount    int                      `json:"working_ai_count,omitempty"`
+	IdleAICount       int                      `json:"idle_ai_count,omitempty"`
+	StaleIdleAICount  int                      `json:"stale_idle_ai_count,omitempty"`
+	BridgeAICount     int                      `json:"bridge_ai_count,omitempty"`
+	ActiveAIProcesses []WallAIProcess          `json:"active_ai_processes,omitempty"`
+	SudoToday         int                      `json:"sudo_today"`
+	UnknownSSHCount   int                      `json:"unknown_ssh_count"`
+	LatestUnknownSSH  *WallEvent               `json:"latest_unknown_ssh,omitempty"`
+	TodayEvents       []WallEvent              `json:"today_events,omitempty"`
+	TodayAISpans      []WallAISpan             `json:"today_ai_spans,omitempty"`
+	MachineSyncs      []WallMachineSyncSummary `json:"machine_syncs,omitempty"`
 }
 
 // WallAlertBanner is shown at the top of the board when an anomaly needs attention.
@@ -307,12 +321,20 @@ func (h *Handler) GetWallSummary(r *http.Request) WallSummaryResponse {
 		}
 		if summary.LatestUnknownSSH != nil {
 			ev := summary.LatestUnknownSSH
+			msg := fmt.Sprintf("%s %s に登録外の端末（%s）から入室", ev.TimeDisplay, summary.Label, formatEventSource(ev.Host, ev.IP))
+			if ev.DeviceRole == "inactive" {
+				actor := ev.DeviceLabel
+				if actor == "" {
+					actor = ev.User
+				}
+				msg = fmt.Sprintf("%s %s に休止経路（%s / %s）から入室", ev.TimeDisplay, summary.Label, actor, formatEventSource(ev.Host, ev.IP))
+			}
 			resp.Alerts = append(resp.Alerts, WallAlertBanner{
 				Kind:       "unknown_ssh",
 				AgentID:    summary.AgentID,
 				AgentLabel: summary.Label,
 				Time:       ev.TimeDisplay,
-				Message:    fmt.Sprintf("%s %s に登録外の端末（%s）から入室", ev.TimeDisplay, summary.Label, formatEventSource(ev.Host, ev.IP)),
+				Message:    msg,
 				MatchHost:  ev.Host,
 				MatchIP:    ev.IP,
 			})
@@ -370,10 +392,10 @@ func (h *Handler) GetWallDetail(r *http.Request, agentID string) (WallDetailResp
 		})
 	}
 
-	// Recent events up to RetentionDays (newest first).
+	// Recent events up to RetentionDays (newest first), excluding machine sync noise.
 	rec := loadLatestAgentRecord(agentID)
 	cutoff := now.AddDate(0, 0, -settings.RetentionDays)
-	events := loadMergedWallEvents(agentID, rec, settings.KnownDevices, cutoff, 120)
+	events, _ := loadMergedWallEventsSplit(agentID, rec, settings.KnownDevices, cutoff, 120)
 	// Sort newest first for S-02 detail panel.
 	sort.Slice(events, func(i, j int) bool { return events[i].TS > events[j].TS })
 
@@ -445,8 +467,10 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 	sessions, aiProcs, actSummary := extractLiveActivity(rec, settings.KnownDevices)
 
 	// Today's events (since 00:00 JST) for timeline + unknown SSH + sudo count.
+	// Machine-sync events (role="machine") are separated into MachineSyncs before
+	// applying the 100-event timeline cap so frequent machine syncs never crowd out human/AI events.
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, heartdesk.JST())
-	todayEvents := loadMergedWallEvents(item.AgentID, rec, settings.KnownDevices, dayStart, 100)
+	todayEvents, machineSyncs := loadMergedWallEventsSplit(item.AgentID, rec, settings.KnownDevices, dayStart, 100)
 
 	sudoToday := actSummary.SudoToday
 	countedSudo := 0
@@ -466,7 +490,7 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 	if countedSudo > sudoToday {
 		sudoToday = countedSudo
 	}
-	// Also flag any currently active unknown SSH session.
+	// Also flag any currently active unknown/inactive SSH session.
 	for _, s := range sessions {
 		if !s.KnownDevice {
 			if latestUnknown == nil {
@@ -479,6 +503,10 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 					RemoteUser:  s.RemoteUser,
 					IP:          s.RemoteIP,
 					Host:        s.RemoteHost,
+					DeviceLabel: s.DeviceLabel,
+					DeviceIcon:  s.DeviceIcon,
+					DeviceColor: s.DeviceColor,
+					DeviceRole:  s.DeviceRole,
 					KnownDevice: false,
 				}
 			}
@@ -559,7 +587,11 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 		}
 	case unknownCount > 0:
 		status = "bad"
-		reason = "見覚えのない入室"
+		if latestUnknown != nil && latestUnknown.DeviceRole == "inactive" {
+			reason = "休止経路から入室"
+		} else {
+			reason = "見覚えのない入室"
+		}
 	case memPct != nil && *memPct >= float64(settings.MemWarnPercent):
 		status = "warn"
 		reason = fmt.Sprintf("メモリ %.0f%%", *memPct)
@@ -616,6 +648,7 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 		LatestUnknownSSH:  latestUnknown,
 		TodayEvents:       todayEvents,
 		TodayAISpans:      aiSpans,
+		MachineSyncs:      machineSyncs,
 	}
 }
 
@@ -655,6 +688,10 @@ func extractLiveActivity(rec *agentReportRecord, knownDevices []WallKnownDevice)
 			sessions := make([]WallActivitySession, 0, len(act.Sessions))
 			for _, s := range act.Sessions {
 				dev, known := MatchesKnownDevice(knownDevices, s.RemoteHost, s.RemoteIP, s.LocalUser)
+				if known && dev.Role == "machine" {
+					// Machine-to-machine syncs are hidden from live login pills.
+					continue
+				}
 				sessions = append(sessions, WallActivitySession{
 					ID:          s.ID,
 					Kind:        s.Kind,
@@ -666,6 +703,7 @@ func extractLiveActivity(rec *agentReportRecord, knownDevices []WallKnownDevice)
 					DeviceLabel: dev.Label,
 					DeviceIcon:  dev.Icon,
 					DeviceColor: dev.Color,
+					DeviceRole:  dev.Role,
 					KnownDevice: known,
 					ElapsedSec:  s.ElapsedSec,
 					Commands:    s.Commands,
@@ -791,8 +829,14 @@ func extractReportWallEvents(rec agentReportRecord) []WallEvent {
 }
 
 func loadMergedWallEvents(agentID string, latestRec *agentReportRecord, knownDevices []WallKnownDevice, since time.Time, limit int) []WallEvent {
+	events, _ := loadMergedWallEventsSplit(agentID, latestRec, knownDevices, since, limit)
+	return events
+}
+
+func loadMergedWallEventsSplit(agentID string, latestRec *agentReportRecord, knownDevices []WallKnownDevice, since time.Time, limit int) ([]WallEvent, []WallMachineSyncSummary) {
 	seen := make(map[string]struct{})
 	var all []WallEvent
+	machineByKey := make(map[string]*WallMachineSyncSummary)
 	add := func(we WallEvent) {
 		t, err := time.Parse(time.RFC3339, we.TS)
 		if err != nil || t.Before(since) {
@@ -804,6 +848,7 @@ func loadMergedWallEvents(agentID string, latestRec *agentReportRecord, knownDev
 			we.DeviceLabel = dev.Label
 			we.DeviceIcon = dev.Icon
 			we.DeviceColor = dev.Color
+			we.DeviceRole = dev.Role
 		} else {
 			we.KnownDevice = true
 		}
@@ -812,6 +857,29 @@ func loadMergedWallEvents(agentID string, latestRec *agentReportRecord, knownDev
 			return
 		}
 		seen[key] = struct{}{}
+		if we.KnownDevice && we.DeviceRole == "machine" && (we.Event == "ssh_login" || we.Event == "ssh_logout") {
+			if we.Event == "ssh_login" {
+				label := we.DeviceLabel
+				if label == "" {
+					label = we.User
+				}
+				mKey := label + "|" + we.User
+				ms, ok := machineByKey[mKey]
+				if !ok {
+					ms = &WallMachineSyncSummary{
+						Label: label,
+						User:  we.User,
+					}
+					machineByKey[mKey] = ms
+				}
+				ms.CountToday++
+				if we.TS > ms.LastTS {
+					ms.LastTS = we.TS
+					ms.LastTimeDisplay = we.TimeDisplay
+				}
+			}
+			return
+		}
 		all = append(all, we)
 	}
 
@@ -835,7 +903,20 @@ func loadMergedWallEvents(agentID string, latestRec *agentReportRecord, knownDev
 	if limit > 0 && len(all) > limit {
 		all = all[len(all)-limit:]
 	}
-	return all
+	var machineSyncs []WallMachineSyncSummary
+	if len(machineByKey) > 0 {
+		machineSyncs = make([]WallMachineSyncSummary, 0, len(machineByKey))
+		for _, ms := range machineByKey {
+			machineSyncs = append(machineSyncs, *ms)
+		}
+		sort.Slice(machineSyncs, func(i, j int) bool {
+			if machineSyncs[i].Label != machineSyncs[j].Label {
+				return machineSyncs[i].Label < machineSyncs[j].Label
+			}
+			return machineSyncs[i].User < machineSyncs[j].User
+		})
+	}
+	return all, machineSyncs
 }
 
 func readWallEventsJSONL(path, stream string, knownDevices []WallKnownDevice) []WallEvent {
@@ -902,12 +983,14 @@ func normalizeWallEvent(ts, evType, user, remoteUser, ip, host, targetUser, comm
 	devLabel := ""
 	devIcon := ""
 	devColor := ""
+	devRole := ""
 	if (evType == "ssh_login" || evType == "ssh_logout") && knownDevices != nil {
 		dev, ok := MatchesKnownDevice(knownDevices, host, ip, user)
 		known = ok
 		devLabel = dev.Label
 		devIcon = dev.Icon
 		devColor = dev.Color
+		devRole = dev.Role
 	}
 	return WallEvent{
 		TS:          tLoc.Format(time.RFC3339),
@@ -921,6 +1004,7 @@ func normalizeWallEvent(ts, evType, user, remoteUser, ip, host, targetUser, comm
 		DeviceLabel: devLabel,
 		DeviceIcon:  devIcon,
 		DeviceColor: devColor,
+		DeviceRole:  devRole,
 		KnownDevice: known,
 		TargetUser:  targetUser,
 		Command:     command,
@@ -994,6 +1078,7 @@ func (h *Handler) handleWallKnownDeviceAdd(w http.ResponseWriter, r *http.Reques
 		Label     string `json:"label"`
 		Icon      string `json:"icon"`
 		Color     string `json:"color"`
+		Role      string `json:"role"`
 		MatchHost string `json:"match_host"`
 		MatchIP   string `json:"match_ip"`
 		MatchUser string `json:"match_user"`
@@ -1002,7 +1087,7 @@ func (h *Handler) handleWallKnownDeviceAdd(w http.ResponseWriter, r *http.Reques
 		writeActionError(w, "リクエスト形式が不正です", http.StatusBadRequest)
 		return
 	}
-	dev, err := AddWallKnownDevice(req.Label, req.Icon, req.Color, req.MatchHost, req.MatchIP, req.MatchUser)
+	dev, err := AddWallKnownDeviceWithRole(req.Label, req.Icon, req.Color, req.Role, req.MatchHost, req.MatchIP, req.MatchUser)
 	if err != nil {
 		writeActionError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -1021,6 +1106,7 @@ func (h *Handler) handleWallKnownDeviceUpdate(w http.ResponseWriter, r *http.Req
 		Label     string `json:"label"`
 		Icon      string `json:"icon"`
 		Color     string `json:"color"`
+		Role      string `json:"role"`
 		MatchHost string `json:"match_host"`
 		MatchIP   string `json:"match_ip"`
 		MatchUser string `json:"match_user"`
@@ -1029,7 +1115,7 @@ func (h *Handler) handleWallKnownDeviceUpdate(w http.ResponseWriter, r *http.Req
 		writeActionError(w, "リクエスト形式が不正です", http.StatusBadRequest)
 		return
 	}
-	dev, err := UpdateWallKnownDevice(req.ID, req.Label, req.Icon, req.Color, req.MatchHost, req.MatchIP, req.MatchUser)
+	dev, err := UpdateWallKnownDeviceWithRole(req.ID, req.Label, req.Icon, req.Color, req.Role, req.MatchHost, req.MatchIP, req.MatchUser)
 	if err != nil {
 		writeActionError(w, err.Error(), http.StatusBadRequest)
 		return

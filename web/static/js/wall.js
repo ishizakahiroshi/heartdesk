@@ -358,6 +358,17 @@
     return '🤖 ' + (s.longest_ai_sec ? fmtDuration(s.longest_ai_sec) : s.active_ai_count + '本');
   }
 
+  function renderMachineSyncLine(s, compact) {
+    if (s.stale || !s.machine_syncs || s.machine_syncs.length === 0) return '';
+    const parts = s.machine_syncs.map((m) => {
+      const t = m.last_time_display || '';
+      const cnt = !compact && m.count_today > 0 ? (' (' + m.count_today + ')') : '';
+      return (m.label || m.user || '連携') + (t ? ' ' + t : '') + cnt;
+    });
+    const cls = compact ? 'wall-machine-sync compact' : 'wall-machine-sync';
+    return '<div class="' + cls + '" title="機械連携の最終成功時刻">🔄 ' + esc(parts.join(' · ')) + '</div>';
+  }
+
   function renderTile(s) {
     const stClass = esc(s.status || 'ok');
     const cpuTxt = s.stale || s.cpu_percent == null ? '—' : Math.round(s.cpu_percent) + '%';
@@ -380,7 +391,10 @@
       icons.push('<span class="wall-ic alert">古い情報です。止まっているかもしれません</span>');
     } else {
       if (s.unknown_ssh_count > 0 && s.latest_unknown_ssh) {
-        icons.push('<span class="wall-ic alert">◆ ' + esc(s.latest_unknown_ssh.time_display) + ' 登録外の端末から入室</span>');
+        const uMsg = s.latest_unknown_ssh.device_role === 'inactive'
+          ? ('◆ ' + esc(s.latest_unknown_ssh.time_display) + ' 休止経路（' + esc(s.latest_unknown_ssh.device_label || s.latest_unknown_ssh.user || '') + '）から入室')
+          : ('◆ ' + esc(s.latest_unknown_ssh.time_display) + ' 登録外の端末から入室');
+        icons.push('<span class="wall-ic alert">' + uMsg + '</span>');
       }
       if (s.active_ai_count > 0 && !aiListHTML) {
         const dur = s.longest_ai_sec ? ('・' + fmtDuration(s.longest_ai_sec)) : '';
@@ -425,6 +439,7 @@
       liveCmdHTML +
       aiListHTML +
       '<div class="wall-icons">' + icons.join('') + '</div>' +
+      renderMachineSyncLine(s, false) +
     '</button>';
   }
 
@@ -478,7 +493,7 @@
     const events = s.today_events || [];
     let latest = null;
     events.forEach((ev) => {
-      if (ev.event === 'ssh_login' && (!latest || ev.minute_of_day >= latest.minute_of_day)) latest = ev;
+      if (ev.event === 'ssh_login' && ev.device_role !== 'machine' && (!latest || ev.minute_of_day >= latest.minute_of_day)) latest = ev;
     });
     if (!latest) return '';
     const now = new Date();
@@ -505,12 +520,17 @@
         sshHTML = renderRecentLoginPill(s) || '<span class="wall-rc-ci">👤0</span>';
       }
     }
-    return '<button type="button" class="wall-row-compact ' + stClass + '" data-open-agent="' + esc(s.agent_id) + '">' +
+    const syncTitle = (!s.stale && s.machine_syncs && s.machine_syncs.length > 0)
+      ? s.machine_syncs.map((m) => (m.label || m.user) + ' ' + (m.last_time_display || '')).join(' · ')
+      : '';
+    return '<button type="button" class="wall-row-compact ' + stClass + '" data-open-agent="' + esc(s.agent_id) + '"' +
+      (syncTitle ? ' title="機械連携: ' + esc(syncTitle) + '"' : '') + '>' +
       '<span class="wall-rc-name">' + esc(s.label) + '</span>' +
       '<span class="wall-rc-st">' + statusSymbol(s.status) + ' ' + esc(s.status_reason) + '</span>' +
       '<span class="wall-rc-spark">' + buildSparkSVG(s.cpu_spark, sparkColor, s.stale) + '</span>' +
       '<span class="wall-rc-ci">' + esc(aiTxt) + '</span>' +
       '<span class="wall-rc-ci wall-rc-ci-extra">' + sshHTML + '</span>' +
+      (syncTitle ? '<span class="wall-rc-sync">🔄 ' + esc(syncTitle) + '</span>' : '') +
     '</button>';
   }
 
@@ -558,8 +578,13 @@
     }
     if (ev.command) lines.push('<div><b>コマンド:</b> <code>' + esc(ev.command) + '</code></div>');
     if (ev.event === 'ssh_login' && !ev.known_device) {
-      lines.push('<div style="color:#ff8a80;font-weight:700">登録外の端末からの入室です</div>');
-      lines.push('<div><button type="button" class="wall-btn wall-btn-primary wall-btn-sm" id="wall-popover-reg">この端末を「知っている端末」へ登録</button></div>');
+      const warnTxt = ev.device_role === 'inactive'
+        ? '休止経路（' + esc(ev.device_label || ev.user || '') + '）からの入室です'
+        : '登録外の端末からの入室です';
+      lines.push('<div style="color:#ff8a80;font-weight:700">' + warnTxt + '</div>');
+      if (ev.device_role !== 'inactive') {
+        lines.push('<div><button type="button" class="wall-btn wall-btn-primary wall-btn-sm" id="wall-popover-reg">この端末を「知っている端末」へ登録</button></div>');
+      }
     }
     el.popoverBody.innerHTML = lines.join('');
     const regBtn = document.getElementById('wall-popover-reg');
@@ -654,13 +679,25 @@
     if (activeRows.length === 0) {
       activeRows.push('<div class="wall-muted">いま動いている SSH 接続・AI 作業はありません。</div>');
     }
+    if (s.machine_syncs && s.machine_syncs.length > 0) {
+      const syncItems = s.machine_syncs.map((m) =>
+        esc((m.label || m.user || '連携') + ' 最終 ' + (m.last_time_display || '--:--') + '（今日 ' + m.count_today + '回）')
+      ).join(' ／ ');
+      activeRows.push('<div class="wall-machine-sync detail">🔄 機械連携: ' + syncItems + '</div>');
+    }
     el.detailActive.innerHTML = activeRows.join('');
 
     const evRows = (data.events || []).map((ev) => {
       let kClass = 'k-out', kText = ev.event, desc = '';
       if (ev.event === 'ssh_login') {
         kClass = ev.known_device ? 'k-in' : 'k-bad';
-        kText = ev.known_device ? ((ev.device_icon || '👤') + ' 入室') : '◆ 未登録';
+        if (ev.known_device) {
+          kText = (ev.device_icon || '👤') + ' 入室';
+        } else if (ev.device_role === 'inactive') {
+          kText = '◆ 休止経路';
+        } else {
+          kText = '◆ 未登録';
+        }
         desc = (ev.device_label || ev.host || ev.ip || '') + (ev.user ? ' · ' + ev.user : '');
       } else if (ev.event === 'ssh_logout') {
         kClass = 'k-out';
@@ -671,7 +708,7 @@
         kText = 'sudo';
         desc = (ev.user || '') + ': ' + (ev.command || '');
       }
-      const reg = (ev.event === 'ssh_login' && !ev.known_device)
+      const reg = (ev.event === 'ssh_login' && !ev.known_device && ev.device_role !== 'inactive')
         ? '<button type="button" class="wall-btn wall-btn-sm" data-reg-host="' + esc(ev.host || '') + '" data-reg-ip="' + esc(ev.ip || '') + '">登録する ›</button>'
         : '';
       return '<div class="wall-row' + (ev.event === 'ssh_login' && !ev.known_device ? ' hl' : '') + '">' +
@@ -747,6 +784,7 @@
     f.edit_id.value = '';
     f.icon.value = '💻';
     f.color.value = 'blue';
+    if (f.role) f.role.value = 'actor';
     syncIconPresetHighlight('💻');
     el.deviceFormTitle.textContent = '端末・印を追加';
     el.deviceSubmitBtn.textContent = '追加する';
@@ -770,9 +808,12 @@
       const icon = d.icon || '👤';
       const color = d.color || 'blue';
       const match = [d.match_host, d.match_ip, d.match_user ? ('user:' + d.match_user) : ''].filter(Boolean).join(' / ');
+      const roleBadge = d.role === 'machine'
+        ? ' <span class="wall-role-badge role-machine">機械連携</span>'
+        : (d.role === 'inactive' ? ' <span class="wall-role-badge role-inactive">休止・出たら赤</span>' : '');
       return '<div class="wall-device-row">' +
         '<div>' +
-          '<span class="wall-actor-pill sm c-' + esc(color) + '"><span class="wall-actor-dot"></span>' + esc(icon + ' ' + d.label) + '</span>' +
+          '<span class="wall-actor-pill sm c-' + esc(color) + '"><span class="wall-actor-dot"></span>' + esc(icon + ' ' + d.label) + '</span>' + roleBadge +
           '<div class="wall-muted" style="margin-top:3px">' + esc(match) + '</div>' +
         '</div>' +
         '<div class="wall-device-actions">' +
@@ -870,6 +911,7 @@
         f.label.value = d.label || '';
         f.icon.value = d.icon || '👤';
         f.color.value = d.color || 'blue';
+        if (f.role) f.role.value = d.role || 'actor';
         f.match_host.value = d.match_host || '';
         f.match_ip.value = d.match_ip || '';
         f.match_user.value = d.match_user || '';
@@ -951,6 +993,7 @@
       label: f.label.value.trim(),
       icon: f.icon.value.trim(),
       color: f.color.value,
+      role: f.role ? f.role.value : 'actor',
       match_host: f.match_host.value.trim(),
       match_ip: f.match_ip.value.trim(),
       match_user: f.match_user.value.trim(),

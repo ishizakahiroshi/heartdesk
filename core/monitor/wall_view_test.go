@@ -338,3 +338,148 @@ func TestWallAIStateClassification(t *testing.T) {
 		t.Errorf("unexpected counts: stale=%d bridge=%d rss=%.1f", staleHost.StaleIdleAICount, staleHost.BridgeAICount, staleHost.TotalAIRSSMB)
 	}
 }
+
+func TestMatchesKnownDeviceRoles(t *testing.T) {
+	devices := []WallKnownDevice{
+		{ID: "dev-pc", Label: "Workstation", Icon: "💻", Color: "blue", Role: "actor", MatchHost: "workstation-1", MatchIP: "203.0.113.10"},
+		{ID: "dev-sync", Label: "Backup Sync", Icon: "🔄", Color: "green", Role: "machine", MatchHost: "hub-node", MatchIP: "198.51.100.20", MatchUser: "sync-bot"},
+		{ID: "dev-legacy", Label: "Legacy User", Icon: "⚠️", Color: "amber", Role: "inactive", MatchUser: "legacy-ops"},
+	}
+
+	if d, ok := MatchesKnownDevice(devices, "hub-node", "198.51.100.20", "sync-bot"); !ok || d.Role != "machine" || d.Label != "Backup Sync" {
+		t.Fatalf("expected machine match, got (%+v, %v)", d, ok)
+	}
+	// Inactive rule must fail closed (known=false) even when source device matches an active host rule.
+	if d, ok := MatchesKnownDevice(devices, "workstation-1", "203.0.113.10", "legacy-ops"); ok || d.Role != "inactive" || d.Label != "Legacy User" {
+		t.Fatalf("expected inactive fail-closed override, got (%+v, %v)", d, ok)
+	}
+}
+
+func TestWallMachineSyncHiddenAndInactiveRedAlert(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HEARTDESK_BASE_DIR", tmp)
+
+	s := DefaultWallSettings()
+	s.NtfyEnabled = true
+	s.NtfyURL = "http://127.0.0.1:2586"
+	s.NtfyTopic = "watch-demo"
+	s.NotifyAllSSH = true
+	s.NotifyUnknownSSH = true
+	s.KnownDevices = []WallKnownDevice{
+		{ID: "ledger-ops", Label: "Admin PC", Icon: "💻", Color: "blue", Role: "actor", MatchHost: "workstation-1", MatchIP: "203.0.113.10", MatchUser: "ops"},
+		{ID: "ledger-sync", Label: "Backup Sync", Icon: "🔄", Color: "green", Role: "machine", MatchHost: "hub-node", MatchIP: "198.51.100.20", MatchUser: "sync-bot"},
+		{ID: "ledger-legacy", Label: "Legacy Path", Icon: "⚠️", Color: "amber", Role: "inactive", MatchUser: "legacy-ops"},
+	}
+	if err := SaveWallSettings(s); err != nil {
+		t.Fatal(err)
+	}
+
+	var sent []struct{ title, body string }
+	origSend := wallNtfySendOverride
+	wallNtfySendOverride = func(_ WallSettings, title, message, _, _ string) error {
+		sent = append(sent, struct{ title, body string }{title: title, body: message})
+		return nil
+	}
+	t.Cleanup(func() { wallNtfySendOverride = origSend })
+
+	jst := heartdesk.JST()
+	base := time.Date(2026, 12, 13, 12, 0, 0, 0, jst)
+	events := make([]map[string]interface{}, 0, 125)
+	// Earlier normal actor login
+	events = append(events, map[string]interface{}{
+		"ts": base.Add(-4 * time.Hour).Format(time.RFC3339), "event": "ssh_login",
+		"user": "ops", "ip": "203.0.113.10", "host": "workstation-1",
+	})
+	// 120 frequent machine sync logins + logouts that would otherwise crowd out the 100-event timeline cap
+	for i := 0; i < 120; i++ {
+		ts := base.Add(-time.Duration(120-i) * time.Minute).Format(time.RFC3339)
+		events = append(events,
+			map[string]interface{}{"ts": ts, "event": "ssh_login", "user": "sync-bot", "ip": "198.51.100.20", "host": "hub-node"},
+			map[string]interface{}{"ts": ts, "event": "ssh_logout", "user": "sync-bot", "ip": "198.51.100.20", "host": "hub-node"},
+		)
+	}
+
+	actPayload, _ := json.Marshal(map[string]interface{}{
+		"collected_at": base.Format(time.RFC3339),
+		"sessions": []map[string]interface{}{
+			{"id": "s-machine", "kind": "sshd", "pid": 900, "local_user": "sync-bot", "remote_ip": "198.51.100.20", "remote_host": "hub-node", "elapsed_sec": 3},
+		},
+		"events": events,
+	})
+	rec := agentReportRecord{
+		ReceivedAt: base.Format(time.RFC3339),
+		AgentID:    "alpha-vps-machine-test",
+		AgentLabel: "Target Node",
+		AgentType:  "vps",
+		Collectors: map[string]json.RawMessage{
+			"system":   json.RawMessage(`{"cpu":{"usage_percent":10},"memory":{"usage_percent":20}}`),
+			"activity": actPayload,
+		},
+	}
+	if err := saveAgentReport(rec, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveAgentEventStreams(rec); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Machine sync must be hidden from live sessions & timeline, aggregated into MachineSyncs,
+	//    and must not push the earlier normal actor login out of TodayEvents.
+	srv := buildWallServerSummary(&config.AppConfig{}, AgentOverviewItem{
+		AgentID:    rec.AgentID,
+		AgentLabel: rec.AgentLabel,
+		AgentType:  "vps",
+		ReceivedAt: rec.ReceivedAt,
+	}, s, base)
+	if srv.Status != "ok" || srv.ActiveSSHCount != 0 || srv.UnknownSSHCount != 0 {
+		t.Fatalf("expected ok with 0 visible live ssh and 0 unknown, got status=%s ssh=%d unknown=%d", srv.Status, srv.ActiveSSHCount, srv.UnknownSSHCount)
+	}
+	if len(srv.MachineSyncs) != 1 || srv.MachineSyncs[0].Label != "Backup Sync" || srv.MachineSyncs[0].CountToday != 120 || srv.MachineSyncs[0].LastTimeDisplay != "11:59" {
+		t.Fatalf("unexpected machine sync summary: %+v", srv.MachineSyncs)
+	}
+	if len(srv.TodayEvents) != 1 || srv.TodayEvents[0].User != "ops" {
+		t.Fatalf("expected only the 1 normal actor event in TodayEvents, got %+v", srv.TodayEvents)
+	}
+
+	// 2. Machine sync must NOT send ntfy even with NotifyAllSSH=true, while ops sends 1 notification.
+	EvaluateWallAlertsOnReport(&config.AppConfig{}, rec)
+	if len(sent) != 1 || !strings.Contains(sent[0].body, "ops") {
+		t.Fatalf("expected only 1 ntfy for ops (0 for machine sync), got %+v", sent)
+	}
+
+	// 3. Inactive path login must turn server status bad with "休止経路" and trigger high alert.
+	inactiveAct, _ := json.Marshal(map[string]interface{}{
+		"collected_at": base.Add(time.Minute).Format(time.RFC3339),
+		"events": []map[string]interface{}{
+			{"ts": base.Add(time.Minute).Format(time.RFC3339), "event": "ssh_login", "user": "legacy-ops", "ip": "203.0.113.10", "host": "workstation-1"},
+		},
+	})
+	recInactive := agentReportRecord{
+		ReceivedAt: base.Add(time.Minute).Format(time.RFC3339),
+		AgentID:    "alpha-vps-inactive-test",
+		AgentLabel: "Legacy Target",
+		AgentType:  "vps",
+		Collectors: map[string]json.RawMessage{
+			"system":   json.RawMessage(`{"cpu":{"usage_percent":10},"memory":{"usage_percent":20}}`),
+			"activity": inactiveAct,
+		},
+	}
+	if err := saveAgentReport(recInactive, 1); err != nil {
+		t.Fatal(err)
+	}
+	srvInactive := buildWallServerSummary(&config.AppConfig{}, AgentOverviewItem{
+		AgentID:    recInactive.AgentID,
+		AgentLabel: recInactive.AgentLabel,
+		AgentType:  "vps",
+		ReceivedAt: recInactive.ReceivedAt,
+	}, s, base.Add(time.Minute))
+	if srvInactive.Status != "bad" || srvInactive.StatusReason != "休止経路から入室" || srvInactive.LatestUnknownSSH == nil || srvInactive.LatestUnknownSSH.DeviceRole != "inactive" {
+		t.Fatalf("expected bad status for inactive path, got status=%s reason=%s latest=%+v", srvInactive.Status, srvInactive.StatusReason, srvInactive.LatestUnknownSSH)
+	}
+
+	sent = nil
+	EvaluateWallAlertsOnReport(&config.AppConfig{}, recInactive)
+	if len(sent) != 1 || !strings.Contains(sent[0].title, "休止経路から入室") || !strings.Contains(sent[0].body, "Legacy Path") {
+		t.Fatalf("expected inactive path ntfy alert, got %+v", sent)
+	}
+}

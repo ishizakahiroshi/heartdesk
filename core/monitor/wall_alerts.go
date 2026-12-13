@@ -166,13 +166,21 @@ func EvaluateWallAlertsOnReport(cfg *config.AppConfig, record agentReportRecord)
 	for _, ev := range events {
 		switch ev.Event {
 		case "ssh_login":
-			_, known := MatchesKnownDevice(settings.KnownDevices, ev.Host, ev.IP, ev.User)
+			dev, known := MatchesKnownDevice(settings.KnownDevices, ev.Host, ev.IP, ev.User)
+			if known && dev.Role == "machine" {
+				// Automated machine-to-machine syncs do not trigger login notifications.
+				continue
+			}
 			if !known && settings.NotifyUnknownSSH {
 				key := fmt.Sprintf("unknown_ssh|%s|%s|%s|%s", record.AgentID, ev.TS, ev.IP, ev.User)
 				if _, already := st.SentEventKeys[key]; !already {
 					src := formatEventSource(ev.Host, ev.IP)
 					title := fmt.Sprintf("見覚えのない入室: %s", label)
 					msg := fmt.Sprintf("%s に登録外の端末（%s）から %s で入室がありました（%s）", label, src, nonEmpty(ev.User, "unknown"), ev.TS)
+					if dev.Role == "inactive" {
+						title = fmt.Sprintf("休止経路から入室: %s", label)
+						msg = fmt.Sprintf("%s に休止経路（%s / %s）から %s で入室がありました（%s）", label, nonEmpty(dev.Label, ev.User), src, nonEmpty(ev.User, "unknown"), ev.TS)
+					}
 					if err := SendWallNtfy(settings, title, msg, "high", "rotating_light"); err != nil {
 						log.Printf("WARN: wall_alerts: unknown ssh notify failed agent=%s: %v", record.AgentID, err)
 					} else {
