@@ -470,6 +470,29 @@
     '</button>';
   }
 
+  // A short SSH command can start and end between the agent's 1-minute
+  // snapshots, so no live session is reported even though someone just
+  // came in. Fall back to the latest login event of the last 15 minutes
+  // and show it as a muted pill with its time (not "still inside").
+  function renderRecentLoginPill(s) {
+    const events = s.today_events || [];
+    let latest = null;
+    events.forEach((ev) => {
+      if (ev.event === 'ssh_login' && (!latest || ev.minute_of_day >= latest.minute_of_day)) latest = ev;
+    });
+    if (!latest) return '';
+    const now = new Date();
+    const ageMin = (now.getHours() * 60 + now.getMinutes()) - latest.minute_of_day;
+    if (ageMin < 0 || ageMin > 15) return '';
+    const icon = latest.known_device ? (latest.device_icon || '👤') : '⚠️';
+    const color = latest.known_device ? (latest.device_color || 'blue') : 'red';
+    const label = latest.device_label || latest.host || latest.ip || latest.user || 'SSH';
+    return '<span class="wall-actor-pill sm recent c-' + esc(color) + '" title="直近の入室 ' + esc(latest.time_display) + '">' +
+      '<span class="wall-actor-dot"></span>' +
+      '<span>' + esc(icon) + ' ' + esc(label) + ' ' + esc(latest.time_display) + '</span>' +
+    '</span>';
+  }
+
   function renderCompactRow(s) {
     const stClass = esc(s.status || 'ok') + (s.stale ? ' is-stale' : '');
     const sparkColor = s.status === 'warn' ? '#ffd666' : '#8ee6ad';
@@ -479,13 +502,13 @@
       if (s.active_ssh_sessions && s.active_ssh_sessions.length > 0) {
         sshHTML = renderSessionActorPills(s.active_ssh_sessions.slice(0, 2), true);
       } else {
-        sshHTML = '<span class="wall-rc-ci">👤0</span>';
+        sshHTML = renderRecentLoginPill(s) || '<span class="wall-rc-ci">👤0</span>';
       }
     }
     return '<button type="button" class="wall-row-compact ' + stClass + '" data-open-agent="' + esc(s.agent_id) + '">' +
       '<span class="wall-rc-name">' + esc(s.label) + '</span>' +
       '<span class="wall-rc-st">' + statusSymbol(s.status) + ' ' + esc(s.status_reason) + '</span>' +
-      '<span>' + buildSparkSVG(s.cpu_spark, sparkColor, s.stale) + '</span>' +
+      '<span class="wall-rc-spark">' + buildSparkSVG(s.cpu_spark, sparkColor, s.stale) + '</span>' +
       '<span class="wall-rc-ci">' + esc(aiTxt) + '</span>' +
       '<span class="wall-rc-ci wall-rc-ci-extra">' + sshHTML + '</span>' +
     '</button>';
