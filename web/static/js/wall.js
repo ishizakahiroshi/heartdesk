@@ -1,6 +1,21 @@
 (function () {
   'use strict';
 
+  // CPU temperature display thresholds (°C). Display-only: these color
+  // the 🌡 icon / metric value, they do not change server health status.
+  const TEMP_WARN_C = 80;
+  const TEMP_DANGER_C = 90;
+  // Temperature chart scale (°C) mapped onto the chart's 0-100% axis.
+  const TEMP_CHART_MIN_C = 30;
+  const TEMP_CHART_MAX_C = 100;
+
+  function tempClass(tempC) {
+    if (tempC == null) return '';
+    if (tempC >= TEMP_DANGER_C) return ' temp-danger';
+    if (tempC >= TEMP_WARN_C) return ' temp-warn';
+    return '';
+  }
+
   const body = document.body;
   const monitorBase = body.dataset.monitorBase || '/monitor';
   const csrfToken = body.dataset.csrf || '';
@@ -269,8 +284,8 @@
   function renderMetricsGrid(m) {
     if (!m) return '<div class="wall-muted">メトリクスはまだありません。</div>';
     const rows = [];
-    const row = (label, value) => rows.push(
-      '<div class="wall-metric"><small>' + esc(label) + '</small><b>' + esc(value) + '</b></div>');
+    const row = (label, value, cls) => rows.push(
+      '<div class="wall-metric' + (cls || '') + '"><small>' + esc(label) + '</small><b>' + esc(value) + '</b></div>');
     if (m.load1 != null) {
       row('負荷', m.load1.toFixed(2) + ' / ' + (m.load5 != null ? m.load5.toFixed(2) : '—') +
         ' / ' + (m.load15 != null ? m.load15.toFixed(2) : '—'));
@@ -296,7 +311,9 @@
       }
       row('ネットワーク累計', net);
     }
-    if (m.cpu_package_temp_c != null) row('CPU温度', Math.round(m.cpu_package_temp_c) + '℃');
+    if (m.cpu_package_temp_c != null) {
+      row('CPU温度', Math.round(m.cpu_package_temp_c) + '℃', tempClass(m.cpu_package_temp_c));
+    }
     if (m.battery) {
       const b = m.battery;
       const parts = [];
@@ -542,7 +559,8 @@
         icons.push('<span class="wall-ic">🛡 sudo 今日 ' + s.sudo_today + '</span>');
       }
       if (s.metrics && s.metrics.cpu_package_temp_c != null) {
-        icons.push('<span class="wall-ic">🌡 CPU ' + Math.round(s.metrics.cpu_package_temp_c) + '℃</span>');
+        icons.push('<span class="wall-ic' + tempClass(s.metrics.cpu_package_temp_c) + '">🌡 CPU ' +
+          Math.round(s.metrics.cpu_package_temp_c) + '℃</span>');
       }
       if (s.metrics && s.metrics.battery && s.metrics.battery.capacity_percent != null) {
         icons.push('<span class="wall-ic">🔋 ' + Math.round(s.metrics.battery.capacity_percent) + '%</span>');
@@ -770,7 +788,7 @@
       (s.disk_percent != null ? '<span>ディスク: ' + Math.round(s.disk_percent) + '%</span>' : '');
 
     el.detailMetrics.innerHTML = renderMetricsGrid(s.metrics);
-    el.detailChart.innerHTML = buildDetailChartSVG(data.cpu_24h || [], data.mem_24h || []);
+    el.detailChart.innerHTML = buildDetailChartSVG(data.cpu_24h || [], data.mem_24h || [], data.temp_24h || []);
     el.detailRetention.textContent = '保持 ' + (data.retention_days || 30) + ' 日';
 
     const activeRows = [];
@@ -861,19 +879,22 @@
     el.detailEvents.innerHTML = evRows.length ? evRows.join('') : '<div class="wall-muted">記録はまだありません。</div>';
   }
 
-  function buildDetailChartSVG(cpuPts, memPts) {
-    const toPolyline = (pts, color) => {
+  function buildDetailChartSVG(cpuPts, memPts, tempPts) {
+    const toPolyline = (pts, color, scale) => {
       if (!pts.length) return '';
       const arr = pts.length === 1 ? [pts[0], pts[0]] : pts;
       const coords = arr.map((p, idx) => {
         const x = 34 + (idx / (arr.length - 1)) * 432;
-        const v = Math.max(0, Math.min(100, Number(p.value) || 0));
+        const raw = Number(p.value) || 0;
+        const v = Math.max(0, Math.min(100, scale ? scale(raw) : raw));
         const y = 190 - (v / 100) * 165;
         return x.toFixed(1) + ',' + y.toFixed(1);
       }).join(' ');
       return '<polyline fill="none" stroke="' + color + '" stroke-width="2.5" points="' + coords + '"/>';
     };
-    const emptyText = (!cpuPts.length && !memPts.length)
+    // Temperature uses its own °C scale mapped onto the % axis.
+    const tempScale = (t) => ((t - TEMP_CHART_MIN_C) / (TEMP_CHART_MAX_C - TEMP_CHART_MIN_C)) * 100;
+    const emptyText = (!cpuPts.length && !memPts.length && !tempPts.length)
       ? '<text x="240" y="110" text-anchor="middle" fill="#6b7785" font-size="13">24時間の履歴データがまだありません</text>'
       : '';
     return '<svg viewBox="0 0 480 215">' +
@@ -881,6 +902,7 @@
       '<g font-size="10" fill="#6b7785"><text x="2" y="29">100%</text><text x="8" y="139">33%</text><text x="34" y="207">24時間前</text><text x="235" y="207">12時間前</text><text x="444" y="207">今</text></g>' +
       toPolyline(cpuPts, '#ffd666') +
       toPolyline(memPts, '#7fb3ff') +
+      toPolyline(tempPts, '#ff8a65', tempScale) +
       emptyText +
     '</svg>';
   }

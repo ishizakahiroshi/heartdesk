@@ -188,6 +188,9 @@ body.wall-body {
 .wall-ic.alert { background: var(--w-bad-bg); color: #ffb4ab; font-weight: 700; }
 .wall-ic.ai { background: #2d2240; color: #e2ccff; }
 .wall-ic.ssh { background: #1c2f47; color: #b8d6ff; }
+.wall-ic.temp-warn { background: var(--w-warn-bg); color: var(--w-warn); font-weight: 700; }
+.wall-ic.temp-danger { background: var(--w-bad-bg); color: #ffb4ab; font-weight: 700; }
+.lg-temp { color: #ff8a65; }
 
 /* Actor / who-is-logged-in badges */
 .wall-actors { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -488,6 +491,8 @@ body.wall-modal-open { overflow: hidden; }
 }
 .wall-metric small { display: block; font-size: 11px; color: var(--w-muted); }
 .wall-metric b { font-size: 13.5px; color: #fff; font-variant-numeric: tabular-nums; word-break: break-word; }
+.wall-metric.temp-warn b { color: var(--w-warn); }
+.wall-metric.temp-danger b { color: var(--w-bad); }
 
 /* Sibling activity section (overview) */
 .wall-siblings { display: flex; flex-direction: column; gap: 6px; }

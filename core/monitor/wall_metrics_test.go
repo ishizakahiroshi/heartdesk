@@ -249,3 +249,35 @@ func TestLoadSiblingMetricsStale(t *testing.T) {
 		t.Errorf("bad last_activity_at should become nil, got %v", *got.Siblings[0].LastActivityAt)
 	}
 }
+
+func TestBuildTemp24hSkipsReportsWithoutThermal(t *testing.T) {
+	decode := func(fixture string) systemCollectorResult {
+		sys, ok := decodeSystemCollectorResult(json.RawMessage(fixture))
+		if !ok {
+			t.Fatal("decode failed")
+		}
+		return sys
+	}
+	base := time.Date(2026, 12, 15, 1, 0, 0, 0, time.UTC)
+	reports := []graphReport{
+		{ts: base, sys: decode(systemCollectorOldFixture)},
+		{ts: base.Add(time.Hour), sys: decode(systemCollectorFullFixture)},
+		{ts: base.Add(2 * time.Hour), sys: decode(systemCollectorOldFixture)},
+	}
+	pts := buildTemp24h(reports)
+	if len(pts) != 1 {
+		t.Fatalf("temp_24h points = %d, want 1 (missing thermal must not fake zero)", len(pts))
+	}
+	if pts[0].Value != 77.0 {
+		t.Errorf("temp value = %v, want 77", pts[0].Value)
+	}
+	if got := buildTemp24h(nil); len(got) != 0 {
+		t.Errorf("empty reports temp_24h = %v, want empty", got)
+	}
+	// Zone-only thermal (no cpu_package_temp_c) still contributes.
+	zoneOnly := decode(`{"thermal": {"zones": [{"type": "x86_pkg_temp", "temp_c": 66.6}]}}`)
+	pts = buildTemp24h([]graphReport{{ts: base, sys: zoneOnly}})
+	if len(pts) != 1 || pts[0].Value != 66.6 {
+		t.Errorf("zone fallback temp_24h = %+v, want one 66.6 point", pts)
+	}
+}

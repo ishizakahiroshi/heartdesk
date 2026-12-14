@@ -173,10 +173,14 @@ type WallSummaryResponse struct {
 
 // WallDetailResponse is returned by GET ?api=wall_detail&agent=<id>.
 type WallDetailResponse struct {
-	GeneratedAt   string                `json:"generated_at"`
-	Server        WallServerSummary     `json:"server"`
-	CPU24h        []WallSparkPoint      `json:"cpu_24h"`
-	Mem24h        []WallSparkPoint      `json:"mem_24h"`
+	GeneratedAt string            `json:"generated_at"`
+	Server      WallServerSummary `json:"server"`
+	CPU24h      []WallSparkPoint  `json:"cpu_24h"`
+	Mem24h      []WallSparkPoint  `json:"mem_24h"`
+	// Temp24h holds CPU package temperature (°C). Reports without
+	// thermal data contribute no point, so it may be shorter than
+	// CPU24h/Mem24h or empty.
+	Temp24h       []WallSparkPoint      `json:"temp_24h"`
 	Sessions      []WallActivitySession `json:"sessions"`
 	AIProcesses   []WallAIProcess       `json:"ai_processes"`
 	Events        []WallEvent           `json:"events"`
@@ -409,6 +413,7 @@ func (h *Handler) GetWallDetail(r *http.Request, agentID string) (WallDetailResp
 		Server:        summary,
 		CPU24h:        cpu24,
 		Mem24h:        mem24,
+		Temp24h:       buildTemp24h(reports),
 		Sessions:      summary.ActiveSSHSessions,
 		AIProcesses:   summary.ActiveAIProcesses,
 		Events:        events,
