@@ -10,4 +10,7 @@ type User struct {
 	Role          string   `json:"role" toml:"role"` // vendor_staff / tenant_admin / tenant_user
 	Disabled      bool     `json:"disabled,omitempty" toml:"disabled,omitempty"`
 	AccessScreens []string `json:"access_screens,omitempty" toml:"access_screens,omitempty"` // monitor / vendor（省略時はrole既定値）
+	// TenantID は所属テナント（tenants.toml の tenant_id）。tenants.toml を使う構成では、
+	// tenant_admin / tenant_user のログインのテナントをこれで決める（宛先の Host では決めない）。
+	TenantID string `json:"tenant_id,omitempty" toml:"tenant_id,omitempty"`
 }

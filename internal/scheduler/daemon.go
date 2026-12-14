@@ -57,6 +57,9 @@ func NewScheduler(cfg *config.SchedulerConfig, logger *log.Logger) *Scheduler {
 		if job, ok := s.jobs[extractJobID]; ok && cfg.ExtractInterval > 0 {
 			job.Interval = cfg.ExtractInterval
 		}
+		// update_geoip_db・purge_old_reports・purge_archived_tenants は DefaultCronSchedule が
+		// 壁時計の時刻指定なので、runDaemonJob は runCronJob で決まった時刻に動かし、Interval を見ない。
+		// ここでの Interval の上書きは daemonJobs に載せる（Interval > 0）ためだけに効く。
 		if job, ok := s.jobs["update_geoip_db"]; ok && cfg.UpdateGeoIPDBInterval > 0 {
 			job.Interval = cfg.UpdateGeoIPDBInterval
 		}
@@ -73,7 +76,7 @@ func NewScheduler(cfg *config.SchedulerConfig, logger *log.Logger) *Scheduler {
 				job.Interval = purgeInterval
 			}
 		} else {
-			// VendorDBPath が未設定 = Vendor DB なし → purge ジョブを無効化
+			// vendor_purge_interval_hours が 0（未設定）= purge を使わない構成 → purge ジョブを無効化
 			delete(s.jobs, "purge_archived_tenants")
 			delete(s.jobs, "purge_old_reports")
 		}

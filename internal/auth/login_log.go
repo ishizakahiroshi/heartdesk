@@ -40,10 +40,30 @@ type LoginLogEntry struct {
 
 var loginLogMu sync.Mutex
 
+// loginLogFieldMaxRunes は 1 項目（User・UA）に残す長さの上限。
+// 認証前の入力がそのまま入るので、1 行が読み手の上限を超えないように切り詰める。
+const loginLogFieldMaxRunes = 256
+
+func truncateRunes(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if n == max {
+			return s[:i]
+		}
+		n++
+	}
+	return s
+}
+
 func AppendLoginLog(e LoginLogEntry) {
 	if e.Time == "" {
 		e.Time = time.Now().Format(time.RFC3339)
 	}
+	e.User = truncateRunes(e.User, loginLogFieldMaxRunes)
+	e.UA = truncateRunes(e.UA, loginLogFieldMaxRunes)
 	b, err := json.Marshal(e)
 	if err != nil {
 		return

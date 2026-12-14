@@ -50,7 +50,7 @@
 		scores.forEach(function(s) {
 			s = s || {};
 			var ip = s.ip || '';
-			var ipEsc = escHtml(ip);
+			var ipEsc = escHtml(ip), ipJs = escapeJsAttr(ip);
 			var score = Number(s.score || 0);
 			var pct = Math.max(4, Math.min(100, Math.round(score / 3)));
 			var wl = (typeof isWhitelisted === 'function') ? isWhitelisted(ip) : false;
@@ -66,7 +66,7 @@
 				+ (known ? ' data-known="1"' : '') + '>';
 			html += '<td class="cb-col" onclick="event.stopPropagation();">'
 				+ '<input type="checkbox" name="ban_ips[]" value="' + ipEsc + '" data-section="nc-high-score"' + (disableCb ? ' disabled' : '') + '></td>';
-			html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipEsc + '\')">'
+			html += '<td class="col-ip"><code class="ip-clickable" onclick="event.stopPropagation(); openIpModal(\'' + ipJs + '\')">'
 				+ ipEsc + '</code>' + (typeof ipBadges === 'function' ? ipBadges(ip) : '') + '</td>';
 			html += '<td class="col-country">' + escHtml(country) + '</td>';
 			html += '<td><div class="score-bar-outer"><div class="score-bar-bg">'

@@ -20,7 +20,7 @@ func TestCustomerOutputHelpers(t *testing.T) {
 			t.Fatalf("ParseIntParam(%q)=%d want%d", input.raw, got, input.want)
 		}
 	}
-	for _, input := range []struct{ raw, want string }{{"=1+1", "'=1+1"}, {"+1", "'+1"}, {"-1", "'-1"}, {"@example", "'@example"}, {"plain", "plain"}, {"", ""}, {" =1", " =1"}, {"\t=1", "\t=1"}, {"'already", "'already"}} {
+	for _, input := range []struct{ raw, want string }{{"=1+1", "'=1+1"}, {"+1", "'+1"}, {"-1", "'-1"}, {"@example", "'@example"}, {"plain", "plain"}, {"", ""}, {" =1", " =1"}, {"\t=1", "'\t=1"}, {"\r=1", "'\r=1"}, {"'already", "'already"}} {
 		if got := app.CSVSafe(input.raw); got != input.want {
 			t.Fatalf("CSVSafe(%q)=%q want%q", input.raw, got, input.want)
 		}

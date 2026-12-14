@@ -188,7 +188,7 @@ func ncSources(cfg *config.AppConfig) []ncSource {
 }
 
 // readNCTail は Nextcloud イベント JSONL を offset ベースで読む（lockout.go の
-// readLockoutTail / resource.go の readResourceTail と同型）。
+// readLockoutTail と同型）。
 //
 // 3 つ目の戻り値は「このファイルを実際に読めたか」。読めなかった場合
 // （ファイル未生成・stat / seek 失敗）は false を返し、呼び出し側は

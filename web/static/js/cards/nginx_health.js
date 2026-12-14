@@ -129,7 +129,7 @@
 							}
 						}
 						html += '<div class="bf-attempt">'
-							+ '<code class="ip-clickable" onclick="closeNginxUrlModal(); openIpModal(\'' + escHtml(ip) + '\');">' + escHtml(ip) + '</code>' + ipBadges(ip)
+							+ '<code class="ip-clickable" onclick="closeNginxUrlModal(); openIpModal(\'' + escapeJsAttr(ip) + '\');">' + escHtml(ip) + '</code>' + ipBadges(ip)
 							+ countryBadge
 							+ '<span class="bf-count">' + escHtml(String(e.count || 0)) + '</span>'
 							+ '</div>';
@@ -155,7 +155,7 @@
 					var wl = isWhitelisted(rip);
 					html += '<tr>'
 						+ '<td class="nowrap">' + escHtml(rr.time || '') + '</td>'
-						+ '<td class="nowrap"><code class="ip-clickable" onclick="closeNginxUrlModal(); openIpModal(\'' + escHtml(rip) + '\');">' + escHtml(rip) + '</code>' + ipBadges(rip) + '</td>'
+						+ '<td class="nowrap"><code class="ip-clickable" onclick="closeNginxUrlModal(); openIpModal(\'' + escapeJsAttr(rip) + '\');">' + escHtml(rip) + '</code>' + ipBadges(rip) + '</td>'
 						+ '<td class="nowrap"><span class="sc sc-' + (status ? status.charAt(0) : '5') + '">' + escHtml(status) + '</span></td>'
 						+ '<td><code title="' + escHtml(req) + '">' + escHtml(req) + '</code></td>'
 						+ '<td class="referer" title="' + escHtml(rr.referer || '') + '">' + escHtml(rr.referer || '-') + '</td>'

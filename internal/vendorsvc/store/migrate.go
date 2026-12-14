@@ -1,7 +1,9 @@
 package store
 
 import (
+	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"io/fs"
 	"regexp"
@@ -74,6 +76,13 @@ func MigrateUp(db *sql.DB) error {
 			return fmt.Errorf("store.MigrateUp: read %q: %w", name, err)
 		}
 
+		if strings.HasPrefix(string(content), foreignKeysOffDirective) {
+			if err := applyMigrationWithoutForeignKeys(db, name, string(content), fileVersion); err != nil {
+				return err
+			}
+			continue
+		}
+
 		// トランザクション内で実行
 		tx, err := db.Begin()
 		if err != nil {
@@ -95,5 +104,51 @@ func MigrateUp(db *sql.DB) error {
 		}
 	}
 
+	return nil
+}
+
+// foreignKeysOffDirective を 1 行目に持つマイグレーションは、外部キーを止めた 1 本の接続で当てる。
+// 表を作り直して CHECK を変えるときに使う（SQLite は CHECK をその場で変えられない）。
+// 外部キーを効かせたまま行を移すと、親の無い古い行が 1 つあるだけで移行が止まり、起動できなくなるため
+// （SQLite の「表の作り直し」の手順: 外部キーを止める → トランザクション → 作り直し → コミット → 戻す）。
+const foreignKeysOffDirective = "-- heartdesk:migrate foreign_keys=off"
+
+// applyMigrationWithoutForeignKeys は、1 本の接続で外部キーを止め、マイグレーションと版の記録を
+// 1 つのトランザクションで当てる。終わったら（失敗しても）外部キーを戻し、戻せなければその接続を捨てる
+// （外部キーの止まった接続をプールへ返さないため）。
+func applyMigrationWithoutForeignKeys(db *sql.DB, name, content string, fileVersion int) (err error) {
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("store.MigrateUp: conn for %q: %w", name, err)
+	}
+	defer func() {
+		if _, rerr := conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`); rerr != nil {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			if err == nil {
+				err = fmt.Errorf("store.MigrateUp: restore foreign_keys after %q: %w", name, rerr)
+			}
+		}
+		_ = conn.Close()
+	}()
+
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		return fmt.Errorf("store.MigrateUp: foreign_keys off for %q: %w", name, err)
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store.MigrateUp: begin tx for %q: %w", name, err)
+	}
+	if _, err := tx.ExecContext(ctx, content); err != nil {
+		tx.Rollback() //nolint:errcheck
+		return fmt.Errorf("store.MigrateUp: exec %q: %w", name, err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (?)`, fileVersion); err != nil {
+		tx.Rollback() //nolint:errcheck
+		return fmt.Errorf("store.MigrateUp: insert version %d: %w", fileVersion, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store.MigrateUp: commit %q: %w", name, err)
+	}
 	return nil
 }

@@ -52,6 +52,12 @@ type MonitorIdentityConfig = monitor.MonitorIdentityConfig
 // snapshot of internal configuration keys; it never changes the process env.
 // Config and Environment are copied. ConfigLoader is called for tenant cache
 // misses and must return a fresh, immutable configuration for the requested ID.
+// TenantExists reports whether a tenant ID is one the embedding application
+// serves. The unauthenticated agent endpoints accept a tenant only when it is the
+// default or running tenant, is listed in the routing configuration, has a
+// tenants/<id> directory, is an agent_id prefix in the default configuration, or
+// TenantExists returns true. A successful ConfigLoader call is not treated as
+// evidence that a tenant exists.
 type Options struct {
 	BaseDir, ConfigDir, DataDir, TenantID, DefaultTenantID          string
 	SelfServiceName, ExtractJobID                                   string
@@ -62,6 +68,7 @@ type Options struct {
 	VendorName                                                      string
 	Config                                                          *Config
 	ConfigLoader                                                    func(string) (*Config, error)
+	TenantExists                                                    func(string) bool
 	Routing                                                         *RoutingConfig
 	SchedulerConfig                                                 *SchedulerConfig
 	SchedulerOnly                                                   bool
@@ -346,6 +353,9 @@ func New(options Options) (*Runtime, error) {
 		}
 		return cloneConfig(value)
 	})
+	// Only an explicit existence check from the embedding application widens the set
+	// of tenants the unauthenticated agent endpoints accept.
+	config.SetRuntimeTenantExists(opts.TenantExists)
 	if opts.Routing != nil {
 		if err := routing.Configure(*opts.Routing); err != nil {
 			return nil, err

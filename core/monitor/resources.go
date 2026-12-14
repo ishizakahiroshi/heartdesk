@@ -10,7 +10,6 @@ import (
 	"math"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -138,9 +137,7 @@ func readResourceLine(r *bufio.Reader) ([]byte, bool, error) {
 
 // readResourcePoints は agent_reports JSONL から直近7日分のリソース履歴を返す
 func readResourcePoints(agentID string) ([]resourcePoint, bool) {
-	dir := agentReportDirPath()
-	pattern := filepath.Join(dir, fmt.Sprintf("report_%s_*.jsonl", agentID))
-	matches, err := filepath.Glob(pattern)
+	matches, err := agentReportFiles(agentReportDirPath(), agentID)
 	if err != nil || len(matches) == 0 {
 		return nil, err != nil
 	}
@@ -641,9 +638,7 @@ func loadGraphReports(agentID string, from, to time.Time, limit int) []graphRepo
 }
 
 func loadGraphReportsJSONL(agentID string, from, to time.Time) []graphReport {
-	dir := agentReportDirPath()
-	pattern := filepath.Join(dir, fmt.Sprintf("report_%s_*.jsonl", agentID))
-	matches, err := filepath.Glob(pattern)
+	matches, err := agentReportFiles(agentReportDirPath(), agentID)
 	if err != nil || len(matches) == 0 {
 		return nil
 	}

@@ -37,6 +37,11 @@ func bootstrap(opts Options, cfg *Config) (runtime *Runtime, err error) {
 	if err := auth.DefaultStore().ValidateAll(); err != nil {
 		return nil, err
 	}
+	// totp.toml も起動時に確かめる。在るのに読めない・壊れているまま動くと、
+	// 2FA を有効にした利用者がパスワードだけで入れてしまうため、起動を止める（無いのは正常）。
+	if err := auth.ValidateTOTPFile(); err != nil {
+		return nil, err
+	}
 
 	// 起動アドレス
 	//

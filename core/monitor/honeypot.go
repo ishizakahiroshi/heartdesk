@@ -257,10 +257,7 @@ func hpBuildSummary(records []hpRecord) HoneypotSummaryResponse {
 
 // hpBuildHeatmap は直近7日のヒートマップを生成する
 func hpBuildHeatmap(records []hpRecord) HoneypotHeatmapResponse {
-	cutoff, _ := time.ParseInLocation("2006-01-02 15:04:05",
-		time.Now().In(heartdesk.JST()).AddDate(0, 0, -6).Format("2006-01-02")+" 00:00:00",
-		heartdesk.JST())
-	cutoffUnix := cutoff.Unix()
+	cutoffUnix := jstDayStart(time.Now(), 6).Unix()
 
 	heatmap := make(map[string][][]int)
 	for _, t := range knownTriggers {
@@ -571,7 +568,7 @@ func GetHoneypotSummary(agentID ...string) HoneypotSummaryResponse {
 
 // GetHoneypotHeatmap は直近7日のヒートマップを返す
 func GetHoneypotHeatmap(agentID ...string) HoneypotHeatmapResponse {
-	since := time.Now().In(heartdesk.JST()).AddDate(0, 0, -6).Truncate(24 * time.Hour).Unix()
+	since := jstDayStart(time.Now(), 6).Unix()
 	records := hpReadRecords(since, normalizeAgentID(agentID))
 	return hpBuildHeatmap(records)
 }
@@ -606,7 +603,8 @@ func GetHoneypotHeatmapCell(trigger string, dow, hour int, agentID ...string) Ho
 	if dow < 0 || dow > 6 || hour < 0 || hour > 23 {
 		return HoneypotHeatmapCellResponse{Entries: []HoneypotHeatmapCellEntry{}, Flags: map[string]string{}}
 	}
-	cutoff := time.Now().In(heartdesk.JST()).AddDate(0, 0, -6).Truncate(24 * time.Hour)
+	// マスの数（hpBuildHeatmap）と同じ JST 0 時で 7 日を区切る。
+	cutoff := jstDayStart(time.Now(), 6)
 	records := hpReadRecords(cutoff.Unix(), normalizeAgentID(agentID))
 
 	var entries []HoneypotHeatmapCellEntry

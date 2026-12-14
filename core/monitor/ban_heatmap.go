@@ -51,8 +51,7 @@ func newHeatmap() [][]int {
 // GetBanHeatmap は logs/fail2ban.jsonl を読んで BAN ヒートマップを返す
 func GetBanHeatmap(agentID ...string) BanHeatmapResponse {
 	jst := heartdesk.JST()
-	now := time.Now().In(jst)
-	cutoff := now.AddDate(0, 0, -(banHeatmapDays - 1)).Truncate(24 * time.Hour)
+	cutoff := jstDayStart(time.Now(), banHeatmapDays-1)
 
 	events, _ := TailJSONL[F2BEvent](f2bJSONLPath(agentID...), 8000)
 	currentByJail := currentBannedByJail(agentID...)
@@ -251,8 +250,7 @@ func GetBanHeatmapCell(jail string, dow, hour int, agentID ...string) interface{
 	}
 
 	jst := heartdesk.JST()
-	now := time.Now().In(jst)
-	cutoff := now.AddDate(0, 0, -(banHeatmapDays - 1)).Truncate(24 * time.Hour)
+	cutoff := jstDayStart(time.Now(), banHeatmapDays-1)
 
 	events, _ := TailJSONL[F2BEvent](f2bJSONLPath(agentID...), 8000)
 

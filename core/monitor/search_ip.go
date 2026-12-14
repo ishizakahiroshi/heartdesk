@@ -299,7 +299,8 @@ func siScanNC4xx(filePath, ip string) []SearchIPEvent {
 		if !strings.Contains(line, ip) {
 			continue
 		}
-		var rec NC4xxRecord
+		// 書き手は status を数値で書く。応答の型 NC4xxRecord（文字列）では読めないので読み取り用の型を使う。
+		var rec nc4xxFileRecord
 		if err := json.Unmarshal([]byte(line), &rec); err != nil || rec.IP != ip {
 			continue
 		}
@@ -311,11 +312,12 @@ func siScanNC4xx(filePath, ip string) []SearchIPEvent {
 		if method == "" {
 			method = "GET"
 		}
-		detail := method + " " + rec.Path + " → " + rec.Status
+		status := string(rec.Status)
+		detail := method + " " + rec.Path + " → " + status
 		results = append(results, SearchIPEvent{
 			Time:   ts,
 			IP:     ip,
-			Type:   "NC 4xx (" + rec.Status + ")",
+			Type:   "NC 4xx (" + status + ")",
 			Detail: siTruncate(detail, 120),
 		})
 	}

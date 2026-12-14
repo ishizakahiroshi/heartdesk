@@ -99,6 +99,13 @@ function escapeJsString(str) {
 		.replace(/<\/(script)/gi, '<\\/$1');
 }
 
+// escapeJsAttr は onclick など HTML 属性の中の JS 文字列リテラルへ値を入れるときに使う。
+// JS 文字列として逃がしてから、HTML 属性値として逃がす（ブラウザは属性値の文字参照を復号してから JS を読むため、
+// どちらか片方だけでは文字列や属性を抜けられる）。
+function escapeJsAttr(str) {
+	return escapeHtml(escapeJsString(str));
+}
+
 if (typeof window !== 'undefined') {
 	window.formatBytes = formatBytes;
 	window.formatCount = formatCount;
@@ -109,4 +116,5 @@ if (typeof window !== 'undefined') {
 	window.escapeHtml = escapeHtml;
 	window.escapeAttr = escapeAttr;
 	window.escapeJsString = escapeJsString;
+	window.escapeJsAttr = escapeJsAttr;
 }

@@ -2,6 +2,7 @@ package audit
 
 import (
 	"bufio"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	"github.com/ishizakahiroshi/heartdesk/internal"
+	"github.com/ishizakahiroshi/heartdesk/internal/clientip"
+	"github.com/ishizakahiroshi/heartdesk/internal/csvsafe"
 )
 
 // 監査ログの保存形式:
@@ -78,10 +81,9 @@ func LogRequest(r *http.Request, event, user, role, result, message string, meta
 		rec.User = "-"
 	}
 	if r != nil {
-		rec.IP = strings.TrimSpace(r.Header.Get("X-Real-IP"))
-		if rec.IP == "" {
-			rec.IP = strings.TrimSpace(r.RemoteAddr)
-		}
+		// 送り元 IP は auth のログイン・lockout と同じ信頼プロキシの判定で決める。
+		// 直接つないだ相手が付けた X-Real-IP / X-Forwarded-For は採らない。
+		rec.IP = clientip.FromRequest(r)
 		rec.Method = strings.TrimSpace(r.Method)
 		if r.URL != nil {
 			rec.Path = strings.TrimSpace(r.URL.Path)
@@ -298,6 +300,36 @@ func readMatching(fpath, user, event, result, query string, from, to *time.Time,
 		*out = append(*out, rec)
 	}
 	return sc.Err()
+}
+
+// WriteCSV は監査ログを CSV で書き出す。先頭に BOM を付け、全セルを数式インジェクション対策に通す。
+// Monitor の監査ログ画面と /admin/audit-log の両方の export がこれを使う。
+func WriteCSV(w io.Writer, rows []Event) error {
+	if _, err := w.Write(csvsafe.BOM); err != nil {
+		return err
+	}
+	cw := csv.NewWriter(w)
+	if err := cw.Write([]string{"time", "event", "user", "role", "ip", "method", "path", "query", "result", "message"}); err != nil {
+		return err
+	}
+	for _, rec := range rows {
+		if err := cw.Write([]string{
+			csvsafe.Cell(rec.Time),
+			csvsafe.Cell(rec.Event),
+			csvsafe.Cell(rec.User),
+			csvsafe.Cell(rec.Role),
+			csvsafe.Cell(rec.IP),
+			csvsafe.Cell(rec.Method),
+			csvsafe.Cell(rec.Path),
+			csvsafe.Cell(rec.Query),
+			csvsafe.Cell(rec.Result),
+			csvsafe.Cell(rec.Message),
+		}); err != nil {
+			return err
+		}
+	}
+	cw.Flush()
+	return cw.Error()
 }
 
 func normalizeResult(result string) string {

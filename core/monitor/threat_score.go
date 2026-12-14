@@ -741,14 +741,8 @@ func GetThreatEventHistory(ip string, agentID ...string) ThreatEventHistoryRespo
 			scanner := bufio.NewScanner(fh)
 			scanner.Buffer(make([]byte, 512*1024), 512*1024)
 			for scanner.Scan() {
-				var rec struct {
-					Ts     string `json:"ts"`
-					IP     string `json:"ip"`
-					Status string `json:"status"`
-					Path   string `json:"path"`
-					Method string `json:"method"`
-					UA     string `json:"ua"`
-				}
+				// 書き手は status を数値で書くので、数値も文字列も読める型で受ける。
+				var rec nc4xxFileRecord
 				if err := json.Unmarshal([]byte(scanner.Text()), &rec); err != nil || rec.IP != ip {
 					continue
 				}
@@ -756,7 +750,7 @@ func GetThreatEventHistory(ip string, agentID ...string) ThreatEventHistoryRespo
 				if unixTs == 0 {
 					continue
 				}
-				detail := truncateRunes(fmt.Sprintf("%s %s → %s", rec.Method, rec.Path, rec.Status), 100)
+				detail := truncateRunes(fmt.Sprintf("%s %s → %s", rec.Method, rec.Path, string(rec.Status)), 100)
 				uaInfo := ParseUA(rec.UA)
 				events = append(events, rawEvent{
 					unixTs: unixTs, ts: tsStr, category: "4XX",

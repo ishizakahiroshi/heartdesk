@@ -64,7 +64,7 @@
 		var limitOpts = [20, 50, 100, 200].map(function(n) {
 			return '<option value="' + n + '"' + (p.limit === n ? ' selected' : '') + '>' + n + '件</option>';
 		}).join('');
-		var actionOpts = ['', 'issue', 'revoke'].map(function(a) {
+		var actionOpts = ['', 'issue', 'offline_issue', 'revoke'].map(function(a) {
 			return '<option value="' + a + '"' + (p.action === a ? ' selected' : '') + '>' + (a || '（全操作）') + '</option>';
 		}).join('');
 		return '<div class="vial-filter">'
@@ -87,7 +87,7 @@
 		var rows = '';
 		for (var i = 0; i < entries.length; i++) {
 			var e = entries[i];
-			var actionClass = e.action === 'revoke' ? 'vdb-action-revoke' : 'vdb-action-issue';
+			var actionClass = e.action === 'revoke' ? 'vdb-action-revoke' : (e.action === 'offline_issue' ? 'vlm-action-offline' : 'vdb-action-issue');
 			rows += '<tr>'
 				+ '<td class="mono">' + esc(e.ts || '') + '</td>'
 				+ '<td><span class="' + actionClass + '">' + esc(e.action || '') + '</span></td>'

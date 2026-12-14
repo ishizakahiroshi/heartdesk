@@ -52,7 +52,7 @@
 					+ ' data-wl="' + (itemWl ? '1' : '0') + '"'
 					+ ' data-banned="' + (itemBanned ? '1' : '0') + '"'
 					+ (window.KNOWN_IPS && window.KNOWN_IPS[item.ip] ? ' data-known="1"' : '') + '>';
-				html += '<td class="col-ip"><code class="ip-clickable" onclick="openIpModal(\'' + escHtml(item.ip) + '\')">' + escHtml(item.ip) + '</code>' + ipBadges(item.ip) + '</td>';
+				html += '<td class="col-ip"><code class="ip-clickable" onclick="openIpModal(\'' + escapeJsAttr(item.ip) + '\')">' + escHtml(item.ip) + '</code>' + ipBadges(item.ip) + '</td>';
 				html += '<td class="col-country">' + escHtml(item.country || '—') + '</td>';
 				html += '<td class="nowrap">' + regStr + '</td>';
 				html += '</tr>';

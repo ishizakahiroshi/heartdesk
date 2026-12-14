@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": {
-    "commit": "94ebb1431afee3accb65ba5f9af87ac93004b786",
+    "commit": "86df8e14ed9295e1552c0a597a04b90d143bfdf9",
     "dirty": true,
     "tool": "omitnix 0.1.4",
     "partial": false,
@@ -138,9 +138,9 @@
     "discovery_note": ""
   },
   "coverage": {
-    "discovered": 455,
-    "analyzed": 397,
-    "unresolved": 24,
+    "discovered": 472,
+    "analyzed": 417,
+    "unresolved": 21,
     "unknown": 3,
     "unclaimed": 31,
     "skipped_by_config": 0
@@ -547,6 +547,35 @@
       "unresolved": []
     },
     {
+      "path": "app/config_loader_tenant_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "app/config_service_defaults_test.go",
       "adapter": "go",
       "status": "analyzed",
@@ -693,35 +722,6 @@
     },
     {
       "path": "app/extensions.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "app/inventory_pipeline_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -1027,6 +1027,35 @@
       "reason": "no adapter claims '.sum'"
     },
     {
+      "path": "app/totp_startup_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "cmd/alerts/main.go",
       "adapter": "go",
       "status": "analyzed",
@@ -1230,6 +1259,35 @@
       "unresolved": []
     },
     {
+      "path": "core/monitor/action_authz_gaps_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "core/monitor/action_registry.go",
       "adapter": "go",
       "status": "analyzed",
@@ -1259,65 +1317,36 @@
       "unresolved": []
     },
     {
-      "path": "core/monitor/agent_build.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/agent_build_test.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
       "path": "core/monitor/agent_events.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/agent_events_ip_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -1520,6 +1549,93 @@
       "unresolved": []
     },
     {
+      "path": "core/monitor/agent_report_files_prefix_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/agent_report_proxy_retired_key_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/agent_report_retention_months_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "core/monitor/agent_report_tenant_auth_test.go",
       "adapter": "go",
       "status": "analyzed",
@@ -1550,35 +1666,6 @@
     },
     {
       "path": "core/monitor/agent_report_wire_test.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/agent_retention_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -1666,6 +1753,64 @@
     },
     {
       "path": "core/monitor/agent_tenant_boundary_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/agent_tenant_known.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/agent_tenant_known_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -1782,6 +1927,35 @@
     },
     {
       "path": "core/monitor/audit_anomaly.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/audit_csv_export_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -2042,6 +2216,64 @@
       "unresolved": []
     },
     {
+      "path": "core/monitor/calendar.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/calendar_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "core/monitor/card_refresh_collapse_test.go",
       "adapter": "go",
       "status": "analyzed",
@@ -2100,123 +2332,7 @@
       "unresolved": []
     },
     {
-      "path": "core/monitor/collector_availability.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/collector_availability_test.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
       "path": "core/monitor/cron_status.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/cve_check.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/cve_check_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -2393,6 +2509,64 @@
     },
     {
       "path": "core/monitor/export.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/export_agent_link_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/export_honeypot_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -2827,6 +3001,35 @@
       "unresolved": []
     },
     {
+      "path": "core/monitor/honeypot_heatmap_cell_day_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "core/monitor/identity.go",
       "adapter": "go",
       "status": "analyzed",
@@ -2972,180 +3175,6 @@
       "unresolved": []
     },
     {
-      "path": "core/monitor/inventory.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/inventory_authorization_test.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/inventory_events.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/inventory_events_test.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/inventory_jsonl_test.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/inventory_test.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
       "path": "core/monitor/ip_mgmt.go",
       "adapter": "go",
       "status": "analyzed",
@@ -3204,7 +3233,65 @@
       "unresolved": []
     },
     {
+      "path": "core/monitor/ip_mgmt_nc_whitelist_key_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "core/monitor/ip_mgmt_protect_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/ip_mgmt_wlm_pin_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -3436,6 +3523,35 @@
       "unresolved": []
     },
     {
+      "path": "core/monitor/login_history_longline_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "core/monitor/mgmt_card.go",
       "adapter": "go",
       "status": "analyzed",
@@ -3524,6 +3640,35 @@
     },
     {
       "path": "core/monitor/nc4xx.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "core/monitor/nc4xx_local_read_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -4575,6 +4720,35 @@
       "unresolved": []
     },
     {
+      "path": "core/monitor/totp_disable_action_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "core/monitor/types.go",
       "adapter": "go",
       "status": "analyzed",
@@ -4634,64 +4808,6 @@
     },
     {
       "path": "core/monitor/updates.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/updates_events.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/updates_events_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -4923,6 +5039,38 @@
       "unresolved": []
     },
     {
+      "path": "core/monitor/vendor_license_ledger_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "value",
+          "value": [
+            "license_ledger",
+            "tenants"
+          ]
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "core/monitor/vendor_license_offline_api.go",
       "adapter": "go",
       "status": "analyzed",
@@ -5098,122 +5246,6 @@
     },
     {
       "path": "core/monitor/views.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/wall_alerts.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/wall_settings.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/wall_view.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "core/monitor/wall_view_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -5631,93 +5663,6 @@
     },
     {
       "path": "internal/alerts/event_delivery_retry_test.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "internal/alerts/events.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "internal/alerts/events_missing_destination_test.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "internal/alerts/events_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -6297,7 +6242,65 @@
       "unresolved": []
     },
     {
+      "path": "internal/alerts/resource_rewrite_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "internal/audit/log.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/audit/log_ip_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -6359,21 +6362,42 @@
       "unresolved": [
         {
           "code": "dynamic_sql",
-          "detail": "assembled at run time: SELECT COUNT(*) FROM audit_log_aggregatedomitnix_placeholder"
-        },
-        {
-          "code": "dynamic_table_name",
-          "detail": "the table name is a run-time value: SELECT COUNT(*) FROM audit_log_aggregatedomitnix_placeholder"
+          "detail": "assembled at run time: SELECT COUNT(*) FROM audit_log_aggregated omitnix_placeholder"
         },
         {
           "code": "dynamic_sql",
           "detail": "assembled at run time: SELECT id, agent_id, tenant_id, ts, event_type, user, ip_address, resu..."
-        },
-        {
-          "code": "dynamic_table_name",
-          "detail": "the table name is a run-time value: SELECT id, agent_id, tenant_id, ts, event_type, user, ip_address, resu..."
         }
       ]
+    },
+    {
+      "path": "internal/auth/audit_csv_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
     },
     {
       "path": "internal/auth/challenge.go",
@@ -6637,6 +6661,64 @@
       "unresolved": []
     },
     {
+      "path": "internal/auth/lockout_bound_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/auth/lockout_cap_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "internal/auth/lockout_http_order_test.go",
       "adapter": "go",
       "status": "analyzed",
@@ -6695,6 +6777,35 @@
       "unresolved": []
     },
     {
+      "path": "internal/auth/lockout_users_full_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "internal/auth/login_log.go",
       "adapter": "go",
       "status": "analyzed",
@@ -6725,6 +6836,64 @@
     },
     {
       "path": "internal/auth/login_log_basedir_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/auth/login_tenant.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/auth/login_tenant_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -6898,64 +7067,6 @@
       "unresolved": []
     },
     {
-      "path": "internal/auth/proxy_sso.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
-      "path": "internal/auth/proxy_sso_test.go",
-      "adapter": "go",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "out_of_scope"
-        }
-      },
-      "unresolved": []
-    },
-    {
       "path": "internal/auth/roles.go",
       "adapter": "go",
       "status": "analyzed",
@@ -7044,6 +7155,35 @@
     },
     {
       "path": "internal/auth/store.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/auth/store_mutate_badrow_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -7305,6 +7445,93 @@
     },
     {
       "path": "internal/auth/trusted_proxy_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/auth/twofa_disable_race_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/auth/twofa_disable_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/auth/twofa_hardening_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -7681,6 +7908,35 @@
       "unresolved": []
     },
     {
+      "path": "internal/clientip/clientip.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "value",
+          "value": "Package clientip はリクエストの送り元 IP を、信頼するプロキシの判定を通して決める。"
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "internal/command/command.go",
       "adapter": "go",
       "status": "analyzed",
@@ -7942,6 +8198,64 @@
       "unresolved": []
     },
     {
+      "path": "internal/config/provider_cap_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/config/provider_lock_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "internal/config/strict_license_test.go",
       "adapter": "go",
       "status": "analyzed",
@@ -8001,6 +8315,93 @@
     },
     {
       "path": "internal/config/tenant_agents_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/config/vendor_db_path_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/csvsafe/csvsafe.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "value",
+          "value": "Package csvsafe は、CSV の書き出しで共通に使う数式インジェクション対策と BOM を持つ。"
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/csvsafe/csvsafe_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -9015,6 +9416,35 @@
       "unresolved": []
     },
     {
+      "path": "internal/routing/sanitize_next_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "internal/routing/tenants.go",
       "adapter": "go",
       "status": "analyzed",
@@ -9393,6 +9823,35 @@
     },
     {
       "path": "internal/scheduler/daemon/extract_inode_other.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/scheduler/daemon/extract_offset_test.go",
       "adapter": "go",
       "status": "analyzed",
       "fields": {
@@ -9911,6 +10370,35 @@
       "unresolved": []
     },
     {
+      "path": "internal/scheduler/ondemand/backup_maintenance_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "internal/scheduler/ondemand/defaults_basedir_test.go",
       "adapter": "go",
       "status": "analyzed",
@@ -10353,6 +10841,42 @@
       "unresolved": []
     },
     {
+      "path": "internal/vendorsvc/store/ledger_offline_issue_test.go",
+      "adapter": "go",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "none_observed",
+          "value": null
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "value",
+          "value": [
+            "license_ledger",
+            "sqlite_master"
+          ]
+        },
+        "writes": {
+          "state": "value",
+          "value": [
+            "license_ledger",
+            "schema_version",
+            "tenants"
+          ]
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "internal/vendorsvc/store/migrate.go",
       "adapter": "go",
       "status": "analyzed",
@@ -10416,6 +10940,40 @@
             "tenants",
             "user_tenants",
             "users"
+          ]
+        },
+        "screen_to_api": {
+          "state": "out_of_scope"
+        }
+      },
+      "unresolved": []
+    },
+    {
+      "path": "internal/vendorsvc/store/migrations/002_ledger_offline_issue.sql",
+      "adapter": "sql",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "out_of_scope"
+        },
+        "authentication": {
+          "state": "out_of_scope"
+        },
+        "authorization": {
+          "state": "out_of_scope"
+        },
+        "reads": {
+          "state": "value",
+          "value": [
+            "license_ledger"
+          ]
+        },
+        "writes": {
+          "state": "value",
+          "value": [
+            "license_ledger",
+            "license_ledger_new",
+            "tenants"
           ]
         },
         "screen_to_api": {
@@ -10556,7 +11114,7 @@
     {
       "path": "internal/vendorsvc/store/sqlite_reports.go",
       "adapter": "go",
-      "status": "unresolved",
+      "status": "analyzed",
       "fields": {
         "summary": {
           "state": "none_observed",
@@ -10586,12 +11144,7 @@
           "state": "out_of_scope"
         }
       },
-      "unresolved": [
-        {
-          "code": "sql_unreadable",
-          "detail": "sqlglot could not read: SELECT id,tenant_id,agent_id,received_at,reported_at,json_object(?,jso..."
-        }
-      ]
+      "unresolved": []
     },
     {
       "path": "internal/vendorsvc/store/sqlite_sessions.go",
@@ -10954,6 +11507,36 @@
       "unresolved": []
     },
     {
+      "path": "scripts/secrets-scan.test.mjs",
+      "adapter": "tsjs",
+      "status": "analyzed",
+      "fields": {
+        "summary": {
+          "state": "value",
+          "value": "secrets-scan.mjs の --staged と監視語リストの場所の扱いのテスト（合成データだけ）。"
+        },
+        "authentication": {
+          "state": "not_configured"
+        },
+        "authorization": {
+          "state": "not_configured"
+        },
+        "reads": {
+          "state": "none_observed",
+          "value": []
+        },
+        "writes": {
+          "state": "none_observed",
+          "value": []
+        },
+        "screen_to_api": {
+          "state": "none_observed",
+          "value": []
+        }
+      },
+      "unresolved": []
+    },
+    {
       "path": "static_nolist.go",
       "adapter": "go",
       "status": "analyzed",
@@ -11070,24 +11653,27 @@
       "unresolved": []
     },
     {
-      "path": "web/static/css/shared.css",
-      "adapter": "css",
+      "path": "web/js_attr_escape_test.go",
+      "adapter": "go",
       "status": "analyzed",
       "fields": {
         "summary": {
-          "state": "out_of_scope"
+          "state": "none_observed",
+          "value": null
         },
         "authentication": {
-          "state": "out_of_scope"
+          "state": "not_configured"
         },
         "authorization": {
-          "state": "out_of_scope"
+          "state": "not_configured"
         },
         "reads": {
-          "state": "out_of_scope"
+          "state": "none_observed",
+          "value": []
         },
         "writes": {
-          "state": "out_of_scope"
+          "state": "none_observed",
+          "value": []
         },
         "screen_to_api": {
           "state": "out_of_scope"
@@ -11096,7 +11682,7 @@
       "unresolved": []
     },
     {
-      "path": "web/static/css/wall.css",
+      "path": "web/static/css/shared.css",
       "adapter": "css",
       "status": "analyzed",
       "fields": {
@@ -12266,41 +12852,6 @@
       ]
     },
     {
-      "path": "web/static/js/cards/vendor_cve_check.js",
-      "adapter": "tsjs",
-      "status": "unresolved",
-      "fields": {
-        "summary": {
-          "state": "value",
-          "value": "heartdesk カード: CVE で当たる台を調べる (vendor-cve-check)"
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "none_observed",
-          "value": []
-        }
-      },
-      "unresolved": [
-        {
-          "code": "dynamic_endpoint",
-          "detail": "the address of this request is a run-time value: url"
-        }
-      ]
-    },
-    {
       "path": "web/static/js/cards/vendor_dashboard.js",
       "adapter": "tsjs",
       "status": "analyzed",
@@ -12752,45 +13303,6 @@
       "unresolved": []
     },
     {
-      "path": "web/static/js/wall.js",
-      "adapter": "tsjs",
-      "status": "unresolved",
-      "fields": {
-        "summary": {
-          "state": "none_observed",
-          "value": null
-        },
-        "authentication": {
-          "state": "not_configured"
-        },
-        "authorization": {
-          "state": "not_configured"
-        },
-        "reads": {
-          "state": "none_observed",
-          "value": []
-        },
-        "writes": {
-          "state": "none_observed",
-          "value": []
-        },
-        "screen_to_api": {
-          "state": "none_observed",
-          "value": []
-        }
-      },
-      "unresolved": [
-        {
-          "code": "dynamic_endpoint",
-          "detail": "the address of this request is a run-time value: apiURL(api, params)"
-        },
-        {
-          "code": "dynamic_endpoint",
-          "detail": "the address of this request is a run-time value: apiURL(api)"
-        }
-      ]
-    },
-    {
       "path": "web/templates/admin_audit_log.html",
       "adapter": "html",
       "status": "unknown",
@@ -12993,36 +13505,6 @@
           "detail": "the form action is not a literal address: {{.Path}}"
         }
       ]
-    },
-    {
-      "path": "web/templates/wall.html",
-      "adapter": "html",
-      "status": "analyzed",
-      "fields": {
-        "summary": {
-          "state": "value",
-          "value": "{{.PageTitle}}"
-        },
-        "authentication": {
-          "state": "out_of_scope"
-        },
-        "authorization": {
-          "state": "out_of_scope"
-        },
-        "reads": {
-          "state": "out_of_scope"
-        },
-        "writes": {
-          "state": "out_of_scope"
-        },
-        "screen_to_api": {
-          "state": "value",
-          "value": [
-            "{{.StaticBase}}/js/wall.js?v={{.AssetVersion}}"
-          ]
-        }
-      },
-      "unresolved": []
     }
   ],
   "tables": [
@@ -13035,9 +13517,7 @@
         "internal/vendorsvc/store/sqlite_reports.go"
       ],
       "in_schema_snapshot": false,
-      "unresolved_in": [
-        "internal/vendorsvc/store/sqlite_reports.go"
-      ]
+      "unresolved_in": []
     },
     {
       "name": "agent_reports_hourly",
@@ -13048,9 +13528,7 @@
         "internal/vendorsvc/store/sqlite_reports.go"
       ],
       "in_schema_snapshot": false,
-      "unresolved_in": [
-        "internal/vendorsvc/store/sqlite_reports.go"
-      ]
+      "unresolved_in": []
     },
     {
       "name": "agent_reports_raw",
@@ -13063,9 +13541,7 @@
         "internal/vendorsvc/store/sqlite_reports.go"
       ],
       "in_schema_snapshot": false,
-      "unresolved_in": [
-        "internal/vendorsvc/store/sqlite_reports.go"
-      ]
+      "unresolved_in": []
     },
     {
       "name": "agents",
@@ -13109,14 +13585,28 @@
     {
       "name": "license_ledger",
       "read_by": [
+        "core/monitor/vendor_license_ledger_test.go",
         "internal/vendorsvc/store/ledger_migrate.go",
+        "internal/vendorsvc/store/ledger_offline_issue_test.go",
+        "internal/vendorsvc/store/migrations/002_ledger_offline_issue.sql",
         "internal/vendorsvc/store/sqlite_ledger.go"
       ],
       "written_by": [
         "internal/scheduler/daemon/purge_archived_tenants.go",
         "internal/vendorsvc/store/ledger_migrate.go",
+        "internal/vendorsvc/store/ledger_offline_issue_test.go",
         "internal/vendorsvc/store/migrations/001_initial.sql",
+        "internal/vendorsvc/store/migrations/002_ledger_offline_issue.sql",
         "internal/vendorsvc/store/sqlite_ledger.go"
+      ],
+      "in_schema_snapshot": false,
+      "unresolved_in": []
+    },
+    {
+      "name": "license_ledger_new",
+      "read_by": [],
+      "written_by": [
+        "internal/vendorsvc/store/migrations/002_ledger_offline_issue.sql"
       ],
       "in_schema_snapshot": false,
       "unresolved_in": []
@@ -13128,6 +13618,7 @@
         "internal/vendorsvc/store/migrate.go"
       ],
       "written_by": [
+        "internal/vendorsvc/store/ledger_offline_issue_test.go",
         "internal/vendorsvc/store/migrate.go"
       ],
       "in_schema_snapshot": false,
@@ -13148,6 +13639,15 @@
       "unresolved_in": []
     },
     {
+      "name": "sqlite_master",
+      "read_by": [
+        "internal/vendorsvc/store/ledger_offline_issue_test.go"
+      ],
+      "written_by": [],
+      "in_schema_snapshot": false,
+      "unresolved_in": []
+    },
+    {
       "name": "tables",
       "read_by": [
         "core/monitor/disk.go"
@@ -13159,13 +13659,16 @@
     {
       "name": "tenants",
       "read_by": [
+        "core/monitor/vendor_license_ledger_test.go",
         "internal/scheduler/daemon/purge_archived_tenants_test.go",
         "internal/vendorsvc/store/sqlite_tenants.go"
       ],
       "written_by": [
         "internal/scheduler/daemon/purge_archived_tenants.go",
         "internal/vendorsvc/store/ledger_migrate.go",
+        "internal/vendorsvc/store/ledger_offline_issue_test.go",
         "internal/vendorsvc/store/migrations/001_initial.sql",
+        "internal/vendorsvc/store/migrations/002_ledger_offline_issue.sql",
         "internal/vendorsvc/store/sqlite_ledger.go",
         "internal/vendorsvc/store/sqlite_tenants.go"
       ],
@@ -13204,11 +13707,9 @@
   "table_gaps": {
     "files": [
       "internal/auditdb/auditdb.go",
-      "internal/scheduler/daemon/purge_old_reports.go",
-      "internal/vendorsvc/store/sqlite_reports.go"
+      "internal/scheduler/daemon/purge_old_reports.go"
     ],
-    "unresolved_count": 7,
-    "unknown_count": 0,
-    "note": "7 statements in 3 files could not be read, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names."
+    "unresolved_count": 4,
+    "note": "4 statements in 2 files could not be read, so the table list may be incomplete: a table mentioned only there is missing from it entirely, and a table that is listed may be touched in more places than it names."
   }
 }

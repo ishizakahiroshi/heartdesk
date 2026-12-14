@@ -105,6 +105,22 @@ func GetAgentMemoAll() map[string]string {
 	return globalMemoStore.GetAll()
 }
 
+// agentMemoForRequest は要求のセッションのテナント境界の中にある agent のメモだけを返す。
+// セッションが無いときは空の map を返す。
+func agentMemoForRequest(r *http.Request) map[string]string {
+	out := map[string]string{}
+	sess, ok := auth.DefaultSessionManager().SessionFromRequest(r)
+	if !ok {
+		return out
+	}
+	for agentID, memo := range GetAgentMemoAll() {
+		if checkAgentTenantBoundary(sess.Role, sess.TenantID, agentID) {
+			out[agentID] = memo
+		}
+	}
+	return out
+}
+
 // APIAgentMemo は POST /api/monitor/agent-memo のパブリックハンドラー。
 func (h *Handler) APIAgentMemo(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {

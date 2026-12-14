@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -20,9 +21,13 @@ import (
 )
 
 const (
-	extractSourceLog      = "/var/www/nextcloud/data/nextcloud.log"
+	extractSourceLog = "/var/www/nextcloud/data/nextcloud.log"
+	extractAccessLog = "/var/log/nginx/access.log"
+)
+
+// 1 回に読む行数の上限（テストで小さくする）。
+var (
 	extractMaxLinesPerRun = 200000
-	extractAccessLog      = "/var/log/nginx/access.log"
 	extractNC4xxMaxLines  = 200000
 )
 
@@ -121,16 +126,26 @@ func extractNextcloudEventsAt(ctx context.Context, cfg *config.SchedulerConfig, 
 		}
 	}()
 
-	scanner := bufio.NewScanner(fh)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-
-	for scanner.Scan() && processed < extractMaxLinesPerRun {
+	// offset は「処理し終えた行の終わり」だけ進める。bufio.Scanner の先読み位置
+	// （fh.Seek の現在位置）を保存すると、上限で抜けた回に先読み分の行が抜けるため使わない。
+	reader := bufio.NewReaderSize(fh, 64*1024)
+	for processed < extractMaxLinesPerRun {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		raw, n, complete, tooLong, _ := extractReadLine(reader)
+		if !complete {
+			// ファイルの終わり、または書きかけの最後の行。次の回に読み直す。
+			break
+		}
+		offset += n
 		processed++
+		if tooLong {
+			jsonErrors++
+			continue
+		}
 
-		line := strings.TrimSpace(scanner.Text())
+		line := strings.TrimSpace(string(raw))
 		if line == "" {
 			continue
 		}
@@ -178,7 +193,7 @@ func extractNextcloudEventsAt(ctx context.Context, cfg *config.SchedulerConfig, 
 		}
 	}
 
-	newOffset, _ := fh.Seek(0, io.SeekCurrent)
+	newOffset := offset
 
 	nc4xxCount := 0
 	nc4xxInode := state.NC4xxInode
@@ -200,19 +215,26 @@ func extractNextcloudEventsAt(ctx context.Context, cfg *config.SchedulerConfig, 
 				fhA.Seek(offsetA, io.SeekStart)
 			}
 
-			scannerA := bufio.NewScanner(fhA)
-			scannerA.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+			readerA := bufio.NewReaderSize(fhA, 64*1024)
 			processedA := 0
 			reNginx := regexp.MustCompile(`^(\S+) \S+ \S+ \[([^\]]+)\] "([A-Z]+) (\S+) [^"]*" (\d{3}) \d+ "[^"]*" "([^"]*)"$`)
 
-			for scannerA.Scan() && processedA < extractNC4xxMaxLines {
+			for processedA < extractNC4xxMaxLines {
 				if ctx.Err() != nil {
 					fhA.Close()
 					return ctx.Err()
 				}
+				rawA, nA, completeA, tooLongA, _ := extractReadLine(readerA)
+				if !completeA {
+					break
+				}
+				offsetA += nA
 				processedA++
+				if tooLongA {
+					continue
+				}
 
-				lineA := strings.TrimRight(scannerA.Text(), "\n")
+				lineA := string(rawA)
 				if lineA == "" {
 					continue
 				}
@@ -248,9 +270,8 @@ func extractNextcloudEventsAt(ctx context.Context, cfg *config.SchedulerConfig, 
 				nc4xxCount++
 			}
 
-			newOffsetA, _ := fhA.Seek(0, io.SeekCurrent)
 			nc4xxInode = inodeA
-			state.NC4xxOffset = extractMax(0, newOffsetA)
+			state.NC4xxOffset = extractMax(0, offsetA)
 			fhA.Close()
 		}
 	}
@@ -272,6 +293,38 @@ func extractNextcloudEventsAt(ctx context.Context, cfg *config.SchedulerConfig, 
 	extractWriteHeartbeat(filepath.Join(baseDir, "extract_last.csv"), processed, loginCount, contextCount, securityCount, lockoutCount, lexiconIgnored, jsonErrors, nc4xxCount)
 
 	return nil
+}
+
+// extractMaxLineBytes は 1 行の上限（以前の bufio.Scanner の上限と同じ 1MiB）。
+// 超えた行は中身を捨てて、その行の終わりまで進む。
+const extractMaxLineBytes = 1024 * 1024
+
+// extractReadLine は改行で終わる 1 行を読む。返す行は末尾の改行（と CR）を除いたもの。
+// n はこの行で消費したバイト数（改行を含む）。complete が false のときは、ファイルの終わりか
+// 書きかけの行で、呼び出し側は n を offset に足さずに読むのをやめる。tooLong は上限を超えた行。
+func extractReadLine(br *bufio.Reader) (line []byte, n int64, complete, tooLong bool, err error) {
+	for {
+		frag, e := br.ReadSlice('\n')
+		n += int64(len(frag))
+		if !tooLong {
+			if len(line)+len(frag) > extractMaxLineBytes+2 {
+				tooLong = true
+				line = nil
+			} else {
+				line = append(line, frag...)
+			}
+		}
+		switch e {
+		case nil:
+			line = bytes.TrimSuffix(line, []byte("\n"))
+			line = bytes.TrimSuffix(line, []byte("\r"))
+			return line, n, true, tooLong, nil
+		case bufio.ErrBufferFull:
+			continue
+		default:
+			return nil, n, false, tooLong, e
+		}
+	}
 }
 
 func extractDetectLoginResult(message string) string {

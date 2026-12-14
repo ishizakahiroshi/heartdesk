@@ -210,6 +210,8 @@ func GetIPMgmt(agentID ...string) IPMgmtData {
 		d.IPs[i].UpdatedAtDisplay = heartdesk.FormatRawDatetime(d.IPs[i].UpdatedAt)
 		// 削除・名称変更・種別変更が拒否される行かを画面へ伝える（判定は isAdminProtected と同じ）。
 		d.IPs[i].AdminProtected = matchAdminProtected(protectedNames, d.IPs[i].Name)
+		// 種別が空の行はサーバー側で WLM として扱うので、画面にも WLM と伝える（削除・種別変更で PIN を求めさせる）。
+		d.IPs[i].Type = normalizeIPType(d.IPs[i].Type)
 		switch d.IPs[i].Type {
 		case "wlm":
 			d.TotalWLM++
@@ -231,8 +233,7 @@ func GetIPMgmt(agentID ...string) IPMgmtData {
 	// 各IPに NC状態・直近アクセスを付与
 	for i := range d.IPs {
 		ip := d.IPs[i].IP
-		cidr := ip + "/32"
-		d.IPs[i].NCRegistered = slotMap[cidr]
+		d.IPs[i].NCRegistered = slotMap[ncWhitelistKey(ip)]
 		d.IPs[i].LastAccess = lastAccessMap[ip]
 	}
 
@@ -268,7 +269,7 @@ func GetIPMgmt(agentID ...string) IPMgmtData {
 }
 
 // fetchNCBruteforceSlotMap は Nextcloud の bruteforce ホワイトリスト登録 CIDR を返す
-// キー: "1.2.3.4/32" → 値: true（登録済み）
+// キー: ncWhitelistKey でそろえた CIDR（"1.2.3.4/32"・"2001:db8::1/128" など）→ 値: true（登録済み）
 func fetchNCBruteforceSlotMap() map[string]bool {
 	raw := heartdesk.RunArgs(30*time.Second, "php", "/var/www/nextcloud/occ", "config:list", "bruteForce", "--private")
 	if raw == "" {
@@ -285,7 +286,7 @@ func fetchNCBruteforceSlotMap() map[string]bool {
 	result := make(map[string]bool)
 	for k, v := range outer.Apps.BruteForce {
 		if ncWhitelistSlotRe.MatchString(k) {
-			result[strings.TrimSpace(v)] = true
+			result[ncWhitelistKey(v)] = true
 		}
 	}
 	return result
@@ -385,7 +386,16 @@ func AddIP(ip, name, ipType, user string) error {
 	return syncIPManage(false)
 }
 
-// GetIPType は managed_ips 台帳から指定 IP の type を返す。見つからない場合は空文字を返す
+// normalizeIPType は台帳の種別を返す。種別が空の行（旧形式から移した行・手で書いた行）は
+// fail2ban の同期や件数の上限と同じく WLM として扱う。
+func normalizeIPType(t string) string {
+	if t == "" {
+		return "wlm"
+	}
+	return t
+}
+
+// GetIPType は managed_ips 台帳から指定 IP の type を返す（種別が空の行は wlm）。見つからない場合は空文字を返す
 func GetIPType(ip string) string {
 	data, err := loadManagedIPs()
 	if err != nil {
@@ -393,14 +403,21 @@ func GetIPType(ip string) string {
 	}
 	for _, e := range data {
 		if e.IP == ip {
-			return e.Type
+			return normalizeIPType(e.Type)
 		}
 	}
 	return ""
 }
 
-// RemoveIP は SSH 許可 IP リストから IP を削除する
+// RemoveIP は SSH 許可 IP リストから IP を削除する（PIN は確かめない）
 func RemoveIP(ip string) error {
+	return removeManagedIP(ip, "", nil)
+}
+
+// removeManagedIP は台帳のロックの中で対象の行を確かめてから削除する。
+// onlyType が空でなければ、その種別の行だけを消す（ほかの種別なら拒否）。
+// requirePIN が nil でなければ、WLM（種別が空を含む）の行を消す前に呼び、エラーならそのまま返す。
+func removeManagedIP(ip, onlyType string, requirePIN func() error) error {
 	if !isValidIP(ip) {
 		return fmt.Errorf("不正な IP: %s", ip)
 	}
@@ -411,9 +428,20 @@ func RemoveIP(ip string) error {
 	if err != nil {
 		return fmt.Errorf("削除失敗: %v", err)
 	}
+	hasWLM := false
 	for _, e := range data {
-		if e.IP == ip && isAdminProtected(e.Name) {
+		if e.IP != ip {
+			continue
+		}
+		if isAdminProtected(e.Name) {
 			return fmt.Errorf("削除失敗: この管理者は削除できません")
+		}
+		t := normalizeIPType(e.Type)
+		if onlyType != "" && t != onlyType {
+			return fmt.Errorf("削除失敗: %s 以外の種別はこの操作では削除できません", strings.ToUpper(onlyType))
+		}
+		if t == "wlm" {
+			hasWLM = true
 		}
 	}
 	newData := make([]SSHAllowedIP, 0, len(data))
@@ -427,6 +455,11 @@ func RemoveIP(ip string) error {
 	}
 	if len(newData) == 0 {
 		return fmt.Errorf("削除失敗: 最後の1件は削除できません")
+	}
+	if hasWLM && requirePIN != nil {
+		if err := requirePIN(); err != nil {
+			return err
+		}
 	}
 	if err := writeManagedIPs(newData); err != nil {
 		return fmt.Errorf("削除失敗: %v", err)
@@ -471,8 +504,15 @@ func RenameIP(ip, name, user string) error {
 	return nil
 }
 
-// ChangeTypeIP は SSH 許可 IP の種別を変更する
+// ChangeTypeIP は SSH 許可 IP の種別を変更する（PIN は確かめない）
 func ChangeTypeIP(ip, ipType, user string) error {
+	return changeManagedIPType(ip, ipType, user, nil)
+}
+
+// changeManagedIPType は台帳のロックの中で旧種別を確かめてから種別を変える。
+// requirePIN が nil でなければ、旧種別（空は wlm）か新種別が wlm のときに書き込む前に呼び、
+// エラーならそのまま返す。
+func changeManagedIPType(ip, ipType, user string, requirePIN func() error) error {
 	if !isValidIP(ip) {
 		return fmt.Errorf("不正な IP: %s", ip)
 	}
@@ -515,6 +555,11 @@ func ChangeTypeIP(ip, ipType, user string) error {
 		if count >= limits[ipType] {
 			return fmt.Errorf("種別変更失敗: %s は最大%d件まで登録可能です", strings.ToUpper(ipType), limits[ipType])
 		}
+		if requirePIN != nil && (oldType == "wlm" || ipType == "wlm") {
+			if err := requirePIN(); err != nil {
+				return err
+			}
+		}
 		data[i].Type = ipType
 		data[i].UpdatedAt = time.Now().In(heartdesk.JST()).Format("2006-01-02 15:04:05")
 		if user != "" {
@@ -536,6 +581,9 @@ func ChangeTypeIP(ip, ipType, user string) error {
 
 // syncFail2banIgnoreIPFn は syncIPManage が呼ぶ fail2ban 同期。テストで差し替える。
 var syncFail2banIgnoreIPFn = syncFail2banIgnoreIP
+
+// syncNCBruteforceWhitelistFn は syncIPManage が呼ぶ Nextcloud の許可リストの同期。テストで差し替える。
+var syncNCBruteforceWhitelistFn = syncNCBruteforceWhitelist
 
 // managedIPsLedgerExists は管理 IP の台帳（TOML または旧 JSON）が存在するかを返す。
 // 存在確認で NotExist 以外のエラーになったときは「ある」として扱う（従来どおり同期する側に倒す）。
@@ -665,7 +713,7 @@ func syncIPManage(skipNC bool) error {
 
 	// --- Nextcloud bruteforce whitelist ---
 	if !skipNC {
-		syncNCBruteforceWhitelist(data)
+		syncNCBruteforceWhitelistFn(data)
 	}
 
 	return nil
@@ -736,27 +784,63 @@ func syncNCBruteforceWhitelist(data []SSHAllowedIP) {
 		return
 	}
 
-	registered := map[string]int{} // "x.x.x.x/32" -> slot number
+	registered := map[int]string{} // slot number -> 登録値
 	for k, v := range outer.Apps.BruteForce {
 		if m := ncWhitelistSlotNumRe.FindStringSubmatch(k); m != nil {
 			n, _ := strconv.Atoi(m[1])
-			registered[strings.TrimSpace(v)] = n
+			registered[n] = v
 		}
 	}
 
-	// managed_ips 側の IP
-	managedIPs := map[string]string{} // "x.x.x.x/32" -> name
-	for _, e := range data {
-		managedIPs[e.IP+"/32"] = e.Name
+	adds, deletes := planNCWhitelistSync(registered, data)
+	for _, a := range adds {
+		slot := strconv.Itoa(a.slot)
+		occRun(10*time.Second, "config:app:set", "bruteForce", "whitelist_"+slot, "--value", a.cidr)
+		if a.name != "" {
+			occRun(10*time.Second, "config:app:set", "bruteForce", "whitelist_"+slot+"_comment", "--value", a.name)
+		}
+	}
+	for _, n := range deletes {
+		s := strconv.Itoa(n)
+		occRun(10*time.Second, "config:app:delete", "bruteForce", "whitelist_"+s)
+		occRun(10*time.Second, "config:app:delete", "bruteForce", "whitelist_"+s+"_comment")
+	}
+}
+
+type ncWhitelistAdd struct {
+	slot int
+	cidr string
+	name string
+}
+
+// planNCWhitelistSync は Nextcloud に登録済みのスロット（番号 → 値）と managed_ips 台帳を比べ、
+// 足すもの（空き番号・CIDR・名前）と消すスロット番号を返す。両側とも ncWhitelistKey で
+// 同じ形にそろえて比べる（IPv6 や CIDR の正しい登録を「台帳に無い」と見て消さない）。
+func planNCWhitelistSync(registered map[int]string, data []SSHAllowedIP) ([]ncWhitelistAdd, []int) {
+	regByKey := map[string][]int{}
+	usedSlots := map[int]bool{}
+	for slot, v := range registered {
+		usedSlots[slot] = true
+		k := ncWhitelistKey(v)
+		regByKey[k] = append(regByKey[k], slot)
 	}
 
-	// 追加
-	usedSlots := map[int]bool{}
-	for _, slot := range registered {
-		usedSlots[slot] = true
+	managed := map[string]string{} // 正規化した CIDR -> name
+	var order []string
+	for _, e := range data {
+		k := ncWhitelistKey(e.IP)
+		if k == "" {
+			continue
+		}
+		if _, ok := managed[k]; !ok {
+			order = append(order, k)
+		}
+		managed[k] = e.Name
 	}
-	for cidr, name := range managedIPs {
-		if _, exists := registered[cidr]; exists {
+
+	var adds []ncWhitelistAdd
+	for _, k := range order {
+		if len(regByKey[k]) > 0 {
 			continue
 		}
 		n := 1
@@ -764,22 +848,44 @@ func syncNCBruteforceWhitelist(data []SSHAllowedIP) {
 			n++
 		}
 		usedSlots[n] = true
-		slot := strconv.Itoa(n)
-		occRun(10*time.Second, "config:app:set", "bruteForce", "whitelist_"+slot, "--value", cidr)
-		if name != "" {
-			occRun(10*time.Second, "config:app:set", "bruteForce", "whitelist_"+slot+"_comment", "--value", name)
-		}
+		adds = append(adds, ncWhitelistAdd{slot: n, cidr: k, name: managed[k]})
 	}
 
-	// 削除
-	for cidr, slot := range registered {
-		if _, exists := managedIPs[cidr]; exists {
+	var deletes []int
+	for k, slots := range regByKey {
+		if _, ok := managed[k]; ok {
 			continue
 		}
-		s := strconv.Itoa(slot)
-		occRun(10*time.Second, "config:app:delete", "bruteForce", "whitelist_"+s)
-		occRun(10*time.Second, "config:app:delete", "bruteForce", "whitelist_"+s+"_comment")
+		deletes = append(deletes, slots...)
 	}
+	sort.Ints(deletes)
+	return adds, deletes
+}
+
+// ncWhitelistKey は IP / CIDR を Nextcloud bruteforce 許可の CIDR の形にそろえる。
+// CIDR はそのまま（IP の表記だけ正規化）、IPv4 は /32、IPv6 は /128 を付ける。
+// 解釈できない値は前後の空白を除いた元の文字列を返す（比較のキーとしてだけ使う）。
+func ncWhitelistKey(entry string) string {
+	s := strings.TrimSpace(entry)
+	if s == "" {
+		return ""
+	}
+	if strings.Contains(s, "/") {
+		ip, ipnet, err := net.ParseCIDR(s)
+		if err != nil {
+			return s
+		}
+		ones, _ := ipnet.Mask.Size()
+		return ip.String() + "/" + strconv.Itoa(ones)
+	}
+	ip := net.ParseIP(s)
+	if ip == nil {
+		return s
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String() + "/32"
+	}
+	return ip.String() + "/128"
 }
 
 // ---- IP 横断検索（search_ip API）----

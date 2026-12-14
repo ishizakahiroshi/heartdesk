@@ -122,7 +122,7 @@ func TestActionPermissionAliasesPreservePolicyAcrossDispatch(t *testing.T) {
 		req := httptest.NewRequest("GET", "http://example.com/monitor/?agent=alpha-vps-example", nil)
 		s := auth.Session{Role: "vendor_staff", TenantID: "alpha", ActionPermissions: map[string]bool{"example_restart": true}}
 		for _, key := range []string{"restart_heartdesk", "example_restart"} {
-			if got := isMonitorActionAllowed(req, s, key); got != allowed {
+			if got := isMonitorActionAllowed(req, s, key, cfg); got != allowed {
 				t.Fatal("agent override did not use canonical policy key")
 			}
 		}

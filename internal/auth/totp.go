@@ -118,6 +118,10 @@ type TOTPManager struct {
 	mu    sync.RWMutex
 	users map[string]totpEntry
 	path  string
+	// loadErr は totp.toml が在るのに読めなかった・解釈できなかったときの理由。
+	// nil 以外のあいだは、誰の 2FA も外さず（IsEnabled は true・Verify は false）、
+	// ファイルへの書き戻しもしない（読めなかった利用者の秘密鍵を消さないため）。
+	loadErr error
 }
 
 var (
@@ -152,18 +156,44 @@ type totpPersistFile struct {
 	Users []totpPersistRow `toml:"users"`
 }
 
+// readTOTPFile は totp.toml を読む。ファイルが無いのは正常（空の状態）として nil を返す。
+// それ以外の読み込み・解釈の失敗はエラーにする。
+func readTOTPFile(path string) (totpPersistFile, error) {
+	var f totpPersistFile
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return f, nil
+		}
+		return f, fmt.Errorf("read %s: %w", path, err)
+	}
+	if err := toml.Unmarshal(raw, &f); err != nil {
+		return totpPersistFile{}, fmt.Errorf("decode %s: %w", path, err)
+	}
+	return f, nil
+}
+
+// ValidateTOTPFile は起動時に totp.toml が読めるかを確かめる。ファイルが無いのは正常。
+// 在るのに読めない・壊れているときはエラーを返す（起動を止めるため）。
+func ValidateTOTPFile() error {
+	// Path は場所が決まっていないと log.Fatal するので、起動時の確認では PathOrDefault を使う
+	// （場所が決まっていれば同じ値になる）。
+	if _, err := readTOTPFile(heartdesk.PathOrDefault("config/totp.toml")); err != nil {
+		return fmt.Errorf("totp.toml を読めません（2FA の設定を守るため起動を止めます）: %w", err)
+	}
+	return nil
+}
+
 // loadLocked は永続化ファイルから状態を読み込む（mu 保持下で呼ぶ）。
+// 未作成は正常。読めない・壊れているときは loadErr に残し、以後は 2FA を外さず書き戻さない。
 func (m *TOTPManager) loadLocked() {
 	if m.path == "" {
 		return
 	}
-	raw, err := os.ReadFile(m.path)
+	f, err := readTOTPFile(m.path)
 	if err != nil {
-		return // 未作成は正常
-	}
-	var f totpPersistFile
-	if err := toml.Unmarshal(raw, &f); err != nil {
-		log.Printf("auth: totp persist decode error: %v", err)
+		m.loadErr = err
+		log.Printf("auth: totp persist load error (2FA fails closed and totp.toml is not rewritten): %v", err)
 		return
 	}
 	for _, r := range f.Users {
@@ -182,6 +212,11 @@ func (m *TOTPManager) loadLocked() {
 // saveLocked は状態を 0600 でアトミックに永続化する（mu 保持下で呼ぶ）。
 func (m *TOTPManager) saveLocked() {
 	if m.path == "" {
+		return
+	}
+	if m.loadErr != nil {
+		// 読めなかった中身を、メモリ上の（欠けた）状態で上書きしない。
+		log.Printf("auth: totp persist skipped because totp.toml could not be loaded: %v", m.loadErr)
 		return
 	}
 	f := totpPersistFile{}
@@ -242,16 +277,44 @@ func (m *TOTPManager) SetSecret(username, secret string, enable bool) {
 		return
 	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.loadErr != nil {
+		return
+	}
+	m.setSecretLocked(key, secret, enable)
+}
+
+func (m *TOTPManager) setSecretLocked(key, secret string, enable bool) {
 	// 秘密鍵を再設定する場合はリプレイ防止カウンタをリセットする。
 	m.users[key] = totpEntry{
 		Secret:  strings.TrimSpace(strings.ToUpper(secret)),
 		Enabled: enable,
 	}
 	m.saveLocked()
-	m.mu.Unlock()
+}
+
+// SetSecretIfNotEnabled は、2FA がまだ有効でない利用者にだけ、有効化前の新しい秘密鍵を置く。
+// 2FA が有効なとき（と totp.toml を読めなかったとき）は何もせず false を返す。
+// 有効な 2FA を「秘密鍵の生成」で黙って外さないため。
+func (m *TOTPManager) SetSecretIfNotEnabled(username, secret string) bool {
+	key := strings.TrimSpace(strings.ToLower(username))
+	if key == "" || strings.TrimSpace(secret) == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.loadErr != nil {
+		return false
+	}
+	if entry, ok := m.users[key]; ok && entry.Enabled {
+		return false
+	}
+	m.setSecretLocked(key, secret, false)
+	return true
 }
 
 // Get はユーザーの TOTP 設定を返す。
+// totp.toml を読めなかったときは、秘密鍵は返さず「有効」として返す（2FA を外さない側へ倒す）。
 func (m *TOTPManager) Get(username string) (secret string, enabled bool, ok bool) {
 	key := strings.TrimSpace(strings.ToLower(username))
 	if key == "" {
@@ -259,7 +322,11 @@ func (m *TOTPManager) Get(username string) (secret string, enabled bool, ok bool
 	}
 	m.mu.RLock()
 	entry, exists := m.users[key]
+	broken := m.loadErr != nil
 	m.mu.RUnlock()
+	if broken {
+		return "", true, true
+	}
 	if !exists {
 		return "", false, false
 	}
@@ -282,6 +349,9 @@ func (m *TOTPManager) Verify(username, code string, now time.Time) bool {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.loadErr != nil {
+		return false
+	}
 	entry, ok := m.users[key]
 	if !ok || !entry.Enabled {
 		return false
@@ -314,6 +384,9 @@ func (m *TOTPManager) EnableAfterVerify(username, code string, now time.Time) bo
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.loadErr != nil {
+		return false
+	}
 	entry, ok := m.users[key]
 	if !ok || strings.TrimSpace(entry.Secret) == "" {
 		return false
@@ -339,13 +412,45 @@ func (m *TOTPManager) Disable(username string) {
 		return
 	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.loadErr != nil {
+		return
+	}
 	entry, ok := m.users[key]
 	if ok {
 		entry.Enabled = false
 		m.users[key] = entry
 		m.saveLocked()
 	}
-	m.mu.Unlock()
+}
+
+// DisableAfterVerify は、有効な 2FA を、いまの TOTP コードが合ったときだけ無効にする。
+// 照合と無効化を同じロックの中で行い、使ったカウンタを LastCounter へ記録する
+// （ログインに使ったコードの使い回しや、同じコードでの二重の操作を断る）。
+// 2FA が有効でないとき・totp.toml を読めなかったときは何もせず false を返す。
+func (m *TOTPManager) DisableAfterVerify(username, code string, now time.Time) bool {
+	key := strings.TrimSpace(strings.ToLower(username))
+	if key == "" {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.loadErr != nil {
+		return false
+	}
+	entry, ok := m.users[key]
+	if !ok || !entry.Enabled {
+		return false
+	}
+	counter, valid := verifyTOTPCounter(entry.Secret, code, now, 1)
+	if !valid || counter <= entry.LastCounter {
+		return false
+	}
+	entry.LastCounter = counter
+	entry.Enabled = false
+	m.users[key] = entry
+	m.saveLocked()
+	return true
 }
 
 // Reset はユーザーの2FA情報を削除する。
@@ -355,7 +460,10 @@ func (m *TOTPManager) Reset(username string) {
 		return
 	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.loadErr != nil {
+		return
+	}
 	delete(m.users, key)
 	m.saveLocked()
-	m.mu.Unlock()
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/ishizakahiroshi/heartdesk/core/monitor"
 	"github.com/ishizakahiroshi/heartdesk/internal"
+	"github.com/ishizakahiroshi/heartdesk/internal/config"
 	"github.com/ishizakahiroshi/heartdesk/internal/vendorsvc"
 	"github.com/ishizakahiroshi/heartdesk/internal/vendorsvc/store"
 	"log"
@@ -31,10 +32,15 @@ func (r *Runtime) initializeState() error {
 		r.ownedAuditDB = true
 	}
 
-	// Keep existing report history on JSONL. Tenant is intentionally not
-	// injected, so monitor.currentAgentReportStores selects the JSONL path.
-	// The vendor database remains available for its existing ledger functions.
-	reportDBPath := filepath.Join(r.opts.DataDir, "vendor", "vendor.db")
+	// Agent レポート保持の正本 = SQLite。
+	// vendorsvc.OpenDB で集約 DB を開き store.Stores を構築して
+	// monitor.SetAgentReportStores に注入する。これにより AgentReportHandler は
+	// SQLite（agent_reports_raw / agents）へ書き込む。注入されない場合のみ JSONL に
+	// フォールバックする（読み取り互換・移行用）。DB を開けない場合は致命的にせず
+	// JSONL フォールバックのまま起動を継続する（検証フェーズの可用性優先）。
+	// 場所は scheduler の purge と同じ config.VendorReportDBPath で決める
+	// （app.New が HEARTDESK_DATA_DIR = DataDir を設定済みなので DataDir/vendor/vendor.db）。
+	reportDBPath := config.VendorReportDBPath()
 	if db, err := vendorsvc.OpenDB(reportDBPath); err != nil {
 		log.Printf("WARN: agent report SQLite open failed (path=%s): %v — JSONL フォールバックで起動します", reportDBPath, err)
 	} else {

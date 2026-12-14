@@ -33,7 +33,8 @@ func GetGeoIPCache() GeoIPCacheResponse {
 	empty := GeoIPCacheResponse{IPs: []GeoIPCacheIP{}}
 
 	cacheFile := geoCacheFilePath()
-	if b, err2 := os.ReadFile(cacheFile); err2 != nil || len(b) == 0 {
+	b, err := os.ReadFile(cacheFile)
+	if err != nil || len(b) == 0 {
 		return empty
 	}
 
@@ -44,15 +45,9 @@ func GetGeoIPCache() GeoIPCacheResponse {
 	fileSize := info.Size()
 	mtime := info.ModTime().Unix()
 
-	b, err := os.ReadFile(cacheFile)
-	if err != nil {
-		return empty
-	}
-	raw := string(b)
-
 	// JSON パース
 	var data map[string]interface{}
-	if err := json.Unmarshal([]byte(raw), &data); err != nil {
+	if err := json.Unmarshal(b, &data); err != nil {
 		return empty
 	}
 

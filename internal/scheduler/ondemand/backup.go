@@ -38,6 +38,22 @@ func defaultBackupLogPath() string {
 	return heartdesk.PathOrDefault("data/logs/mariadb-backup.log")
 }
 
+// maintenanceOffTimeout は、バックアップ後にメンテナンスモードを解除するコマンドの上限時間。
+const maintenanceOffTimeout = 2 * time.Minute
+
+// runMaintenanceCmd は occ maintenance:mode を呼ぶ実体（テストで差し替える）。
+var runMaintenanceCmd = runToLog
+
+// maintenanceOff は Nextcloud のメンテナンスモードを解除する。
+// 画面からの実行では ctx が要求の ctx なので、接続が切れると取り消される。解除まで
+// 取り消されると Nextcloud がメンテナンス画面のまま残るため、取り消しを引き継がない
+// ctx に上限時間を付けて呼ぶ。
+func maintenanceOff(ctx context.Context, logw io.Writer) error {
+	offCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), maintenanceOffTimeout)
+	defer cancel()
+	return runMaintenanceCmd(offCtx, logw, "sudo", "-n", "-u", "www-data", defaultOCCPHP, defaultOCCPath, "maintenance:mode", "--off")
+}
+
 // BackupMariaDB は backup_mariadb.sh 相当の処理を Go で実行する。
 func BackupMariaDB(ctx context.Context, cfg *config.SchedulerConfig) error {
 	now := time.Now()
@@ -99,7 +115,7 @@ func BackupMariaDB(ctx context.Context, cfg *config.SchedulerConfig) error {
 	defer func() {
 		if maintenanceOn {
 			logLine("", "Nextcloud メンテナンスモードを解除します...")
-			if err := runToLog(ctx, logf, "sudo", "-n", "-u", "www-data", defaultOCCPHP, defaultOCCPath, "maintenance:mode", "--off"); err != nil {
+			if err := maintenanceOff(ctx, logf); err != nil {
 				logLine("ERROR", "Nextcloud メンテナンスモード OFF に失敗しました: "+err.Error())
 			} else {
 				logLine("", "Nextcloud メンテナンスモード OFF 完了")

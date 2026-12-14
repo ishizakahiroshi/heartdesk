@@ -144,8 +144,16 @@ func (s *UserStore) GetUser(username string) (User, bool) {
 	return u, ok
 }
 
-// AddUser は新規ユーザーを追加する。
+// AddUser は新規ユーザーを追加する（所属テナントなし）。
+// tenants.toml を使う構成では、テナントの利用者（tenant_admin / tenant_user）は作れない（AddUserWithTenant を使う）。
 func (s *UserStore) AddUser(username, name, role, password string) error {
+	return s.AddUserWithTenant(username, name, role, password, "")
+}
+
+// AddUserWithTenant は所属テナント（users.toml の tenant_id）付きで新規ユーザーを追加する。
+// tenants.toml を使う構成では、起動時の検証（ValidateAll）と同じ規則でロールと所属テナントの組み合わせを確かめ、
+// 合わなければ何も書かずに断る（次の起動を止める users.toml を作らない）。
+func (s *UserStore) AddUserWithTenant(username, name, role, password, tenantID string) error {
 	key := strings.TrimSpace(strings.ToLower(username))
 	if key == "" || strings.TrimSpace(password) == "" {
 		return errInvalidCredential
@@ -153,6 +161,13 @@ func (s *UserStore) AddUser(username, name, role, password string) error {
 	role = NormalizeRole(role)
 	if role == "" {
 		return errInvalidUserRole
+	}
+	tenant, err := normalizeUserTenantID(tenantID)
+	if err != nil {
+		return err
+	}
+	if err := CheckUserTenantForRole(role, tenant); err != nil {
+		return err
 	}
 	if strings.TrimSpace(name) == "" {
 		name = key
@@ -172,7 +187,34 @@ func (s *UserStore) AddUser(username, name, role, password string) error {
 			Name:         strings.TrimSpace(name),
 			PasswordHash: hash,
 			Role:         role,
+			TenantID:     tenant,
 		}
+		return nil
+	})
+}
+
+// UpdateUserTenant はユーザーの所属テナント（users.toml の tenant_id）を更新する。空にすると外す。
+// tenants.toml を使う構成では、変えたあとのロールと所属テナントを起動時の検証（ValidateAll）と同じ規則で確かめ、
+// 合わなければ何も書かずに断る（テナントの利用者から tenant_id を外す・tenants.toml に無いテナントにする、など）。
+func (s *UserStore) UpdateUserTenant(username, tenantID string) error {
+	key := strings.TrimSpace(strings.ToLower(username))
+	if key == "" {
+		return errUserNotFound
+	}
+	tenant, err := normalizeUserTenantID(tenantID)
+	if err != nil {
+		return err
+	}
+	return s.mutate(func(users map[string]User) error {
+		u, ok := users[key]
+		if !ok {
+			return errUserNotFound
+		}
+		if err := CheckUserTenantForRole(u.Role, tenant); err != nil {
+			return err
+		}
+		u.TenantID = tenant
+		users[key] = u
 		return nil
 	})
 }
@@ -232,6 +274,8 @@ func (s *UserStore) ResetAccessScreens(username string) error {
 }
 
 // UpdateUserRole はユーザーロールを更新する。
+// tenants.toml を使う構成では、変えたあとのロールと所属テナントを起動時の検証（ValidateAll）と同じ規則で確かめ、
+// 合わなければ何も書かずに断る。tenant_id の無い利用者をテナントのロールにするときは、先に UpdateUserTenant で所属を入れる。
 func (s *UserStore) UpdateUserRole(username, role string) error {
 	key := strings.TrimSpace(strings.ToLower(username))
 	role = NormalizeRole(role)
@@ -248,6 +292,9 @@ func (s *UserStore) UpdateUserRole(username, role string) error {
 		}
 		if u.Role == string(RoleVendorStaff) && role != string(RoleVendorStaff) && countRole(users, string(RoleVendorStaff)) <= 1 {
 			return errLastAdmin
+		}
+		if err := CheckUserTenantForRole(role, u.TenantID); err != nil {
+			return err
 		}
 		u.Role = role
 		users[key] = u
@@ -306,6 +353,7 @@ type rawUser struct {
 	Role          string   `toml:"role"`
 	Disabled      bool     `toml:"disabled,omitempty"`
 	AccessScreens []string `toml:"access_screens,omitempty"`
+	TenantID      string   `toml:"tenant_id,omitempty"`
 
 	// 旧フィールド検出用（値は使わない）
 	AccessOKRoles interface{} `toml:"access_ok_roles,omitempty"`
@@ -384,6 +432,11 @@ func validateAndConvertRaw(raw rawUser) (User, error) {
 		}
 	}
 
+	tenantID, err := normalizeUserTenantID(raw.TenantID)
+	if err != nil {
+		return User{}, fmt.Errorf("users.toml: ユーザー %q の %w", key, err)
+	}
+
 	id := raw.ID
 	if id == "" {
 		id = key
@@ -401,6 +454,7 @@ func validateAndConvertRaw(raw rawUser) (User, error) {
 		Role:          role,
 		Disabled:      raw.Disabled,
 		AccessScreens: sanitizeScreens(raw.AccessScreens),
+		TenantID:      tenantID,
 	}, nil
 }
 
@@ -427,15 +481,20 @@ func (s *UserStore) ValidateAll() error {
 	if err != nil {
 		return fmt.Errorf("users.toml: TOML 解析失敗: %w", err)
 	}
+	users := make([]User, 0, len(rows))
 	for _, row := range rows {
 		if strings.TrimSpace(row.Username) == "" {
 			continue
 		}
-		if _, err := validateAndConvertRaw(row); err != nil {
+		u, err := validateAndConvertRaw(row)
+		if err != nil {
 			return err
 		}
+		users = append(users, u)
 	}
-	return nil
+	// tenants.toml を使う構成では、テナントの利用者に所属テナント（tenant_id）が要る。
+	// ログインのテナントを宛先の Host ではなく、この登録で決めるため。
+	return validateUserTenants(users, loginTenants())
 }
 
 func (s *UserStore) loadUsers() map[string]User {
@@ -507,9 +566,16 @@ func (s *UserStore) mutate(fn func(map[string]User) error) error {
 	return nil
 }
 
+// loadUsersNoLock は mutate が書き戻す元を読む。書き戻しは users.toml 全体を置き換えるので、
+// 1 行でも検証に失敗したとき・存在しない以外の理由で読めないときはエラーを返し、
+// 書き込みを止める（手で足した行・直した行を消したり古い内容へ戻したりしない）。
+// ホットパスからの mutate でも fatal は禁止（エラーを返すだけ）。
 func (s *UserStore) loadUsersNoLock() (map[string]User, error) {
 	raw, err := os.ReadFile(s.path)
 	if err != nil {
+		if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("users.toml を読めないため更新を中止しました: %w", err)
+		}
 		if len(s.users) > 0 {
 			return cloneUsers(s.users), nil
 		}
@@ -527,13 +593,8 @@ func (s *UserStore) loadUsersNoLock() (map[string]User, error) {
 		}
 		u, err := validateAndConvertRaw(row)
 		if err != nil {
-			// ホットパスからの mutate でも fatal は禁止。
-			// 既存キャッシュにあれば温存し、無ければ単にスキップ。
-			log.Printf("auth: users.toml の行をスキップ user=%q err=%v", key, err)
-			if cached, ok := s.users[key]; ok {
-				out[key] = cached
-			}
-			continue
+			log.Printf("auth: users.toml に検証できない行があるため更新を中止 user=%q err=%v", key, err)
+			return nil, err
 		}
 		out[key] = u
 	}
@@ -549,6 +610,7 @@ func (s *UserStore) saveUsersNoLock(users map[string]User) error {
 		Role          string   `toml:"role"`
 		Disabled      bool     `toml:"disabled,omitempty"`
 		AccessScreens []string `toml:"access_screens,omitempty"`
+		TenantID      string   `toml:"tenant_id,omitempty"`
 	}
 	rows := make([]persistedUser, 0, len(users))
 	for _, u := range users {
@@ -560,6 +622,7 @@ func (s *UserStore) saveUsersNoLock(users map[string]User) error {
 			Role:          u.Role,
 			Disabled:      u.Disabled,
 			AccessScreens: sanitizeScreens(u.AccessScreens),
+			TenantID:      u.TenantID,
 		})
 	}
 	sort.Slice(rows, func(i, j int) bool {

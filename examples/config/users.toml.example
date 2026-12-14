@@ -16,3 +16,6 @@ role = "vendor_staff"
 # Screens this user may open: "monitor" and/or "vendor". If this key is omitted or empty,
 # the user cannot open any screen, so always set it.
 access_screens = ["monitor", "vendor"]
+# tenant_id: the tenant the user belongs to. With tenants.toml in use, tenant_admin and
+# tenant_user need one listed in tenants.toml (vendor_staff does not), for example:
+# tenant_id = "default"

@@ -30,13 +30,13 @@ func TestOpenDB(t *testing.T) {
 		t.Errorf("journal_mode = %q, want %q", journalMode, "wal")
 	}
 
-	// 3. schema_version テーブルに version=1 が存在すること
+	// 3. schema_version テーブルの最大が最新のマイグレーション（002_ledger_offline_issue.sql）であること
 	var version int
 	if err := db.QueryRow("SELECT MAX(version) FROM schema_version").Scan(&version); err != nil {
 		t.Fatalf("SELECT schema_version: %v", err)
 	}
-	if version != 1 {
-		t.Errorf("schema_version MAX = %d, want 1", version)
+	if version != 2 {
+		t.Errorf("schema_version MAX = %d, want 2", version)
 	}
 
 	// 4. DB ファイルが実際に存在すること
@@ -56,8 +56,8 @@ func TestOpenDB(t *testing.T) {
 	if err := db2.QueryRow("SELECT MAX(version) FROM schema_version").Scan(&version2); err != nil {
 		t.Fatalf("SELECT schema_version (2nd): %v", err)
 	}
-	if version2 != 1 {
-		t.Errorf("schema_version MAX (2nd) = %d, want 1 (should not increase on re-run)", version2)
+	if version2 != 2 {
+		t.Errorf("schema_version MAX (2nd) = %d, want 2 (should not increase on re-run)", version2)
 	}
 }
 

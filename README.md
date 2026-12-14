@@ -101,6 +101,7 @@ Each `[[users]]` entry has `id`, `username`, `name`, `password_hash`, `role` and
 
 - `role` is one of `vendor_staff`, `tenant_admin`, `tenant_user`.
 - `access_screens` is a list of `monitor` and/or `vendor`. If it is omitted or empty, the user cannot open any screen.
+- `tenant_id` is the tenant the user belongs to (`a-z`, `0-9` and `_`). When `tenants.toml` is in use, every `tenant_admin` and `tenant_user` needs one that is listed in `tenants.toml`, or start-up stops. The session tenant then comes from this field, not from the host name of the login request, and a login sent to another tenant's host is refused. Without `tenants.toml` it is optional and login works as before.
 - `password_hash` is the string `bcrypt$` followed by a bcrypt hash, so a stored value looks like `bcrypt$$2a$12$...`. A bare `$2a$...` hash without the `bcrypt$` prefix is refused. The repository has no command that makes this hash, so use a small program outside the repository. In an empty scratch directory, save this as `main.go`, run `go mod init hashgen && go get golang.org/x/crypto@v0.51.0 && go mod tidy` (the pin keeps it on the same `x/crypto` version as heartdesk; the latest one needs a newer Go), then `go run . '<your password>'`:
 
   ```go
@@ -199,7 +200,14 @@ Monitor, authentication, report receiver and scheduler used by the standard CLIs
 Pass an absolute `Options.BaseDir`, explicit `ConfigDir` / `DataDir` when needed,
 and either `Config`, `ConfigLoader`, or configuration files loaded with
 `app.LoadConfig(configDir, tenantID)`. `ConfigLoader` serves the shared tenant
-configuration cache as well as startup. A supplied `Config` and `Environment` map
+configuration cache as well as startup. The agent report, license verify and
+heartbeat endpoints reject unknown tenants before any configuration is loaded or
+cached. A tenant is known when it is the default or running tenant, is listed in
+the routing configuration, has a `tenants/<id>` directory, appears as an agent_id
+prefix in the default configuration, or `Options.TenantExists` returns true for
+it. A successful `ConfigLoader` call does not make a tenant known, so an embedding
+application that serves tenants only through `ConfigLoader` must also set
+`TenantExists`. A supplied `Config` and `Environment` map
 are copied; hook implementations and returned configuration must remain immutable.
 
 An embedding application may set `Config.NCFileAccessDefaultServiceAccounts` to
