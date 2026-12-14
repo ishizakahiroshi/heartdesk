@@ -293,6 +293,9 @@ func (h *Handler) actionSaveAlertRules(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]interface{}{"ok": ok, "errors": errs})
 }
 
+// maxAlertRecipients は通知先として受け付ける件数の上限。
+const maxAlertRecipients = 100
+
 func (h *Handler) actionSaveAlertRecipients(w http.ResponseWriter, r *http.Request) {
 	if err := parseActionForm(r); err != nil {
 		writeActionError(w, "リクエスト解析失敗", http.StatusBadRequest)
@@ -314,6 +317,10 @@ func (h *Handler) actionSaveAlertRecipients(w http.ResponseWriter, r *http.Reque
 		if idx > maxIdx {
 			maxIdx = idx
 		}
+	}
+	if maxIdx >= maxAlertRecipients {
+		writeActionError(w, "通知先が多すぎます", http.StatusBadRequest)
+		return
 	}
 	recipients := make([]AlertRecipient, maxIdx+1)
 	for key, vals := range r.Form {

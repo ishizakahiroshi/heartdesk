@@ -87,3 +87,21 @@ func TestParseActionForm_AfterEarlierParseForm(t *testing.T) {
 		t.Errorf("threshold = %q, want %q", got, "92")
 	}
 }
+
+// TestActionSaveAlertRecipients_RejectsTooMany は通知先の件数が上限を超える
+// 入力を、保存処理へ進まずに 400 で拒否することを見る。
+func TestActionSaveAlertRecipients_RejectsTooMany(t *testing.T) {
+	for _, idx := range []string{"100", "1000000"} {
+		body := "recipients%5B" + idx + "%5D%5Bname%5D=Ops" +
+			"&recipients%5B" + idx + "%5D%5Bemail%5D=ops%40example.com"
+		req := httptest.NewRequest(http.MethodPost, "/?api=save_alert_recipients", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+
+		(&Handler{}).actionSaveAlertRecipients(rec, req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("idx=%s: status = %d, want %d", idx, rec.Code, http.StatusBadRequest)
+		}
+	}
+}
