@@ -183,6 +183,14 @@ web/                 HTML templates and static files (CSS, JS), embedded into th
 
 Settings are read from TOML files in the directory given by `HEARTDESK_CONFIG_DIR`, plus a few environment variables. `app.env.example` lists sample environment variables; see the note at the top of that file about which ones the current code reads. The tenant is chosen with `HEARTDESK_TENANT_ID` (default tenant ID: `default`). For a minimal working setup, see "Build" and "Run (minimal setup)" above.
 
+The wall view can also show a sibling-activity section fed by an external
+aggregator: drop a `sibling_metrics.json` file into
+`$HEARTDESK_DATA_DIR/json/` (next to `wall_settings.json`). The format is
+shown in `examples/sibling_metrics.json.example`; a `null` field means the
+source could not determine the value and is displayed as "—". A missing or
+invalid file simply hides the section, and data older than two hours is
+marked stale.
+
 ## Embedding the application
 
 The standalone manual alert evaluator is also available as the public `alertscli`

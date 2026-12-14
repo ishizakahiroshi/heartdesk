@@ -46,6 +46,14 @@
       <div class="wall-empty">読み込み中...</div>
     </section>
 
+    <section id="wall-siblings-card" class="wall-tl-card" aria-label="兄弟の活動" hidden>
+      <div class="wall-tl-head">
+        <h2>兄弟</h2>
+        <span class="wall-tl-hint" id="wall-siblings-meta"></span>
+      </div>
+      <div id="wall-siblings" class="wall-siblings"></div>
+    </section>
+
     <section id="wall-timeline-card" class="wall-tl-card" aria-label="今日の出来事">
       <div class="wall-tl-head">
         <h2>今日の出来事（0時 → 今）</h2>
@@ -66,7 +74,9 @@
     <div id="wall-detail-status-bar" class="wall-detail-status-bar"></div>
     <div class="wall-detail-grid">
       <div class="wall-panel">
-        <h3>24 時間のグラフ</h3>
+        <h3>メトリクス</h3>
+        <div id="wall-detail-metrics" class="wall-metrics-grid"></div>
+        <h3 class="wall-panel-sub">24 時間のグラフ</h3>
         <div id="wall-detail-chart" class="wall-detail-chart"></div>
         <div class="wall-legend">
           <span><b class="lg-sudo">━</b> CPU</span>

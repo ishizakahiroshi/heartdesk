@@ -1620,6 +1620,22 @@ type systemCollectorResult struct {
 		CPUCores      int    `json:"cpu_cores"`
 		RAMTotalKB    int64  `json:"ram_total_kb"`
 	} `json:"host"`
+	// Thermal and Battery are optional sections newer agents may send.
+	// Pointers keep "absent" (old agent / no sensor) distinct from zero.
+	Thermal *struct {
+		CPUPackageTempC *float64 `json:"cpu_package_temp_c"`
+		Zones           []struct {
+			Type  string  `json:"type"`
+			TempC float64 `json:"temp_c"`
+		} `json:"zones"`
+	} `json:"thermal"`
+	Battery *struct {
+		Present         bool     `json:"present"`
+		Status          string   `json:"status"`
+		CapacityPercent *float64 `json:"capacity_percent"`
+		CycleCount      *int64   `json:"cycle_count"`
+		HealthPercent   *float64 `json:"health_percent"`
+	} `json:"battery"`
 }
 
 type rentalCPUCollectorResult struct {

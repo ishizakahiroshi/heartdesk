@@ -30,10 +30,14 @@
     alertBanners: document.getElementById('wall-alert-banners'),
     overviewView: document.getElementById('wall-overview-view'),
     servers: document.getElementById('wall-servers'),
+    siblingsCard: document.getElementById('wall-siblings-card'),
+    siblings: document.getElementById('wall-siblings'),
+    siblingsMeta: document.getElementById('wall-siblings-meta'),
     timelineLanes: document.getElementById('wall-timeline-lanes'),
     detailView: document.getElementById('wall-detail-view'),
     detailStatusBar: document.getElementById('wall-detail-status-bar'),
     detailChart: document.getElementById('wall-detail-chart'),
+    detailMetrics: document.getElementById('wall-detail-metrics'),
     detailActive: document.getElementById('wall-detail-active'),
     detailEvents: document.getElementById('wall-detail-events'),
     detailRetention: document.getElementById('wall-detail-retention'),
@@ -178,6 +182,120 @@
     return '<svg class="wall-spark-svg" viewBox="0 0 100 24"><polyline fill="none" stroke="' + strokeColor + '" stroke-width="2" points="' + coords + '"/></svg>';
   }
 
+  function fmtKB(kb) {
+    if (kb == null) return '—';
+    const gib = kb / 1048576;
+    if (gib >= 10) return gib.toFixed(0) + ' GiB';
+    if (gib >= 1) return gib.toFixed(1) + ' GiB';
+    return Math.round(kb / 1024) + ' MiB';
+  }
+
+  function fmtBytes(bytes) {
+    if (bytes == null) return '—';
+    const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+    let v = Number(bytes);
+    let i = 0;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+    return (i === 0 ? String(Math.round(v)) : v.toFixed(1)) + ' ' + units[i];
+  }
+
+  function fmtUptime(sec) {
+    if (sec == null) return '—';
+    const d = Math.floor(sec / 86400);
+    const h = Math.floor((sec % 86400) / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    if (d > 0) return d + '日' + h + '時間';
+    if (h > 0) return h + '時間' + m + '分';
+    return m + '分';
+  }
+
+  function fmtRelative(iso) {
+    if (!iso) return '—';
+    const t = Date.parse(iso);
+    if (Number.isNaN(t)) return '—';
+    const sec = Math.max(0, Math.floor((Date.now() - t) / 1000));
+    if (sec < 60) return sec + '秒前';
+    if (sec < 3600) return Math.floor(sec / 60) + '分前';
+    if (sec < 86400) return Math.floor(sec / 3600) + '時間前';
+    return Math.floor(sec / 86400) + '日前';
+  }
+
+  function fmtCount(v) {
+    return v == null ? '—' : String(v);
+  }
+
+  // Sibling activity section. Hidden entirely when the API omits
+  // data.siblings (no sibling_metrics.json on the server side).
+  function renderSiblings(data) {
+    const sib = data.siblings;
+    if (!sib || !sib.siblings || sib.siblings.length === 0) {
+      el.siblingsCard.hidden = true;
+      el.siblings.innerHTML = '';
+      return;
+    }
+    el.siblingsCard.hidden = false;
+    const gen = sib.generated_at ? new Date(sib.generated_at) : null;
+    const genTxt = gen && !Number.isNaN(gen.getTime())
+      ? ('集計 ' + gen.toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }))
+      : '';
+    el.siblingsMeta.innerHTML = esc(genTxt) +
+      (sib.stale ? ' <span class="wall-sib-stale">古い情報（2時間以上前）</span>' : '');
+    el.siblings.innerHTML = sib.siblings.map((s) =>
+      '<div class="wall-sib-row' + (sib.stale ? ' is-stale' : '') + '">' +
+        '<span class="wall-sib-name">' + esc(s.name || s.id) + '</span>' +
+        '<span>最終活動 ' + esc(fmtRelative(s.last_activity_at)) + '</span>' +
+        '<span>今日 ' + esc(fmtCount(s.activity_today)) + ' / 7日 ' + esc(fmtCount(s.activity_7d)) + '</span>' +
+        '<span>進行中 ' + esc(fmtCount(s.in_progress)) + ' / 完了7日 ' + esc(fmtCount(s.done_7d)) + '</span>' +
+        (s.note ? '<span class="wall-muted">' + esc(s.note) + '</span>' : '') +
+      '</div>'
+    ).join('');
+  }
+
+  // Compact metrics grid for the detail panel. Rows appear only when the
+  // agent reported the value (metrics fields are absent, never fake zero).
+  function renderMetricsGrid(m) {
+    if (!m) return '<div class="wall-muted">メトリクスはまだありません。</div>';
+    const rows = [];
+    const row = (label, value) => rows.push(
+      '<div class="wall-metric"><small>' + esc(label) + '</small><b>' + esc(value) + '</b></div>');
+    if (m.load1 != null) {
+      row('負荷', m.load1.toFixed(2) + ' / ' + (m.load5 != null ? m.load5.toFixed(2) : '—') +
+        ' / ' + (m.load15 != null ? m.load15.toFixed(2) : '—'));
+    }
+    if (m.mem_used_kb != null) {
+      row('メモリ実数', fmtKB(m.mem_used_kb) + ' / ' + fmtKB(m.mem_total_kb) +
+        '（空き ' + fmtKB(m.mem_available_kb) + '）');
+    }
+    if (m.swap_percent != null) {
+      row('スワップ', Math.round(m.swap_percent) + '%（' + fmtKB(m.swap_used_kb) +
+        ' / ' + fmtKB(m.swap_total_kb) + '）');
+    }
+    if (m.disk_used_kb != null) {
+      row('ディスク実数', fmtKB(m.disk_used_kb) + ' / ' + fmtKB(m.disk_total_kb) +
+        '（空き ' + fmtKB(m.disk_available_kb) + '）');
+    }
+    if (m.uptime_seconds != null) row('稼働時間', fmtUptime(m.uptime_seconds));
+    if (m.network_rx_bytes != null) {
+      let net = '受信 ' + fmtBytes(m.network_rx_bytes) + ' / 送信 ' + fmtBytes(m.network_tx_bytes);
+      if (m.network_interfaces && m.network_interfaces.length > 1) {
+        net += '（' + m.network_interfaces.map((n) =>
+          n.interface + ' ↓' + fmtBytes(n.rx_bytes) + ' ↑' + fmtBytes(n.tx_bytes)).join(' · ') + '）';
+      }
+      row('ネットワーク累計', net);
+    }
+    if (m.cpu_package_temp_c != null) row('CPU温度', Math.round(m.cpu_package_temp_c) + '℃');
+    if (m.battery) {
+      const b = m.battery;
+      const parts = [];
+      if (b.capacity_percent != null) parts.push(Math.round(b.capacity_percent) + '%');
+      if (b.status) parts.push(b.status);
+      if (b.cycle_count != null) parts.push('サイクル ' + b.cycle_count);
+      if (b.health_percent != null) parts.push('劣化度 ' + Math.round(b.health_percent) + '%');
+      if (parts.length > 0) row('バッテリー', parts.join(' · '));
+    }
+    return rows.length > 0 ? rows.join('') : '<div class="wall-muted">メトリクスはまだありません。</div>';
+  }
+
   function renderOverview(data) {
     state.summary = data;
     state.lastSuccessTime = data.updated_time || '';
@@ -212,6 +330,8 @@
       el.alertBanners.hidden = true;
       el.alertBanners.innerHTML = '';
     }
+
+    renderSiblings(data);
 
     const servers = data.servers || [];
     if (servers.length === 0) {
@@ -407,6 +527,12 @@
       }
       if (s.sudo_today > 0) {
         icons.push('<span class="wall-ic">🛡 sudo 今日 ' + s.sudo_today + '</span>');
+      }
+      if (s.metrics && s.metrics.cpu_package_temp_c != null) {
+        icons.push('<span class="wall-ic">🌡 CPU ' + Math.round(s.metrics.cpu_package_temp_c) + '℃</span>');
+      }
+      if (s.metrics && s.metrics.battery && s.metrics.battery.capacity_percent != null) {
+        icons.push('<span class="wall-ic">🔋 ' + Math.round(s.metrics.battery.capacity_percent) + '%</span>');
       }
     }
 
@@ -630,6 +756,7 @@
       (s.mem_percent != null ? '<span>メモリ: ' + Math.round(s.mem_percent) + '%</span>' : '') +
       (s.disk_percent != null ? '<span>ディスク: ' + Math.round(s.disk_percent) + '%</span>' : '');
 
+    el.detailMetrics.innerHTML = renderMetricsGrid(s.metrics);
     el.detailChart.innerHTML = buildDetailChartSVG(data.cpu_24h || [], data.mem_24h || []);
     el.detailRetention.textContent = '保持 ' + (data.retention_days || 30) + ' 日';
 

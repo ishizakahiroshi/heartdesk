@@ -440,6 +440,37 @@ body.is-compact .wall-tl-lane { grid-template-columns: 78px 1fr; min-height: 28p
 .wall-panel-head { display: flex; justify-content: space-between; align-items: center; }
 .wall-detail-chart svg { width: 100%; height: 210px; display: block; background: var(--w-sub); border-radius: 10px; }
 
+/* Metrics grid (detail) */
+.wall-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 8px;
+}
+.wall-metric {
+  background: var(--w-sub);
+  border-radius: 9px;
+  padding: 6px 9px;
+}
+.wall-metric small { display: block; font-size: 11px; color: var(--w-muted); }
+.wall-metric b { font-size: 13.5px; color: #fff; font-variant-numeric: tabular-nums; word-break: break-word; }
+
+/* Sibling activity section (overview) */
+.wall-siblings { display: flex; flex-direction: column; gap: 6px; }
+.wall-sib-row {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  align-items: center;
+  background: var(--w-sub);
+  border-radius: 9px;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.wall-sib-row.is-stale { opacity: 0.65; }
+.wall-sib-name { font-weight: 800; color: #fff; min-width: 90px; }
+.wall-sib-stale { color: var(--w-warn); font-weight: 700; }
+
 .wall-rows { display: flex; flex-direction: column; gap: 6px; }
 .wall-rows-scroll { max-height: 460px; overflow-y: auto; padding-right: 2px; }
 .wall-row {

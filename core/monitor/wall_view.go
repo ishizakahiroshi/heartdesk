@@ -118,6 +118,7 @@ type WallServerSummary struct {
 	CPUPercent        *float64                 `json:"cpu_percent,omitempty"`
 	MemPercent        *float64                 `json:"mem_percent,omitempty"`
 	DiskPercent       *float64                 `json:"disk_percent,omitempty"`
+	Metrics           *WallServerMetrics       `json:"metrics,omitempty"`
 	CPUSpark          []float64                `json:"cpu_spark,omitempty"`
 	MemSpark          []float64                `json:"mem_spark,omitempty"`
 	ActiveSSHCount    int                      `json:"active_ssh_count"`
@@ -165,6 +166,9 @@ type WallSummaryResponse struct {
 	BannerEnabled bool                `json:"banner_enabled"`
 	Alerts        []WallAlertBanner   `json:"alerts"`
 	Servers       []WallServerSummary `json:"servers"`
+	// Siblings is present only when a valid sibling_metrics.json exists
+	// in the data directory (see wall_metrics.go).
+	Siblings *WallSiblingMetrics `json:"siblings,omitempty"`
 }
 
 // WallDetailResponse is returned by GET ?api=wall_detail&agent=<id>.
@@ -306,6 +310,7 @@ func (h *Handler) GetWallSummary(r *http.Request) WallSummaryResponse {
 		BannerEnabled: settings.BannerEnabled,
 		Alerts:        []WallAlertBanner{},
 		Servers:       make([]WallServerSummary, 0, len(items)),
+		Siblings:      loadSiblingMetrics(now),
 	}
 
 	for _, item := range items {
@@ -435,8 +440,10 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 
 	rec := loadLatestAgentRecord(item.AgentID)
 	var cpuPct, memPct, diskPct *float64
+	var metrics *WallServerMetrics
 	if rec != nil {
 		if sys, ok := decodeSystemCollectorResult(rec.Collectors["system"]); ok {
+			metrics = buildWallServerMetrics(sys)
 			c := round1(sys.CPU.UsagePercent)
 			m := round1(sys.Memory.UsagePercent)
 			cpuPct = &c
@@ -631,6 +638,7 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 		CPUPercent:        cpuPct,
 		MemPercent:        memPct,
 		DiskPercent:       diskPct,
+		Metrics:           metrics,
 		CPUSpark:          cpuSpark,
 		MemSpark:          memSpark,
 		ActiveSSHCount:    len(sessions),
