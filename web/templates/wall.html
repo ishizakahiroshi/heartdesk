@@ -69,8 +69,13 @@
     </section>
   </main>
 
-  <!-- Detail view: S-02 -->
-  <section id="wall-detail-view" class="wall-detail-view" hidden>
+  <!-- Detail view: S-02 (modal over the overview) -->
+  <section id="wall-detail-view" class="wall-detail-modal" hidden>
+    <div class="wall-detail-modal-box" role="dialog" aria-modal="true" aria-labelledby="wall-detail-title">
+      <div class="wall-detail-modal-head">
+        <h2 id="wall-detail-title" class="wall-detail-modal-title">読み込み中...</h2>
+        <button type="button" id="wall-detail-close" class="wall-btn wall-detail-close" aria-label="閉じる">✕ 閉じる</button>
+      </div>
     <div id="wall-detail-status-bar" class="wall-detail-status-bar"></div>
     <div class="wall-detail-grid">
       <div class="wall-panel">
@@ -92,6 +97,7 @@
         </div>
         <div id="wall-detail-events" class="wall-rows wall-rows-scroll"></div>
       </div>
+    </div>
     </div>
   </section>
 

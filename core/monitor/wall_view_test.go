@@ -267,6 +267,12 @@ func TestWallSummaryDetailAndTemplate(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "is-compact") || !strings.Contains(w.Body.String(), "wall.js") {
 		t.Errorf("unexpected wall HTML output")
 	}
+	// Server detail opens as a modal over the overview.
+	for _, want := range []string{"wall-detail-modal", `role="dialog"`, `aria-modal="true"`, "wall-detail-close"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("wall HTML missing modal markup %q", want)
+		}
+	}
 }
 
 func TestWallAIStateClassification(t *testing.T) {

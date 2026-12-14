@@ -8,6 +8,7 @@
   const state = {
     view: 'overview', // 'overview' | 'detail' | 'settings'
     detailAgentId: '',
+    detailOpener: null,
     layoutMode: body.dataset.compactDefault === '1' ? 'compact' : 'auto', // 'auto' | 'compact' | 'wide'
     density: 'wide', // 'narrow' | 'compact' | 'wide'
     lastSuccessTime: '',
@@ -35,6 +36,8 @@
     siblingsMeta: document.getElementById('wall-siblings-meta'),
     timelineLanes: document.getElementById('wall-timeline-lanes'),
     detailView: document.getElementById('wall-detail-view'),
+    detailTitle: document.getElementById('wall-detail-title'),
+    detailClose: document.getElementById('wall-detail-close'),
     detailStatusBar: document.getElementById('wall-detail-status-bar'),
     detailChart: document.getElementById('wall-detail-chart'),
     detailMetrics: document.getElementById('wall-detail-metrics'),
@@ -146,18 +149,28 @@
     return changed;
   }
 
-  function setView(nextView, agentId) {
+  function setView(nextView, agentId, opener) {
+    const wasDetail = state.view === 'detail';
     state.view = nextView;
     state.detailAgentId = agentId || '';
-    el.overviewView.hidden = nextView !== 'overview';
+    // Detail is a modal over the overview: the overview (incl. the sibling
+    // section) stays visible behind the backdrop.
+    el.overviewView.hidden = nextView === 'settings';
     el.detailView.hidden = nextView !== 'detail';
     el.settingsView.hidden = nextView !== 'settings';
-    el.backBtn.hidden = nextView === 'overview';
-    el.counts.hidden = nextView !== 'overview';
+    document.body.classList.toggle('wall-modal-open', nextView === 'detail');
+    el.backBtn.hidden = nextView !== 'settings';
+    el.counts.hidden = nextView === 'settings';
     if (nextView === 'overview') {
       el.title.textContent = 'サーバー監視';
       refreshOverview();
+      if (wasDetail && state.detailOpener && document.contains(state.detailOpener)) {
+        state.detailOpener.focus();
+      }
+      state.detailOpener = null;
     } else if (nextView === 'detail') {
+      if (opener) state.detailOpener = opener;
+      el.detailClose.focus();
       loadDetail(state.detailAgentId);
     } else if (nextView === 'settings') {
       el.title.textContent = '通知の設定';
@@ -734,21 +747,21 @@
 
   // S-02 Server Detail
   async function loadDetail(agentId) {
-    el.title.textContent = '読み込み中...';
+    el.detailTitle.textContent = '読み込み中...';
     el.detailActive.innerHTML = '<div class="wall-muted">読み込み中...</div>';
     el.detailEvents.innerHTML = '';
     try {
       const data = await apiGet('wall_detail', { agent: agentId });
       renderDetail(data);
     } catch (err) {
-      el.title.textContent = '読み込み失敗';
+      el.detailTitle.textContent = '読み込み失敗';
       el.detailActive.innerHTML = '<div class="wall-muted">' + esc(err.message) + '</div>';
     }
   }
 
   function renderDetail(data) {
     const s = data.server;
-    el.title.textContent = s.label + (s.subtitle ? ' ・ ' + s.subtitle : '');
+    el.detailTitle.textContent = s.label + (s.subtitle ? ' ・ ' + s.subtitle : '');
     el.detailStatusBar.innerHTML =
       '<span class="wall-pill p-' + esc(s.status) + '">' + statusSymbol(s.status) + ' ' + esc(s.status_reason) + '</span>' +
       '<span>最終連絡: ' + esc(s.last_seen_display) + '</span>' +
@@ -964,6 +977,13 @@
 
   // Event listeners
   el.backBtn.addEventListener('click', () => setView('overview'));
+  el.detailClose.addEventListener('click', () => setView('overview'));
+  el.detailView.addEventListener('click', (e) => {
+    if (e.target === el.detailView) setView('overview');
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.view === 'detail') setView('overview');
+  });
   el.settingsBtn.addEventListener('click', () => {
     if (state.view === 'settings') setView('overview');
     else setView('settings');
@@ -983,7 +1003,7 @@
   document.addEventListener('click', async (e) => {
     const openBtn = e.target.closest('[data-open-agent]');
     if (openBtn) {
-      setView('detail', openBtn.dataset.openAgent);
+      setView('detail', openBtn.dataset.openAgent, openBtn);
       return;
     }
     const dot = e.target.closest('.wall-tl-dot');
