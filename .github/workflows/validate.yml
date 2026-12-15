@@ -6,6 +6,9 @@ name: Validate
 
 on:
   pull_request:
+  push:
+    # 2026-12-15 から変更は main に直接積むので、main への push でも動かす
+    branches: ['main']
   workflow_dispatch:
 
 permissions:
@@ -14,7 +17,7 @@ permissions:
 jobs:
   go-check:
     name: Go (${{ matrix.os }})
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -36,7 +39,7 @@ jobs:
         run: go mod verify
 
   go-mod-tidy:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,7 +53,7 @@ jobs:
         run: git diff --exit-code -- go.mod go.sum
 
   govulncheck:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +65,7 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   claude-md:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
