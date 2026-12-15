@@ -7,6 +7,7 @@ name: gitleaks
 # pull_request では起動しない。PR の commit は branch への push の時点で同じ検査を通っている。
 # 2026-10-21: 手元で作る commit は手元の pre-commit の hook で検査する。GitHub では、外の AI（bot アカウント ishizakahiroshi-bot）が push したときと、手動のときだけ走らせる。
 # bot の作業 branch への push で走るので、PR の commit も見る。
+# 2026-12-15: main への push でも走らせる。main は管理者のアカウントが push するので、actor が bot にならない。
 
 on:
   push:
@@ -17,7 +18,7 @@ permissions:
 
 jobs:
   gitleaks:
-    if: github.event_name == 'workflow_dispatch' || github.actor == 'ishizakahiroshi-bot'
+    if: github.event_name == 'workflow_dispatch' || github.actor == 'ishizakahiroshi-bot' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (full history)
