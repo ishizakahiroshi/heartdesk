@@ -1,7 +1,7 @@
 package monitor
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -112,42 +112,103 @@ type resourcePoint struct {
 	disk float64
 }
 
-// readResourceLine skips oversized records without preventing later samples
-// from being read, and bounds memory used for a single report.
-func readResourceLine(r *bufio.Reader) ([]byte, bool, error) {
-	const maxRecord = 8 * 1024 * 1024
-	var line []byte
-	tooLarge := false
-	for {
-		part, err := r.ReadSlice('\n')
-		if !tooLarge {
-			if len(line)+len(part) > maxRecord {
-				line = nil
-				tooLarge = true
-			} else {
-				line = append(line, part...)
-			}
-		}
-		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
-		}
-		return line, tooLarge, err
-	}
+// maxReportLineBytes bounds memory used for a single agent report line.
+const maxReportLineBytes = 8 * 1024 * 1024
+
+// reportTailGrace is how far before the requested window tail scans keep
+// reading, so reports appended slightly out of order are not missed.
+const reportTailGrace = 15 * time.Minute
+
+// reportSystemRecord decodes only the collector used by resource views.
+// Agent reports can contain large unrelated collectors; copying all of them
+// for every history point creates avoidable memory pressure.
+type reportSystemRecord struct {
+	ReportedAt string `json:"reported_at"`
+	Collectors struct {
+		System json.RawMessage `json:"system"`
+	} `json:"collectors"`
 }
 
-// readResourcePoints は agent_reports JSONL から直近7日分のリソース履歴を返す
-func readResourcePoints(agentID string) ([]resourcePoint, bool) {
-	matches, err := agentReportFiles(agentReportDirPath(), agentID)
-	if err != nil || len(matches) == 0 {
-		return nil, err != nil
+// scanReportFileTail calls fn for each line of f, newest first, reading
+// backwards from EOF in chunks. fn returning false stops the scan. Lines
+// longer than maxReportLineBytes are reported as tooLarge with no content.
+// The final line need not end with a newline.
+func scanReportFileTail(f *os.File, chunkSize int64, fn func(line []byte, tooLarge bool) bool) error {
+	info, err := f.Stat()
+	if err != nil {
+		return err
 	}
+	pos := info.Size()
+	var carry []byte
+	carryTooLarge := false
+	for pos > 0 {
+		start := pos - chunkSize
+		if start < 0 {
+			start = 0
+		}
+		buf := make([]byte, pos-start)
+		if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		data := buf
+		if len(carry) > 0 {
+			data = append(buf, carry...)
+		}
+		lines := bytes.Split(data, []byte("\n"))
+		// lines[0] may be the tail of a line that starts in an earlier
+		// chunk; every later segment is a complete line. The last segment
+		// is the line whose tail was carried over from the previous chunk.
+		for i := len(lines) - 1; i >= 1; i-- {
+			line := lines[i]
+			tooLarge := len(line) > maxReportLineBytes || (i == len(lines)-1 && carryTooLarge)
+			if tooLarge {
+				line = nil
+			}
+			if !fn(line, tooLarge) {
+				return nil
+			}
+		}
+		if start == 0 {
+			line := lines[0]
+			tooLarge := len(line) > maxReportLineBytes || (len(lines) == 1 && carryTooLarge)
+			if tooLarge {
+				line = nil
+			}
+			fn(line, tooLarge)
+			return nil
+		}
+		carry = lines[0]
+		carryTooLarge = len(lines) == 1 && carryTooLarge
+		if len(carry) > maxReportLineBytes {
+			carry = nil
+			carryTooLarge = true
+		}
+		pos = start
+	}
+	return nil
+}
 
-	cutoff := time.Now().Add(-7 * 24 * time.Hour)
-	location := heartdesk.JST()
-	var points []resourcePoint
-	incomplete := false
-
+// scanAgentReportsTail calls fn for agent report lines newest-first across
+// monthly files, skipping files not modified since `from`. Reports are
+// appended on receipt, so callers stop (fn returns false) once lines are
+// older than their window instead of parsing whole monthly files, which
+// grow to hundreds of MB and are re-read on every wall refresh.
+// found reports whether any report file exists; incomplete reports
+// open/stat/read failures.
+func scanAgentReportsTail(agentID string, from time.Time, fn func(line []byte, tooLarge bool) bool) (found, incomplete bool) {
+	matches, err := agentReportFiles(agentReportDirPath(), agentID)
+	if err != nil {
+		return false, true
+	}
+	if len(matches) == 0 {
+		return false, false
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(matches)))
+	stopped := false
 	for _, fpath := range matches {
+		if stopped {
+			break
+		}
 		f, err := os.Open(fpath)
 		if err != nil {
 			incomplete = true
@@ -161,76 +222,93 @@ func readResourcePoints(agentID string) ([]resourcePoint, bool) {
 		}
 		// Reports are appended on receipt. A file not modified during the
 		// window cannot contain reports received in that window.
-		if info.ModTime().Before(cutoff) {
+		if info.ModTime().Before(from) {
 			_ = f.Close()
 			continue
 		}
-		reader := bufio.NewReaderSize(f, 256*1024)
-		for {
-			line, tooLarge, readErr := readResourceLine(reader)
-			if tooLarge || (readErr != nil && !errors.Is(readErr, io.EOF)) {
-				incomplete = true
+		err = scanReportFileTail(f, 256*1024, func(line []byte, tooLarge bool) bool {
+			if !fn(line, tooLarge) {
+				stopped = true
+				return false
 			}
-			if len(line) == 0 {
-				if readErr != nil {
-					break
-				}
-				continue
-			}
-			// Only decode the collector used by this view. Agent reports can
-			// contain large unrelated collectors; copying all of them for every
-			// history point creates avoidable memory pressure.
-			var rec struct {
-				ReportedAt string `json:"reported_at"`
-				Collectors struct {
-					System json.RawMessage `json:"system"`
-				} `json:"collectors"`
-			}
-			if err := json.Unmarshal(line, &rec); err != nil {
-				incomplete = true
-				continue
-			}
-			ts, err := time.Parse(time.RFC3339, rec.ReportedAt)
-			if err != nil {
-				incomplete = true
-				continue
-			}
-			if ts.Before(cutoff) {
-				continue
-			}
-			sys, ok := decodeSystemCollectorResult(rec.Collectors.System)
-			if !ok {
-				if len(rec.Collectors.System) > 0 {
-					incomplete = true
-				}
-				continue
-			}
-			diskPct := 0.0
-			foundRoot := false
-			for _, d := range sys.Disk {
-				if d.MountPoint == "/" {
-					diskPct = d.UsagePercent
-					foundRoot = true
-					break
-				}
-			}
-			if !foundRoot {
-				incomplete = true
-				continue
-			}
-			points = append(points, resourcePoint{
-				ts:   ts.In(location),
-				cpu:  sys.CPU.UsagePercent,
-				mem:  sys.Memory.UsagePercent,
-				disk: diskPct,
-			})
-			if readErr != nil && !errors.Is(readErr, io.EOF) {
-				break
-			}
+			return true
+		})
+		if err != nil {
+			incomplete = true
 		}
 		_ = f.Close()
 	}
-	return points, incomplete
+	return true, incomplete
+}
+
+// readResourcePoints は agent_reports JSONL から直近7日分のリソース履歴を返す。
+// 末尾から読んで窓の外で止めるため、窓より古い壊れた行は incomplete に
+// ならない（窓内の壊れた行・巨大行は従来どおり incomplete）。
+func readResourcePoints(agentID string) ([]resourcePoint, bool) {
+	cutoff := time.Now().Add(-7 * 24 * time.Hour)
+	location := heartdesk.JST()
+	var points []resourcePoint
+	incomplete := false
+	found, scanIncomplete := scanAgentReportsTail(agentID, cutoff, func(line []byte, tooLarge bool) bool {
+		if tooLarge {
+			incomplete = true
+			return true
+		}
+		if len(bytes.TrimSpace(line)) == 0 {
+			return true
+		}
+		var rec reportSystemRecord
+		if err := json.Unmarshal(line, &rec); err != nil {
+			incomplete = true
+			return true
+		}
+		ts, err := time.Parse(time.RFC3339, rec.ReportedAt)
+		if err != nil {
+			incomplete = true
+			return true
+		}
+		if ts.Before(cutoff.Add(-reportTailGrace)) {
+			return false
+		}
+		if ts.Before(cutoff) {
+			return true
+		}
+		sys, ok := decodeSystemCollectorResult(rec.Collectors.System)
+		if !ok {
+			if len(rec.Collectors.System) > 0 {
+				incomplete = true
+			}
+			return true
+		}
+		diskPct := 0.0
+		foundRoot := false
+		for _, d := range sys.Disk {
+			if d.MountPoint == "/" {
+				diskPct = d.UsagePercent
+				foundRoot = true
+				break
+			}
+		}
+		if !foundRoot {
+			incomplete = true
+			return true
+		}
+		points = append(points, resourcePoint{
+			ts:   ts.In(location),
+			cpu:  sys.CPU.UsagePercent,
+			mem:  sys.Memory.UsagePercent,
+			disk: diskPct,
+		})
+		return true
+	})
+	if !found {
+		return nil, scanIncomplete
+	}
+	// Tail scan visits newest first; restore chronological order.
+	for i, j := 0, len(points)-1; i < j; i, j = i+1, j-1 {
+		points[i], points[j] = points[j], points[i]
+	}
+	return points, incomplete || scanIncomplete
 }
 
 // GetResourceGraph は agent_reports JSONL を読んで24h/7d集計を返す
@@ -638,45 +716,35 @@ func loadGraphReports(agentID string, from, to time.Time, limit int) []graphRepo
 }
 
 func loadGraphReportsJSONL(agentID string, from, to time.Time) []graphReport {
-	matches, err := agentReportFiles(agentReportDirPath(), agentID)
-	if err != nil || len(matches) == 0 {
-		return nil
-	}
 	var out []graphReport
-	for _, fpath := range matches {
-		f, err := os.Open(fpath)
+	scanAgentReportsTail(agentID, from, func(line []byte, tooLarge bool) bool {
+		if tooLarge || len(bytes.TrimSpace(line)) == 0 {
+			return true
+		}
+		var rec reportSystemRecord
+		if err := json.Unmarshal(line, &rec); err != nil {
+			return true
+		}
+		ts, err := time.Parse(time.RFC3339, rec.ReportedAt)
 		if err != nil {
-			continue
+			return true
 		}
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 256*1024), 256*1024)
-		for sc.Scan() {
-			line := sc.Bytes()
-			if len(line) == 0 {
-				continue
-			}
-			var rec agentReportRecord
-			if err2 := json.Unmarshal(line, &rec); err2 != nil {
-				continue
-			}
-			ts, err2 := time.Parse(time.RFC3339, rec.ReportedAt)
-			if err2 != nil {
-				continue
-			}
-			if ts.Before(from) || ts.After(to) {
-				continue
-			}
-			raw, ok := rec.Collectors["system"]
-			if !ok {
-				continue
-			}
-			sys, ok := decodeSystemCollectorResult(raw)
-			if !ok {
-				continue
-			}
-			out = append(out, graphReport{ts: ts.In(heartdesk.JST()), sys: sys})
+		if ts.Before(from.Add(-reportTailGrace)) {
+			return false
 		}
-		_ = f.Close()
+		if ts.Before(from) || ts.After(to) {
+			return true
+		}
+		sys, ok := decodeSystemCollectorResult(rec.Collectors.System)
+		if !ok {
+			return true
+		}
+		out = append(out, graphReport{ts: ts.In(heartdesk.JST()), sys: sys})
+		return true
+	})
+	// Tail scan visits newest first; restore chronological order.
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
 	}
 	return out
 }
