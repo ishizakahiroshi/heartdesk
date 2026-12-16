@@ -44,6 +44,7 @@ var alertRulesMu sync.RWMutex
 
 // AlertRuleDefOrder はルール定義の表示順
 var AlertRuleDefOrder = []string{
+	"agent_silent",
 	"inventory_changed",
 	"inventory_stale",
 	"inventory_collection_failed",
@@ -73,6 +74,12 @@ const ncCountThresholdMax = 100000
 
 // AlertRuleDefs はアラートルールの静的定義
 var AlertRuleDefs = map[string]AlertRuleDef{
+	// 判定は heartpost の liveness（internal/alerts/agent_silent.go）。しきい値は画面の
+	// Agent の赤い表示と同じ値（config の [agent_health]）。このルールだけ、設定に書く前から有効。
+	"agent_silent": {
+		Label: "報告が止まった", Desc: "サーバー（Agent）からの報告が止まった。止まったときに 1 回、戻ったときに 1 回。待つ時間は設定ファイルの [agent_health]（書いていなければ 15 分）",
+		DefaultEnabled: true, DefaultNotifyRecovery: true,
+	},
 	"inventory_changed":           {Label: "構成変更", Desc: "前回成功時からの構成差分。収集失敗は削除とみなさない"},
 	"inventory_stale":             {Label: "構成情報の鮮度切れ", Desc: "構成情報の採取から2時間超"},
 	"inventory_collection_failed": {Label: "構成情報の取得失敗・一部未確認", Desc: "権限不足や取得エラーを通知"},
@@ -153,30 +160,56 @@ var AlertRuleDefs = map[string]AlertRuleDef{
 	},
 }
 
-// LoadAlertRules は alert_rules.json を読み込む
+// LoadAlertRules は alert_rules.json を読み込む。
+// ファイルに書かれていないルールのうち、初めから有効なもの（AlertRuleDef.DefaultEnabled）は、
+// 有効として返す（評価側が動かしているとおりに画面へ出す）。
 func LoadAlertRules(cfg *config.AppConfig) AlertRulesFile {
 	alertRulesMu.RLock()
 	defer alertRulesMu.RUnlock()
 
 	raw, err := os.ReadFile(alertRulesPath(cfg))
 	if err != nil {
-		return AlertRulesFile{
+		return withDefaultEnabledRules(AlertRulesFile{
 			Rules:      map[string]AlertRuleConfig{},
 			Recipients: []AlertRecipient{},
-		}
+		})
 	}
 	var f AlertRulesFile
 	if err := json.Unmarshal(raw, &f); err != nil {
-		return AlertRulesFile{
+		return withDefaultEnabledRules(AlertRulesFile{
 			Rules:      map[string]AlertRuleConfig{},
 			Recipients: []AlertRecipient{},
-		}
+		})
 	}
 	if f.Rules == nil {
 		f.Rules = map[string]AlertRuleConfig{}
 	}
 	if f.Recipients == nil {
 		f.Recipients = []AlertRecipient{}
+	}
+	return withDefaultEnabledRules(f)
+}
+
+// defaultAlertRuleConfig は、保存されていないルールの初期値を返す。
+func defaultAlertRuleConfig(def AlertRuleDef) AlertRuleConfig {
+	return AlertRuleConfig{
+		Threshold:      def.DefaultThreshold,
+		CooldownSec:    def.DefaultCooldownSec,
+		Enabled:        def.DefaultEnabled,
+		NotifyRecovery: def.DefaultNotifyRecovery,
+	}
+}
+
+// withDefaultEnabledRules は、保存されていないルールのうち初めから有効なものを f.Rules に足す。
+// 保存されているルール（無効にしたものを含む）は変えない。
+func withDefaultEnabledRules(f AlertRulesFile) AlertRulesFile {
+	for ruleID, def := range AlertRuleDefs {
+		if !def.DefaultEnabled {
+			continue
+		}
+		if _, saved := f.Rules[ruleID]; !saved {
+			f.Rules[ruleID] = defaultAlertRuleConfig(def)
+		}
 	}
 	return f
 }
@@ -240,9 +273,10 @@ func SaveAlertRules(cfg *config.AppConfig, payload map[string]map[string]string)
 
 		if !sent {
 			// フォームにこのルールの項目が無い（ルールを足す前に開いた画面から保存した等）。
-			// エラーにせず、保存済みの値を残す。保存済みでなければ既定値・無効にする。
+			// エラーにせず、保存済みの値を残す。保存済みでなければ既定値にする
+			// （初めから有効なルールは有効のまま。それ以外は無効）。
 			if !saved {
-				cfg = AlertRuleConfig{Threshold: def.DefaultThreshold, CooldownSec: def.DefaultCooldownSec}
+				cfg = defaultAlertRuleConfig(def)
 			}
 			newRules[ruleID] = cfg
 			continue

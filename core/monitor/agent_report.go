@@ -1008,8 +1008,7 @@ func GetAgentStatusForConfig(cfg *config.AppConfig) []AgentLastSeen {
 			isAlert = true
 		} else {
 			minutesAgo = int(now.Sub(t).Minutes())
-			alertMin := alertThresholdMin(effType, cfg)
-			isAlert = minutesAgo >= alertMin
+			isAlert = agentReportSilent(t, now, effType, cfg)
 			displayAt = heartdesk.FormatDatetime(t.In(heartdesk.JST()))
 		}
 		displayLabel := resolveAgentDisplayLabel(cfg, seen.AgentID, seen.AgentLabel)
@@ -1048,7 +1047,14 @@ func GetAgentStatusForConfig(cfg *config.AppConfig) []AgentLastSeen {
 	return result
 }
 
+// defaultAgentAlertMin は、[agent_health] に値を書いていないときの無報告アラート閾値（分）。
+//
+// Agent が報告する間隔は 5 分なので、3 回分。1 回の取りこぼしや数秒の遅れで赤くしない・
+// 鳴らさないための値（heartpost の monitor の既定と同じ考え方）。
+const defaultAgentAlertMin = 15
+
 // alertThresholdMin は agent の種類（cfg.EffectiveAgentType で決めた値）に応じた無報告アラート閾値（分）を返す。
+// 画面の赤い表示と、通知（agent_silent）の両方がこの値を使う（agentSilenceThreshold）。
 func alertThresholdMin(agentType string, cfg *config.AppConfig) int {
 	if cfg == nil {
 		cfg = &config.AppConfig{}
@@ -1058,12 +1064,12 @@ func alertThresholdMin(agentType string, cfg *config.AppConfig) int {
 		if cfg.AgentHealth.RentalAlertMin > 0 {
 			return cfg.AgentHealth.RentalAlertMin
 		}
-		return 10
+		return defaultAgentAlertMin
 	default:
 		if cfg.AgentHealth.VPSAlertMin > 0 {
 			return cfg.AgentHealth.VPSAlertMin
 		}
-		return 5
+		return defaultAgentAlertMin
 	}
 }
 
@@ -1204,8 +1210,7 @@ func getAgentOverviewForConfig(cfg *config.AppConfig, role, tenantID string) []A
 			isAlert = true
 		} else {
 			minutesAgo = int(now.Sub(t).Minutes())
-			alertMin := alertThresholdMin(effType, cfg)
-			isAlert = minutesAgo >= alertMin
+			isAlert = agentReportSilent(t, now, effType, cfg)
 		}
 
 		isPrimary := false

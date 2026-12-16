@@ -4,8 +4,38 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.11] - 2026-12-16
+
+### Added
+
+- Alert rule `agent_silent` ("報告が止まった"): an alert when a monitored server stops
+  reporting, and another when its reports return. One alert per outage; a server that
+  stays silent is not reported again, also across a restart of the scheduler. The decision
+  is heartpost's `liveness` package, the same rule its own monitor uses.
+  - **It is on by default**, unlike every other rule: it runs for each agent that has an
+    `[agent."<agent_id>"]` table even when `alert_rules.json` does not mention it. After
+    upgrading, a server that is still in the config but no longer reports produces one
+    alert at the first evaluation. Turn the rule off in the alert settings if you do not
+    want it; a rule saved as off stays off.
+  - An agent that has never reported sends no alert (it is still shown in red).
+  - A recipient that is limited to selected rules receives it only after the rule is
+    selected for that recipient. A recipient without a selection receives it.
+  - An alert that could not be delivered on any configured path is tried again at the next
+    evaluation. With no mail and no other notifier configured, nothing is sent or retried.
+  - The standalone `cmd/alerts` evaluator does not know this rule (as with the other rules
+    added after it was split off).
+
 ### Changed
 
+- The default for `[agent_health] vps_alert_min` and `rental_alert_min` is now `15` minutes
+  for both (it was `5` for VPS and `10` for rental). With the old VPS default, one report
+  that arrived a few seconds late turned the server red. A value written in `config.toml`
+  is used as before. The screen and the `agent_silent` alert use the same value.
+- A server turns red when its last report is **more than** the configured minutes old
+  (heartpost's rule). Before, the age was cut to whole minutes and compared with "at
+  least", so the boundary moves by up to one minute.
+- Requires `github.com/ishizakahiroshi/heartpost` v0.3.7 (was v0.3.6) for its `liveness`
+  package.
 - `users.toml` has a new `tenant_id` field. When `tenants.toml` is in use, every
   `tenant_admin` and `tenant_user` must have a `tenant_id` listed in
   `tenants.toml`, or start-up stops with an error that names the user. The

@@ -4,7 +4,7 @@ go 1.26.12
 
 require (
 	github.com/BurntSushi/toml v1.6.0
-	github.com/ishizakahiroshi/heartpost v0.3.6
+	github.com/ishizakahiroshi/heartpost v0.3.7
 	github.com/knqyf263/go-deb-version v0.0.0-20241115132648-6f4aee6ccd23
 	github.com/oschwald/maxminddb-golang v1.13.1
 	github.com/yuin/goldmark v1.8.7

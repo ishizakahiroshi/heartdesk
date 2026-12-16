@@ -7,6 +7,7 @@ package alerts
 // 挟んだ）。ここは表示名だけの写しなので小さな重複を許し、ズレは
 // core/monitor 側の parity テストで検出する。
 var ruleLabels = map[string]string{
+	"agent_silent":                "報告が止まった",
 	"inventory_changed":           "構成変更",
 	"inventory_stale":             "構成情報の鮮度切れ",
 	"inventory_collection_failed": "構成情報の取得失敗・一部未確認",
