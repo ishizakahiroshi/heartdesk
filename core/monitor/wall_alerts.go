@@ -20,8 +20,9 @@ import (
 )
 
 type wallAlertState struct {
-	SentEventKeys map[string]string `json:"sent_event_keys"`
-	OfflineAgents map[string]string `json:"offline_agents"`
+	SentEventKeys    map[string]string              `json:"sent_event_keys"`
+	OfflineAgents    map[string]string              `json:"offline_agents"`
+	ResourceBreaches map[string]resourceBreachState `json:"resource_breaches,omitempty"`
 }
 
 var (
@@ -37,8 +38,9 @@ func wallAlertStatePath() string {
 
 func loadWallAlertStateUnlocked() wallAlertState {
 	st := wallAlertState{
-		SentEventKeys: map[string]string{},
-		OfflineAgents: map[string]string{},
+		SentEventKeys:    map[string]string{},
+		OfflineAgents:    map[string]string{},
+		ResourceBreaches: map[string]resourceBreachState{},
 	}
 	raw, err := os.ReadFile(wallAlertStatePath())
 	if err != nil {
@@ -50,6 +52,9 @@ func loadWallAlertStateUnlocked() wallAlertState {
 	}
 	if st.OfflineAgents == nil {
 		st.OfflineAgents = map[string]string{}
+	}
+	if st.ResourceBreaches == nil {
+		st.ResourceBreaches = map[string]resourceBreachState{}
 	}
 	return st
 }
@@ -133,6 +138,8 @@ func sanitizeHeaderValue(s string) string {
 // unrecognized SSH logins, all-SSH logins, and sudo events.
 func EvaluateWallAlertsOnReport(cfg *config.AppConfig, record agentReportRecord) {
 	settings := LoadWallSettings()
+	// 資源しきい値は ntfy の有無によらず判定する（無効時はログに残る）。
+	evaluateResourceThresholdsOnReport(cfg, settings, record)
 	if !settings.NtfyEnabled {
 		return
 	}

@@ -64,6 +64,9 @@ type AlertRules struct {
 	Rules      map[string]AlertRule `json:"rules"`
 	Recipients []Recipient          `json:"recipients"`
 	SMTP       map[string]string    `json:"smtp"`
+	// ResourceThresholds は資源しきい値の外出し設定（resource_thresholds.go）。
+	// 画面では編集せず JSON 直接編集が正。保存経路で消えないよう構造体に持つ。
+	ResourceThresholds ResourceThresholds `json:"resource_thresholds,omitempty"`
 }
 
 // AlertState はアラート状態の永続化。

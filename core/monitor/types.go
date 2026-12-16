@@ -3,6 +3,7 @@ package monitor
 import (
 	"html/template"
 
+	"github.com/ishizakahiroshi/heartdesk/internal/alerts"
 	"github.com/ishizakahiroshi/heartdesk/internal/config"
 )
 
@@ -495,6 +496,9 @@ type AlertRulesFile struct {
 	// SMTP は internal/alerts が読む送信設定（smtp_host / smtp_pass 等）。画面では編集しないが、
 	// 画面からの保存で消えないよう構造体に持つ（保存のたびに既存の値をそのまま書き戻す）。
 	SMTP map[string]string `json:"smtp,omitempty"`
+	// ResourceThresholds は資源しきい値の外出し設定。画面では編集しないが、
+	// 画面からの保存で消えないよう構造体に持つ（JSON 直接編集が正）。
+	ResourceThresholds alerts.ResourceThresholds `json:"resource_thresholds,omitempty"`
 }
 
 // AlertRuleRuntime は各ルールのライブ実行時状態

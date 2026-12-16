@@ -14,6 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"runtime"
+	"sync"
+
 	"github.com/ishizakahiroshi/heartdesk/internal"
 	"github.com/ishizakahiroshi/heartdesk/internal/config"
 )
@@ -73,7 +76,11 @@ func CollectResources(ctx context.Context, cfg *config.SchedulerConfig) error {
 	}
 
 	timestamp := time.Now().Format(time.RFC3339)
-	line := fmt.Sprintf("%s,%.1f,%.1f,%d", timestamp, cpu, mem, disk)
+	// 追加指標は取れない環境では空欄にする（判定側はその指標だけ欠損として扱う）。
+	// 列順は alerts.ResourceLogColumns が正本。
+	line := fmt.Sprintf("%s,%.1f,%.1f,%d,%s,%s,%s,%s,%s", timestamp, cpu, mem, disk,
+		optFloat(swapUsagePercent()), optFloat(loadRatio()), optFloat(cpuTempCelsius()),
+		optFloat(selfCPUPercent()), optFloat(selfMemoryPercent()))
 	if err := appendCSVLine(resourceLogPath, line); err != nil {
 		writeCollectHeartbeat(logLine, heartbeatPath, "fail", cpu, mem, disk, "csv append failed: "+err.Error())
 		return err
@@ -314,4 +321,175 @@ func writeCollectHeartbeat(logLine func(level, msg string), path, status string,
 
 func round1(v float64) float64 {
 	return math.Round(v*10) / 10
+}
+
+// optFloat は取れた指標だけ数値文字列にし、取れないものは空欄にする。
+func optFloat(v float64, ok bool) string {
+	if !ok {
+		return ""
+	}
+	return strconv.FormatFloat(round1(v), 'f', 1, 64)
+}
+
+// swapUsagePercent は /proc/meminfo からスワップ使用率(%)を返す。スワップ無しは欠損。
+func swapUsagePercent() (float64, bool) {
+	raw, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0, false
+	}
+	var totalKB, freeKB float64
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "SwapTotal:") {
+			totalKB = parseMemInfoKB(line)
+		}
+		if strings.HasPrefix(line, "SwapFree:") {
+			freeKB = parseMemInfoKB(line)
+		}
+	}
+	if totalKB <= 0 {
+		return 0, false
+	}
+	return (totalKB - freeKB) / totalKB * 100.0, true
+}
+
+// loadRatio は load5 をコア数で割った比を返す（1.0 = 全コアが埋まっている水準）。
+func loadRatio() (float64, bool) {
+	raw, err := os.ReadFile("/proc/loadavg")
+	if err != nil {
+		return 0, false
+	}
+	fields := strings.Fields(string(raw))
+	if len(fields) < 2 {
+		return 0, false
+	}
+	load5, err := strconv.ParseFloat(fields[1], 64)
+	if err != nil || runtime.NumCPU() <= 0 {
+		return 0, false
+	}
+	return load5 / float64(runtime.NumCPU()), true
+}
+
+// cpuTempCelsius は hwmon（coretemp 等）か thermal_zone から CPU 温度(°C)を返す。
+// センサーが無い環境（多くの VPS）では欠損。
+func cpuTempCelsius() (float64, bool) {
+	if dirs, err := filepath.Glob("/sys/class/hwmon/hwmon*"); err == nil {
+		for _, dir := range dirs {
+			name, err := os.ReadFile(filepath.Join(dir, "name"))
+			if err != nil {
+				continue
+			}
+			switch strings.TrimSpace(string(name)) {
+			case "coretemp", "k10temp", "zenpower", "cpu_thermal":
+			default:
+				continue
+			}
+			// temp*_input の最大値をパッケージ温度の近似として使う。
+			inputs, _ := filepath.Glob(filepath.Join(dir, "temp*_input"))
+			maxMilli := 0.0
+			for _, in := range inputs {
+				raw, err := os.ReadFile(in)
+				if err != nil {
+					continue
+				}
+				if v, err := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64); err == nil && v > maxMilli {
+					maxMilli = v
+				}
+			}
+			if maxMilli > 0 {
+				return maxMilli / 1000.0, true
+			}
+		}
+	}
+	if zones, err := filepath.Glob("/sys/class/thermal/thermal_zone*"); err == nil {
+		for _, zone := range zones {
+			typ, err := os.ReadFile(filepath.Join(zone, "type"))
+			if err != nil || !strings.Contains(strings.ToLower(string(typ)), "cpu") {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(zone, "temp"))
+			if err != nil {
+				continue
+			}
+			if v, err := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64); err == nil && v > 0 {
+				return v / 1000.0, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// selfCgroupDir は自プロセスの cgroup v2 ディレクトリを返す。
+func selfCgroupDir() (string, bool) {
+	raw, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return "", false
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) == 3 && parts[0] == "0" {
+			return filepath.Join("/sys/fs/cgroup", parts[2]), true
+		}
+	}
+	return "", false
+}
+
+var (
+	selfCPUMu       sync.Mutex
+	selfCPULastUsec int64
+	selfCPULastAt   time.Time
+)
+
+// selfCPUPercent は heartdesk 自身の CPU 使用率（1 コア = 100%）を、
+// 前回収集からの cgroup cpu.stat usage_usec 差分で返す。初回は欠損。
+func selfCPUPercent() (float64, bool) {
+	dir, ok := selfCgroupDir()
+	if !ok {
+		return 0, false
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "cpu.stat"))
+	if err != nil {
+		return 0, false
+	}
+	var usageUsec int64 = -1
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "usage_usec ") {
+			usageUsec, _ = strconv.ParseInt(strings.TrimSpace(strings.TrimPrefix(line, "usage_usec ")), 10, 64)
+		}
+	}
+	if usageUsec < 0 {
+		return 0, false
+	}
+	now := time.Now()
+	selfCPUMu.Lock()
+	defer selfCPUMu.Unlock()
+	prevUsec, prevAt := selfCPULastUsec, selfCPULastAt
+	selfCPULastUsec, selfCPULastAt = usageUsec, now
+	if prevAt.IsZero() || !now.After(prevAt) || usageUsec < prevUsec {
+		return 0, false
+	}
+	elapsedUsec := float64(now.Sub(prevAt).Microseconds())
+	return float64(usageUsec-prevUsec) / elapsedUsec * 100.0, true
+}
+
+// selfMemoryPercent は heartdesk 自身のメモリ使用量の上限比(%)を返す。
+// cgroup の memory.current / memory.max。上限が無い（max）環境では欠損。
+func selfMemoryPercent() (float64, bool) {
+	dir, ok := selfCgroupDir()
+	if !ok {
+		return 0, false
+	}
+	curRaw, err := os.ReadFile(filepath.Join(dir, "memory.current"))
+	if err != nil {
+		return 0, false
+	}
+	maxRaw, err := os.ReadFile(filepath.Join(dir, "memory.max"))
+	if err != nil {
+		return 0, false
+	}
+	cur, err1 := strconv.ParseFloat(strings.TrimSpace(string(curRaw)), 64)
+	max, err2 := strconv.ParseFloat(strings.TrimSpace(string(maxRaw)), 64)
+	if err1 != nil || err2 != nil || max <= 0 {
+		return 0, false
+	}
+	return cur / max * 100.0, true
 }

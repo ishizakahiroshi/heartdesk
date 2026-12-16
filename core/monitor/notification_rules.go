@@ -50,8 +50,14 @@ var AlertRuleDefOrder = []string{
 	"security_updates_pending",
 	"reboot_required",
 	"updates_collection_failed",
+	"cpu_high",
 	"memory_high",
 	"disk_high",
+	"swap_high",
+	"load_high",
+	"temp_high",
+	"self_cpu_high",
+	"self_memory_high",
 	"service_down_nginx",
 	"service_down_mariadb",
 	"threat_score_critical",
@@ -79,11 +85,37 @@ var AlertRuleDefs = map[string]AlertRuleDef{
 	"security_updates_pending":    {Label: "セキュリティ更新の取り残し", Desc: "Ubuntu のセキュリティ更新（*-security）が入っていない。残っている更新が変わったときに 1 回"},
 	"reboot_required":             {Label: "再起動待ち（新しいカーネル）", Desc: "動いているカーネルが入っている最新と違う。新しいカーネルごとに 1 回"},
 	"updates_collection_failed":   {Label: "更新の一覧の取得失敗", Desc: "Agent が apt の更新の一覧を読めなかった。0 件とは扱わない。同じ理由なら 1 日 1 回"},
+	"cpu_high": {
+		Label: "CPU高騰", Desc: "ホストCPU使用率（ローカル+各サーバー）", HasThreshold: true, HasRecovery: true, HasSustain: true,
+		DefaultThreshold: 85, DefaultCooldownSec: 21600,
+	},
 	"memory_high": {
 		Label: "メモリ高騰", Desc: "使用量/合計メモリ", HasThreshold: true, HasRecovery: true, HasSustain: true,
+		DefaultThreshold: 90, DefaultCooldownSec: 21600,
 	},
 	"disk_high": {
-		Label: "ディスク逼迫", Desc: "使用量/合計ディスク (/)", HasThreshold: true, HasRecovery: true, HasSustain: true,
+		Label: "ディスク逼迫", Desc: "使用量/合計ディスク（最大マウント）", HasThreshold: true, HasRecovery: true, HasSustain: true,
+		DefaultThreshold: 92, DefaultCooldownSec: 21600,
+	},
+	"swap_high": {
+		Label: "スワップ逼迫", Desc: "スワップ使用率", HasThreshold: true, HasRecovery: true, HasSustain: true,
+		DefaultThreshold: 50, DefaultCooldownSec: 21600,
+	},
+	"load_high": {
+		Label: "load高騰", Desc: "load5/コア数（倍）", HasThreshold: true, HasRecovery: true, HasSustain: true,
+		ThresholdMax: 16, DefaultThreshold: 2, DefaultCooldownSec: 21600,
+	},
+	"temp_high": {
+		Label: "CPU温度高騰", Desc: "CPUパッケージ温度（°C、センサーがある場合）", HasThreshold: true, HasRecovery: true, HasSustain: true,
+		ThresholdMax: 120, DefaultThreshold: 85, DefaultCooldownSec: 21600,
+	},
+	"self_cpu_high": {
+		Label: "heartdesk自身のCPU高騰", Desc: "自プロセスCPU（1コア=100%）", HasThreshold: true, HasRecovery: true, HasSustain: true,
+		ThresholdMax: 1600, DefaultThreshold: 50, DefaultCooldownSec: 21600,
+	},
+	"self_memory_high": {
+		Label: "heartdesk自身のメモリ逼迫", Desc: "自プロセスのメモリ上限比", HasThreshold: true, HasRecovery: true, HasSustain: true,
+		DefaultThreshold: 85, DefaultCooldownSec: 21600,
 	},
 	"service_down_nginx": {
 		Label: "サービス停止 (nginx)", Desc: "nginx稼働状態", HasSustain: true,
@@ -159,24 +191,28 @@ func LoadAlertRules(cfg *config.AppConfig) AlertRulesFile {
 	defer alertRulesMu.RUnlock()
 
 	raw, err := os.ReadFile(alertRulesPath(cfg))
-	if err != nil {
-		return AlertRulesFile{
-			Rules:      map[string]AlertRuleConfig{},
-			Recipients: []AlertRecipient{},
-		}
-	}
 	var f AlertRulesFile
-	if err := json.Unmarshal(raw, &f); err != nil {
-		return AlertRulesFile{
-			Rules:      map[string]AlertRuleConfig{},
-			Recipients: []AlertRecipient{},
-		}
+	if err == nil {
+		_ = json.Unmarshal(raw, &f)
 	}
 	if f.Rules == nil {
 		f.Rules = map[string]AlertRuleConfig{}
 	}
 	if f.Recipients == nil {
 		f.Recipients = []AlertRecipient{}
+	}
+	// 資源しきい値の指標は未保存でも既定で有効（判定側も同じ扱い）。
+	// 画面でそのまま保存しても無効化されないよう、既定値を埋めて返す。
+	for _, def := range alerts.ResourceMetricDefs {
+		if _, saved := f.Rules[def.ID]; !saved {
+			f.Rules[def.ID] = AlertRuleConfig{
+				Threshold:      def.DefaultThreshold,
+				SustainSec:     900,
+				CooldownSec:    21600,
+				Enabled:        true,
+				NotifyRecovery: true,
+			}
+		}
 	}
 	return f
 }
@@ -243,6 +279,12 @@ func SaveAlertRules(cfg *config.AppConfig, payload map[string]map[string]string)
 			// エラーにせず、保存済みの値を残す。保存済みでなければ既定値・無効にする。
 			if !saved {
 				cfg = AlertRuleConfig{Threshold: def.DefaultThreshold, CooldownSec: def.DefaultCooldownSec}
+				// 資源しきい値の指標は既定で有効。古い画面からの保存で無効化しない。
+				if _, isResource := alerts.ResourceMetricDefByID(ruleID); isResource {
+					cfg.SustainSec = 900
+					cfg.Enabled = true
+					cfg.NotifyRecovery = true
+				}
 			}
 			newRules[ruleID] = cfg
 			continue
@@ -261,8 +303,12 @@ func SaveAlertRules(cfg *config.AppConfig, payload map[string]map[string]string)
 			cfg.Threshold = th
 		}
 		if def.HasRecovery {
+			maxRv := 100.0
+			if def.ThresholdMax > 0 {
+				maxRv = def.ThresholdMax
+			}
 			rv, err := strconv.ParseFloat(vals["recovery"], 64)
-			if err != nil || rv < 0 || rv > 100 {
+			if err != nil || rv < 0 || rv > maxRv {
 				errors = append(errors, fmt.Sprintf("%s: 復旧値が不正です", ruleID))
 				continue
 			}

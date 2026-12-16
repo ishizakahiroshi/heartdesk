@@ -14,37 +14,43 @@ import (
 // import 方向は daemon -> alerts に統一する。daemon/alerts.go が既に
 // internal/alerts を import しているため、alerts 側に const を置き daemon が
 // import することで循環（daemon -> alerts -> daemon）を避ける。
-const ResourceLogColumns = "timestamp,cpu,mem,disk"
+const ResourceLogColumns = "timestamp,cpu,mem,disk,swap,load_ratio,temp,self_cpu,self_mem"
 
-// resource CSV の列インデックス（ResourceLogColumns = "timestamp,cpu,mem,disk" に対応）。
-const (
-	colMem          = 2
-	colDisk         = 3
-	resourceMinCols = 4
-)
-
-// resourceSample は 1 サンプル（mem/disk の有効値）を表す。
-type resourceSample struct {
-	mem    float64
-	memOK  bool
-	disk   float64
-	diskOK bool
+// resource CSV の列と指標キーの対応（ResourceLogColumns の順）。
+// 旧形式（timestamp,cpu,mem,disk の 4 列）の行も読めるよう、列が無い指標は欠損として扱う。
+var resourceColumns = []struct {
+	index int
+	key   string
+}{
+	{1, "cpu_percent"},
+	{2, "memory_percent"},
+	{3, "disk_percent"},
+	{4, "swap_percent"},
+	{5, "load_ratio"},
+	{6, "temp_celsius"},
+	{7, "self_cpu_percent"},
+	{8, "self_memory_percent"},
 }
 
-// parseResourceLine は 1 行を mem/disk に分解する。mem/disk は独立に有効判定する。
-func parseResourceLine(ln string) resourceSample {
-	var s resourceSample
+const resourceMinCols = 4
+
+// parseResourceLine は 1 行を指標キー -> 値に分解する。指標ごとに独立に有効判定し、
+// 空欄・列不足・数値でないものはその指標だけ欠損にする（温度や自己指標は取れない環境がある）。
+func parseResourceLine(ln string) map[string]float64 {
+	out := map[string]float64{}
 	parts := strings.Split(ln, ",")
 	if len(parts) < resourceMinCols {
-		return s
+		return out
 	}
-	if v, err := parseFloat(parts[colMem]); err == nil {
-		s.mem, s.memOK = v, true
+	for _, col := range resourceColumns {
+		if col.index >= len(parts) {
+			continue
+		}
+		if v, err := parseFloat(parts[col.index]); err == nil {
+			out[col.key] = v
+		}
 	}
-	if v, err := parseFloat(parts[colDisk]); err == nil {
-		s.disk, s.diskOK = v, true
-	}
-	return s
+	return out
 }
 
 // parseFloat は厳密な float パース（部分一致や空文字を弾く）。
@@ -106,24 +112,25 @@ func readResourceNew(path string, prev int64, hasPrev bool) ([]string, int64, bo
 	return all[start:], lineFingerprint(all[len(all)-1]), true
 }
 
-// latestValid は行群から mem/disk それぞれ最後の有効値を独立に取り出す。
-// 「mem も disk も両方 OK」を要求する `||`/`&&` ガードを排し、片方が欠損しても
-// もう片方は評価できるようにする（last-N-valid）。
-func latestValid(lines []string) (mem float64, memOK bool, disk float64, diskOK bool) {
+// latestValid は行群から指標ごとに最後の有効値を独立に取り出す（last-N-valid）。
+// 片方の指標が欠損しても、もう片方は評価できるようにする。
+func latestValid(lines []string) map[string]float64 {
+	out := map[string]float64{}
 	for _, ln := range lines {
-		s := parseResourceLine(ln)
-		if s.memOK {
-			mem, memOK = s.mem, true
-		}
-		if s.diskOK {
-			disk, diskOK = s.disk, true
+		for k, v := range parseResourceLine(ln) {
+			out[k] = v
 		}
 	}
-	return
+	return out
 }
 
-// evaluateResourceAlerts は resource CSV のうち前回より後ろの行を読み、memory_high /
-// disk_high ルールを評価する。閾値超過で発報、復帰時は NotifyRecovery に従い復帰通知。
+// evaluateResourceAlerts は resource CSV のうち前回より後ろの行を読み、
+// ResourceMetricDefs の全指標をしきい値で評価する。閾値超過が sustain 秒続いたら発報し、
+// 復帰時は notify_recovery に従い復帰通知する。
+//
+// 有効/無効: resource_thresholds の全体・"local" サーバー設定と、画面ルールの
+// enabled の両方を見る。画面ルールが保存されていない指標は既定で有効
+// （鳴らない監視は無いのと同じため）。画面で明示的に切った指標だけ止まる。
 func evaluateResourceAlerts(logPath string, rules AlertRules, state *AlertState) []string {
 	markKey := logPath + resourceLastLineSuffix
 	prev, hasPrev := state.Offsets[markKey]
@@ -134,62 +141,50 @@ func evaluateResourceAlerts(logPath string, rules AlertRules, state *AlertState)
 	// 以前のバイト offset 方式の値は使わないので残さない。
 	delete(state.Offsets, logPath)
 
-	mem, memOK, disk, diskOK := latestValid(lines)
+	values := latestValid(lines)
 	now := nowFn()
-
 	var out []string
-	type metric struct {
-		ruleID   string
-		value    float64
-		ok       bool
-		defTh    float64
-		breached func(v, th float64) string // 発報文言
-		recovery string
-	}
-	metrics := []metric{
-		{
-			ruleID: "memory_high", value: mem, ok: memOK, defTh: 90,
-			breached: func(v, th float64) string {
-				return fmt.Sprintf("メモリ使用率が高騰しています: %.1f%%", v)
-			},
-			recovery: "メモリ使用率が正常に戻りました",
-		},
-		{
-			ruleID: "disk_high", value: disk, ok: diskOK, defTh: 92,
-			breached: func(v, th float64) string {
-				return fmt.Sprintf("ディスク使用率が高騰しています: %d%%", int(v))
-			},
-			recovery: "ディスク使用率が正常に戻りました",
-		},
-	}
-
-	for _, m := range metrics {
-		rule, defined := rules.Rules[m.ruleID]
-		if !defined || !rule.Enabled || !m.ok {
+	for _, def := range ResourceMetricDefs {
+		value, ok := values[def.Key]
+		if !ok {
 			continue
 		}
-		th := rule.Threshold
-		if th == 0 {
-			th = m.defTh
+		rule, saved := rules.Rules[def.ID]
+		if saved && !rule.Enabled {
+			continue
 		}
-		key := m.ruleID
-		active := m.value >= th
+		resolved := rules.ResourceThresholds.Resolve(LocalServerID, def, rule.Threshold)
+		if !resolved.Enabled {
+			continue
+		}
+		sustain, cooldown, notifyRecovery := resolved.SustainSec, resolved.CooldownSec, resolved.NotifyRecovery
+		if saved {
+			sustain, cooldown, notifyRecovery = rule.SustainSec, rule.CooldownSec, rule.NotifyRecovery
+		}
+		key := def.ID
+		active := value >= resolved.Threshold
+		if state.Active[key] && rule.Recovery > 0 && value >= rule.Recovery {
+			// 復旧値が設定されている間は、しきい値を下回っても復旧値未満まで発報中を保つ。
+			active = true
+		}
 		if active {
 			snap := snapshotAlertKey(key, state)
-			if !state.Active[key] && shouldAlert(key, rule.SustainSec, rule.CooldownSec, state, now) {
+			if !state.Active[key] && shouldAlert(key, sustain, cooldown, state, now) {
+				msg := fmt.Sprintf("%s: %s（しきい値 %s）", def.Label,
+					FormatResourceValue(def, value), FormatResourceValue(def, resolved.Threshold))
 				// メールが全宛先で失敗したら Active / LastAlertTime を更新せず、次の評価で再試行する。
-				if msg, ok := fireTracked(rules, m.ruleID, key, state, snap, m.breached(m.value, th)); ok {
-					out = append(out, msg)
+				if fired, ok := fireTracked(rules, def.ID, key, state, snap, msg); ok {
+					out = append(out, fired)
 					state.Active[key] = true
 				}
 			}
 		} else {
 			clearBreach(key, state)
-			if state.Active[key] && rule.NotifyRecovery {
-				msg, ok := fireDelivered(rules, m.ruleID, m.recovery)
-				if !ok {
+			if state.Active[key] && notifyRecovery {
+				msg := fmt.Sprintf("%sが正常に戻りました: %s", def.Label, FormatResourceValue(def, value))
+				if _, ok := fireDelivered(rules, def.ID, msg); !ok {
 					// 復旧通知が届かなかったので Active を残し、次の評価で再試行する。
-					log.Printf("alerts: recovery delivery failed for %s; will retry on next evaluation", m.ruleID)
+					log.Printf("alerts: recovery delivery failed for %s; will retry on next evaluation", def.ID)
 					continue
 				}
 				out = append(out, msg)

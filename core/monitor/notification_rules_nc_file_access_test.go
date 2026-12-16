@@ -165,11 +165,12 @@ func TestNotificationRulesCardShowsNCDefaultsAndLimits(t *testing.T) {
 	if _, v := inputValue(t, html, "nc_service_volume", "threshold"); v != "0" {
 		t.Fatalf("nc_service_volume threshold should default to 0 (disabled): %q", v)
 	}
-	if max, v := inputValue(t, html, "memory_high", "threshold"); max != "100" || v != "0" {
-		t.Fatalf("memory_high threshold unchanged: max=%q value=%q", max, v)
+	// 資源しきい値の指標は未保存でも既定値（有効）が出る。
+	if max, v := inputValue(t, html, "memory_high", "threshold"); max != "100" || v != "90" {
+		t.Fatalf("memory_high threshold default: max=%q value=%q", max, v)
 	}
-	if _, v := inputValue(t, html, "memory_high", "cooldown_sec"); v != "0" {
-		t.Fatalf("memory_high cooldown unchanged: value=%q", v)
+	if _, v := inputValue(t, html, "memory_high", "cooldown_sec"); v != "21600" {
+		t.Fatalf("memory_high cooldown default: value=%q", v)
 	}
 
 	// 保存済み: 保存した値が出る。
