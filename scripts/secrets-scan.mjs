@@ -6,6 +6,8 @@
 //
 // kb の表示名列 + family display + 構造 regex（パス・private IP）で公開対象ファイルをスキャン。
 // 新しい watchlist テーブルは作らない（id 正典・名前派生の kb 設計を維持）。
+// 2 文字以下の名前は語の切れ目でだけ当てる。かなだけの名前の切れ目は「同じ種類のかなが続かない所」
+// （さん・様などが続くときは当てる）。決まりの本文は下の「Short-needle boundary rule」。
 
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -331,18 +333,66 @@ function isSkipFilename(path) {
 // 一致して push がブロックされた・2026-08-30）。短い needle は「前後が英数字でない」
 // ときだけ一致させる。実際の言及（`WF の設定` / `（WF）` / 行頭・行末）は引き続き当たり、
 // 検知の網は落ちない。3 文字以上は従来どおり素の部分文字列一致。
+//
+// かなだけの短い名前（2026-12-17）: 日本語は語を空白で区切らないので、英数字の切れ目だけでは
+// かなだけの短い名前がふつうの言葉の中に当たり続け、走らせるたびに止まる。かなだけの短い名前は、
+// 次のどちらかのときだけ一致させる。
+//   1. 前の文字も後ろの文字も、名前と同じ種類のかなでない。ひらがなの名前ならひらがな、カタカナの
+//      名前ならカタカナ（小さいかな・半角カタカナを含む）が隣にあれば、語の途中とみなす。長音「ー」と
+//      濁点・半濁点は、どちらの種類の語の中にも現れるので両方に数える。中黒「・」と「゠」は区切り。
+//   2. すぐ後ろに、さん・くん・ちゃん・さま・様・氏・宛 が続く。名前の印なので、前の文字は問わない。
+// 漢字・英数字（全角を含む）・記号・括弧・空白（全角を含む）・行の端・もう一方の種類のかなは、
+// 切れ目に数える。カタカナの名前のあとの助詞（「…は」「…が」）や、カタカナの語に挟まれた
+// ひらがなの名前は当たる。当たらなくなるのは、同じ種類のかなの語に埋もれた形だけ。ひらがなの名前が
+// ひらがなに挟まれた形（助詞の間など）も当たらない（後ろに さん などが続けば当たる）。これは切れ目を
+// 文字の種類で決めるやり方の限界で、ふつうの言葉の中の当たりを止めるのと引き換えにしている。
+// 「短い」は英数字の決まりと同じ SHORT_NEEDLE_MAX（2 文字）。3 文字以上のかなの名前は部分文字列一致の
+// まま（ひらがなの名前は後ろに助詞が付くのがふつうで、切れ目で当てると本物の言及を落とすため）。
+// 英数字の切れ目は、かなの名前には使わない（英数字の隣のかなの名前は、語の切れ目にあるため当てる）。
 const SHORT_NEEDLE_MAX = 2;
 const ALNUM = /[A-Za-z0-9]/;
+const HIRAGANA_CHAR = /[\u3041-\u3096\u309D-\u309F]/;
+const KATAKANA_CHAR = /[\u30A1-\u30FA\u30FD-\u30FF\u31F0-\u31FF\uFF66-\uFF6F\uFF71-\uFF9D]/;
+// 長音「ー」（全角・半角）と、濁点・半濁点（結合文字・単独・半角）。
+const KANA_EITHER_CHAR = /[\u30FC\uFF70\u3099-\u309C\uFF9E\uFF9F]/;
+const NAME_SUFFIXES = ['さん', 'くん', 'ちゃん', 'さま', '様', '氏', '宛'];
+
+// かなだけの needle なら、含むかなの種類（'hira' / 'kata'）の集合。かなだけでなければ null。
+function kanaScripts(needle) {
+  const scripts = new Set();
+  for (const ch of needle) {
+    if (HIRAGANA_CHAR.test(ch)) scripts.add('hira');
+    else if (KATAKANA_CHAR.test(ch)) scripts.add('kata');
+    else if (!KANA_EITHER_CHAR.test(ch)) return null;
+  }
+  if (scripts.size === 0) { scripts.add('hira'); scripts.add('kata'); }
+  return scripts;
+}
+
+// ch が、その種類のかなの語の続きか。
+function continuesKanaWord(ch, scripts) {
+  if (!ch) return false;
+  if (KANA_EITHER_CHAR.test(ch)) return true;
+  return (scripts.has('hira') && HIRAGANA_CHAR.test(ch))
+    || (scripts.has('kata') && KATAKANA_CHAR.test(ch));
+}
 
 function matchesNeedle(line, needle) {
   if (needle.length > SHORT_NEEDLE_MAX) return line.includes(needle);
+  const kana = kanaScripts(needle);
   let from = 0;
   for (;;) {
     const i = line.indexOf(needle, from);
     if (i < 0) return false;
     const before = i > 0 ? line[i - 1] : '';
-    const after = line[i + needle.length] || '';
-    if (!ALNUM.test(before) && !ALNUM.test(after)) return true;
+    const end = i + needle.length;
+    const after = line[end] || '';
+    if (kana) {
+      if (NAME_SUFFIXES.some((s) => line.startsWith(s, end))) return true;
+      if (!continuesKanaWord(before, kana) && !continuesKanaWord(after, kana)) return true;
+    } else if (!ALNUM.test(before) && !ALNUM.test(after)) {
+      return true;
+    }
     from = i + 1;
   }
 }

@@ -293,6 +293,9 @@ func (h *Handler) actionSaveAlertRules(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]interface{}{"ok": ok, "errors": errs})
 }
 
+// maxAlertRecipients は通知先として受け付ける件数の上限。
+const maxAlertRecipients = 100
+
 func (h *Handler) actionSaveAlertRecipients(w http.ResponseWriter, r *http.Request) {
 	if err := parseActionForm(r); err != nil {
 		writeActionError(w, "リクエスト解析失敗", http.StatusBadRequest)
@@ -314,6 +317,10 @@ func (h *Handler) actionSaveAlertRecipients(w http.ResponseWriter, r *http.Reque
 		if idx > maxIdx {
 			maxIdx = idx
 		}
+	}
+	if maxIdx >= maxAlertRecipients {
+		writeActionError(w, "通知先が多すぎます", http.StatusBadRequest)
+		return
 	}
 	recipients := make([]AlertRecipient, maxIdx+1)
 	for key, vals := range r.Form {
@@ -340,6 +347,22 @@ func (h *Handler) actionSaveAlertRecipients(w http.ResponseWriter, r *http.Reque
 			recipients[idx].Email = val
 		case "enabled":
 			recipients[idx].Enabled = val == "1"
+		default:
+			// recipients[<idx>][rules][<ruleId>]: 画面のチェックボックス（チェックした分だけ "1" で届く）。
+			// 画面が出すルール（AlertRuleDefs）だけを受け付け、知らない ID は捨てる。
+			// 1 つも選ばれていなければ Rules は nil のまま保存する。nil・空は「全ルールを受け取る」
+			// （internal/alerts の Recipient.wants と、全部外れて表示する画面と同じ意味）。
+			ruleID, isRule := strings.CutPrefix(field, "rules][")
+			if !isRule || val != "1" {
+				continue
+			}
+			if _, known := AlertRuleDefs[ruleID]; !known {
+				continue
+			}
+			if recipients[idx].Rules == nil {
+				recipients[idx].Rules = map[string]bool{}
+			}
+			recipients[idx].Rules[ruleID] = true
 		}
 	}
 	// 空エントリ（name/email 両方空）を除去

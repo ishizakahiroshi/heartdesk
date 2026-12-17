@@ -4,6 +4,24 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Saving alert recipients in the UI keeps each recipient's rule selection. Before, the
+  selection was dropped and every recipient received every rule again. A recipient with
+  no rule selected receives every rule, as before; rule IDs the screen does not show are
+  ignored.
+- Outside Linux (Windows, macOS, FreeBSD) the scheduler keeps its per-job lock files in
+  the temporary folder (`os.TempDir()`) instead of `/var/lock`. On Windows, which has no
+  `/var/lock`, every job run logged `lock acquire failed ... (continuing)` and the lock did
+  not stop a second run of the same job. Linux still uses `/var/lock`.
+
+### Deprecated
+
+- `monitor.EvaluateWallOfflineAlerts` (the monitoring wall's ntfy "no contact" notice).
+  heartdesk never calls it, so that notice and its recovery notice are not sent; the
+  alert that runs is the `agent_silent` rule. It stays only for embedding applications
+  that may call it and will be removed in a later release.
+
 ## [0.3.11] - 2026-12-16
 
 ### Added

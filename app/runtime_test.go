@@ -284,6 +284,11 @@ func TestRuntimeScenario(t *testing.T) {
 		}
 		defer rt.Close()
 	case "scheduler":
+		// ジョブの鍵のファイル（Linux 以外は os.TempDir() に置く）を、この試験の一時フォルダに置く。
+		lockDir := t.TempDir()
+		for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+			t.Setenv(key, lockDir)
+		}
 		opts.SchedulerOnly = true
 		opts.ExtractJobID = "example_extract"
 		var called atomic.Int32
