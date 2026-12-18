@@ -157,6 +157,32 @@ The login page shows the "Nextcloud" login button only when `HEARTDESK_TENANT_ID
 
 Cards for a monitored agent show what that agent reported. With only the basic report from the 2026-10-21 check, cards such as system updates, services, disk and SSL show as unavailable until the agent sends the matching data.
 
+## Replacing the server without refusing requests (systemd socket activation)
+
+When systemd starts heartdesk with socket activation, heartdesk uses the socket that systemd holds instead of opening `listen_addr` itself. Restarting the service (for an update) then does not refuse requests: the ones that arrive between the old process stopping and the new one starting wait in the socket and are answered by the new process. The old process finishes the requests it is serving (up to 15 seconds) before it exits. Without socket activation heartdesk listens on `listen_addr` as before.
+
+heartdesk expects exactly one socket. A different number of sockets stops start-up with an error. The socket's address is used even when it differs from `listen_addr` (the log says so); keep the two the same.
+
+```ini
+# /etc/systemd/system/heartdesk.socket
+[Socket]
+ListenStream=127.0.0.1:8765
+
+[Install]
+WantedBy=sockets.target
+```
+
+```ini
+# /etc/systemd/system/heartdesk.service (add to the existing unit)
+[Unit]
+Requires=heartdesk.socket
+After=heartdesk.socket
+```
+
+Enable the socket once with `systemctl enable --now heartdesk.socket` (stop the service first, so that the address is free), then `systemctl restart heartdesk.service` for each update. Do not stop the socket unit during an update: while it is stopped, the address is closed.
+
+This was checked with unit tests (the socket passed by systemd is used, requests that connect before the server accepts are not refused, the variables are removed after use, and other processes' sockets or a wrong number of sockets are not taken). A restart under a real systemd has not been checked yet.
+
 ## Doctor
 
 `heartdesk-doctor` checks that the templates, the JavaScript files and the configuration agree with each other. It reads `web/templates` and `web/static` from the **current directory**, so run it from the root of this repository:

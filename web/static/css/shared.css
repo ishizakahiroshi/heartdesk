@@ -3228,6 +3228,26 @@ tr.authz-edit-panel-row > td {
 .vsh-na { color: var(--text-secondary); }
 .vsh-agent-link { color: var(--link-color, #3498db); text-decoration: none; }
 .vsh-agent-link:hover { text-decoration: underline; }
+/* 1 マスの状態。色だけにせず、必ず文字と組で出す */
+.vsh-st { display: inline-block; border: 2px solid transparent; border-radius: 8px; padding: 1px 8px; line-height: 1.4; white-space: nowrap; }
+.vsh-st small { display: block; font-size: 0.72rem; opacity: 0.85; white-space: normal; }
+.vsh-ok { background: rgba(76, 175, 80, 0.12); border-color: #4caf50; }
+.vsh-warn { background: rgba(255, 152, 0, 0.14); border-color: #ff9800; }
+.vsh-down { background: rgba(244, 67, 54, 0.14); border-color: #f44336; }
+.vsh-unk { background: rgba(128, 128, 128, 0.16); border-color: #9e9e9e; }
+.vsh-absent { border: 2px dashed var(--border-color); color: var(--text-secondary); }
+.vsh-plain { border-color: var(--border-color); }
+.vsh-summary, .vsh-legend { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 10px; font-size: 0.82rem; }
+.vsh-legend { margin: 10px 0 0; font-size: 0.76rem; }
+.vsh-table-wrap { overflow-x: auto; }
+.vsh-table td { vertical-align: top; }
+.vsh-name { white-space: nowrap; }
+.vsh-more { margin-left: 8px; font-size: 0.72rem; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border-color); background: transparent; color: inherit; cursor: pointer; }
+.vsh-detail-row[hidden] { display: none; }
+.vsh-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 16px; font-size: 0.8rem; }
+.vsh-detail b { display: block; }
+.vsh-detail small { display: block; color: var(--text-secondary); }
+.vsh-detail ul { margin: 2px 0; padding-left: 1.2em; }
 
 /* ---- vendor-cve-check (vcc-*) ---- */
 .vcc-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }

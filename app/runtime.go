@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -478,7 +477,7 @@ func (r *Runtime) Run(ctx context.Context) error {
 			}
 		}
 	})
-	listener, err := net.Listen("tcp", r.addr)
+	listener, err := listen(r.addr, processListenEnv())
 	if err != nil {
 		return err
 	}

@@ -4,7 +4,36 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.12] - 2026-12-18
+
+### Added
+
+- systemd socket activation: when systemd passes a listening socket (`LISTEN_PID` /
+  `LISTEN_FDS`), the server uses it instead of opening `listen_addr`. Restarting the
+  service for an update then keeps the address open, and requests that arrive while the
+  process is being replaced wait instead of being refused. Exactly one socket is accepted;
+  any other count stops start-up with an error. See "Replacing the server without
+  refusing requests" in the README. Without socket activation nothing changes.
+
+### Changed
+
+- The Vendor Console card "サーバー健全性" shows, in one row per server, when the server
+  last reported, the security updates left, the main runtimes (PHP, web server, database,
+  Redis) with their versions, the certificate expiry, the fail2ban bans in force and the
+  latest backup file. Each cell is one of "fine", "action needed", "unknown" (not
+  received, unreadable or old) or "not received" (the collector sends nothing), and a
+  "理由" button opens the details. Values that are missing or older than 36 hours are
+  shown as unknown, never as "none" or "0": an update list that was never fetched or is
+  older than 36 hours no longer reads as "no updates". Rows with something to do or
+  something unknown come first. The source of a runtime (`sury`, Ubuntu or other) is an
+  estimate from the package version string, not the apt origin. Kernel updates and held
+  packages moved from their own columns into the update cell and the details.
+
 ### Fixed
+
+- The status dots of the "サーバー健全性" card were never coloured: the card put the
+  colour class on the dot itself, but the stylesheet colours a dot only inside an element
+  with that class. The card now uses its own labelled cells.
 
 - Saving alert recipients in the UI keeps each recipient's rule selection. Before, the
   selection was dropped and every recipient received every rule again. A recipient with
