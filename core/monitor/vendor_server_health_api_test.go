@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/ishizakahiroshi/heartdesk/internal/config"
 )
 
 // vshCollectors は buildVendorServerHealthRow に渡す collector の読み出しを、名前 → JSON の表で作る。
@@ -218,5 +220,65 @@ func TestVendorPackageOrigin(t *testing.T) {
 		if got != c.want {
 			t.Fatalf("%s %s: origin = %q, want %q", c.name, c.version, got, c.want)
 		}
+	}
+}
+
+// vshAgentIDs は vendorVPSAgentsFrom の結果を「agent ID=名前」の並びにする。
+func vshAgentIDs(refs []vendorAgentRef) []string {
+	out := make([]string, 0, len(refs))
+	for _, r := range refs {
+		out = append(out, r.agentID+"="+r.label)
+	}
+	return out
+}
+
+// テナントを使う構成では config の台が自分のテナントに絞られる。集約の Monitor に報告が届いたほかのテナントの VPS も並べる。
+func TestVendorVPSAgentsFromAddsReportedAgents(t *testing.T) {
+	cfg := &config.AppConfig{Agents: map[string]config.AgentConfig{
+		"alpha-vps-one":    {AgentType: "vps", AgentLabel: "alpha one"},
+		"alpha-rental-two": {AgentType: "rental"},
+	}}
+	seen := []*AgentLastSeen{
+		{AgentID: "alpha-vps-one", AgentLabel: "reported label", AgentType: "vps"},
+		{AgentID: "beta-vps-three", AgentLabel: "beta three", AgentType: "vps"},
+		{AgentID: "beta-rental-four", AgentLabel: "beta four", AgentType: "rental"},
+		{AgentID: "gamma-vps-five", AgentType: "VPS"},
+		{AgentID: "gamma-unknown-six", AgentType: ""},
+		nil,
+		{AgentID: " "},
+	}
+	got := vshAgentIDs(vendorVPSAgentsFrom(cfg, seen))
+	want := []string{"alpha-vps-one=alpha one", "beta-vps-three=beta three", "gamma-vps-five=gamma-vps-five"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// config に書いた種類は報告に勝つ。config で種類が空のときだけ報告の種類を使い、名前も報告から補う。
+func TestVendorVPSAgentsFromConfigTypeWins(t *testing.T) {
+	cfg := &config.AppConfig{Agents: map[string]config.AgentConfig{
+		"alpha-x": {AgentType: "rental"},
+		"alpha-y": {},
+	}}
+	seen := []*AgentLastSeen{
+		{AgentID: "alpha-x", AgentType: "vps"},
+		{AgentID: "alpha-y", AgentLabel: "reported y", AgentType: "vps"},
+	}
+	got := vshAgentIDs(vendorVPSAgentsFrom(cfg, seen))
+	want := []string{"alpha-y=reported y"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// 報告がまだ 1 つも届いていなくても、config の VPS は並ぶ（これまでどおり）。config が無くても報告の VPS は並ぶ。
+func TestVendorVPSAgentsFromEitherSideAlone(t *testing.T) {
+	cfg := &config.AppConfig{Agents: map[string]config.AgentConfig{"alpha-vps-one": {AgentType: "vps"}}}
+	if got := vshAgentIDs(vendorVPSAgentsFrom(cfg, nil)); !slices.Equal(got, []string{"alpha-vps-one=alpha-vps-one"}) {
+		t.Fatalf("config only: got %v", got)
+	}
+	seen := []*AgentLastSeen{{AgentID: "beta-vps-two", AgentType: "vps"}}
+	if got := vshAgentIDs(vendorVPSAgentsFrom(nil, seen)); !slices.Equal(got, []string{"beta-vps-two=beta-vps-two"}) {
+		t.Fatalf("reports only: got %v", got)
 	}
 }

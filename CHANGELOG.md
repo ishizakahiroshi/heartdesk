@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.13] - 2026-12-18
+
+### Fixed
+
+- The Vendor Console cards "サーバー健全性" and "CVE で当たる台を調べる" now also list the VPS
+  agents that report to this Monitor but are not defined in its own configuration. With
+  `tenants.toml`, a Monitor only loads the agents of its own tenant, so an aggregating
+  Monitor showed only its own server although the reports of the other tenants' servers
+  had arrived. The same agents were already shown in "テナント × Agent ビュー". The agent
+  type and label written in the configuration still take precedence over the reported ones.
+
 ## [0.3.12] - 2026-12-18
 
 ### Added

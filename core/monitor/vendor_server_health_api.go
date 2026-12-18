@@ -87,21 +87,58 @@ type vendorServerHealthResp struct {
 	Rows []vendorServerHealthRow `json:"rows"`
 }
 
-// vendorVPSAgents は Vendor Console が対象にする台（config に登録済みの VPS）を、
-// テナント・agent ID の順に返す。「サーバー健全性」と「CVE で当たる台を調べる」が使う。
+// vendorVPSAgents は Vendor Console が対象にする台を、テナント・agent ID の順に返す。
+// 「サーバー健全性」と「CVE で当たる台を調べる」が使う。
 func vendorVPSAgents(appCfg *config.AppConfig) []vendorAgentRef {
+	return vendorVPSAgentsFrom(appCfg, agentLastSeenSnapshot())
+}
+
+// vendorVPSAgentsFrom は、config に登録済みの VPS に、この Monitor へ報告が届いた VPS を足して返す。
+// テナントを使う構成では config の台が自分のテナントに絞られるため、集約の Monitor に届くほかのテナントの台は
+// 報告の側から拾う（「テナント × Agent ビュー」と同じ集め方）。種類と名前は、config に書いた値を報告より優先する。
+func vendorVPSAgentsFrom(appCfg *config.AppConfig, seen []*AgentLastSeen) []vendorAgentRef {
+	seenByID := make(map[string]*AgentLastSeen, len(seen))
+	for _, s := range seen {
+		if s != nil && strings.TrimSpace(s.AgentID) != "" {
+			seenByID[s.AgentID] = s
+		}
+	}
 	var entries []vendorAgentRef
+	added := map[string]struct{}{}
 	if appCfg != nil {
 		for agentID, cfg := range appCfg.Agents {
-			if config.NormalizeAgentType(cfg.AgentType) != "vps" {
+			reportedType := ""
+			if s := seenByID[agentID]; s != nil {
+				reportedType = s.AgentType
+			}
+			added[agentID] = struct{}{}
+			if appCfg.EffectiveAgentType(agentID, reportedType) != "vps" {
 				continue
 			}
 			label := cfg.AgentLabel
+			if label == "" {
+				if s := seenByID[agentID]; s != nil {
+					label = strings.TrimSpace(s.AgentLabel)
+				}
+			}
 			if label == "" {
 				label = agentID
 			}
 			entries = append(entries, vendorAgentRef{agentID: agentID, label: label})
 		}
+	}
+	for agentID, s := range seenByID {
+		if _, ok := added[agentID]; ok {
+			continue
+		}
+		if config.NormalizeAgentType(s.AgentType) != "vps" {
+			continue
+		}
+		label := strings.TrimSpace(s.AgentLabel)
+		if label == "" {
+			label = agentID
+		}
+		entries = append(entries, vendorAgentRef{agentID: agentID, label: label})
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		ti := tenantIDFromAgentIDVendor(entries[i].agentID)
