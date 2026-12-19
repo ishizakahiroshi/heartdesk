@@ -3,11 +3,14 @@ name: gitleaks
 # 秘密（トークン・鍵・パスワードの形の文字列）が入った commit を、push のときに gitleaks で見つける。
 # 手元の commit の検査（hook）を通らない commit（GitHub の上で作られたもの・ほかの人の PC から来たもの）を見るために置く。
 # 2026-10-21 追加。既知の見本の値の例外はリポの .gitleaks.toml（ファイルと値の両方が合うときだけ許す）に書く。
-# 個人アカウントのリポなので gitleaks のライセンスキーは要らない。
 # pull_request では起動しない。PR の commit は branch への push の時点で同じ検査を通っている。
-# 2026-10-21: 手元で作る commit は手元の pre-commit の hook で検査する。GitHub では、外の AI（bot アカウント ishizakahiroshi-bot）が push したときと、手動のときだけ走らせる。
-# bot の作業 branch への push で走るので、PR の commit も見る。
-# 2026-12-15: main への push でも走らせる。main は管理者のアカウントが push するので、actor が bot にならない。
+# 2026-12-19: push した名義で絞るのをやめ、すべての push で走らせる（公開リポになり、実行時間の課金が
+# 無くなったため。heartdesk #10）。あわせて gitleaks-action をやめ、版と SHA-256 を固定した gitleaks の
+# CLI を直接呼ぶ。action は push の範囲を --first-parent で渡すため、merge の 2 番目の親の側から入った
+# commit を見なかった。範囲は scripts/gitleaks-push-range.sh が first-parent なしで作る
+# （agent-board の同じ仕組みを持ってきた）。
+# gitleaks を上げるときは、リリースの checksums.txt の linux_x64 の行で GITLEAKS_SHA256 も替える。
+# .gitleaks.toml の [[allowlists]] condition = "AND" を読める版（8.30.1 で確認）を使うこと。
 
 on:
   push:
@@ -18,7 +21,8 @@ permissions:
 
 jobs:
   gitleaks:
-    if: github.event_name == 'workflow_dispatch' || github.actor == 'ishizakahiroshi-bot' || github.ref == 'refs/heads/main'
+    # branch・tag を消す push には見る commit が無い。
+    if: github.event_name != 'push' || github.event.deleted != true
     runs-on: ubuntu-latest
     steps:
       - name: Checkout (full history)
@@ -26,12 +30,34 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Run gitleaks
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+      - name: Install gitleaks
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # .gitleaks.toml uses [[allowlists]] with condition = "AND", which the action's default (older) gitleaks
-          # ignores; a full-history scan then reported the known sample values as leaks. Pin a version that supports it.
           GITLEAKS_VERSION: 8.30.1
-          GITLEAKS_ENABLE_COMMENTS: false
-          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" version
+
+      - name: Run gitleaks
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            opts="$(bash scripts/gitleaks-push-range.sh "$BEFORE" "$AFTER" "$REF_NAME" "$REF_TYPE" "$DEFAULT_BRANCH")"
+            echo "scan range: $opts"
+            "$RUNNER_TEMP/gitleaks" git --no-banner --redact --verbose --log-opts="$opts" .
+          else
+            echo "scan range: full history"
+            "$RUNNER_TEMP/gitleaks" git --no-banner --redact --verbose .
+          fi

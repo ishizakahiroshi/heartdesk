@@ -1,0 +1,16 @@
+version: 2
+
+# Keeps Go dependencies and the GitHub Actions used by CI current. Each update arrives
+# as a reviewable pull request that validate.yml checks. (Added 2026-12-19, heartdesk #10.)
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
