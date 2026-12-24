@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- The wall view has a new layout. The headline says how many servers need
+  attention, every server card shows its full status reason and CPU, memory and
+  disk meters, and the latest events are listed in words above the timeline. The
+  layout follows the pane width by itself, so the layout button is gone. Settings
+  are split into two tabs, deleting a known device takes two presses, and the
+  detail sheet no longer blinks or loses its scroll position on refresh.
+
 - `users.toml` has a new `tenant_id` field. When `tenants.toml` is in use, every
   `tenant_admin` and `tenant_user` must have a `tenant_id` listed in
   `tenants.toml`, or start-up stops with an error that names the user. The

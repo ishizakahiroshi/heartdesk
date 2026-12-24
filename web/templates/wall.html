@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>{{.PageTitle}}</title>
@@ -18,23 +19,13 @@
     この画面が更新できていません（最終 <span id="wall-net-last">--:--</span>）
   </div>
 
-  <!-- Top bar -->
-  <header class="wall-topbar">
-    <div class="wall-topbar-left">
-      <button type="button" id="wall-back-btn" class="wall-back-btn" hidden>‹ 一覧へ</button>
-      <h1 id="wall-title" class="wall-title">サーバー監視</h1>
-      <div id="wall-counts" class="wall-counts">
-        <span class="wall-pill p-ok" id="wall-count-ok">● 正常 0</span>
-        <span class="wall-pill p-warn" id="wall-count-warn">▲ 注意 0</span>
-        <span class="wall-pill p-bad" id="wall-count-bad">✕ 異常 0</span>
-      </div>
-    </div>
-    <div class="wall-topbar-right">
-      <span id="wall-updated" class="wall-updated">--:-- 更新</span>
-      <button type="button" id="wall-compact-btn" class="wall-btn" title="iPad 2分割向けの1行表示を切り替え">2分割</button>
-      <button type="button" id="wall-settings-btn" class="wall-btn" title="通知と知っている端末の設定">⚙ 設定</button>
-      <a href="{{.MonitorBase}}/?view=agents_overview" class="wall-btn wall-link-btn" title="通常の管理画面へ戻る">詳細管理</a>
-    </div>
+  <!-- Head: the answer first, one settings button, nothing else -->
+  <header class="wall-head">
+    <button type="button" id="wall-back-btn" class="wall-btn" hidden>‹ 戻る</button>
+    <h1 id="wall-title" class="wall-title" aria-live="polite">サーバー監視</h1>
+    <span id="wall-updated" class="wall-updated">--:-- 更新</span>
+    <a href="{{.MonitorBase}}/?view=agents_overview" class="wall-btn wall-link-btn" title="通常の管理画面へ戻る">詳細管理</a>
+    <button type="button" id="wall-settings-btn" class="wall-btn">設定</button>
   </header>
 
   <!-- Alert banner strip (unknown SSH / offline) -->
@@ -46,70 +37,76 @@
       <div class="wall-empty">読み込み中...</div>
     </section>
 
-    <section id="wall-siblings-card" class="wall-tl-card" aria-label="兄弟の活動" hidden>
-      <div class="wall-tl-head">
-        <h2>兄弟</h2>
-        <span class="wall-tl-hint" id="wall-siblings-meta"></span>
+    <section class="wall-card" aria-labelledby="wall-today-h">
+      <h2 id="wall-today-h">今日の出来事</h2>
+      <div id="wall-recent" class="wall-recent"></div>
+      <div id="wall-timeline-lanes" class="wall-tl-lanes"></div>
+      <div class="wall-legend">
+        <span><i class="wall-dot c-blue"></i>入室（色は端末の印）</span>
+        <span><i class="wall-dot c-amber"></i>sudo</span>
+        <span><i class="wall-dot c-red"></i>登録外の入室</span>
+        <span><i class="wall-dot is-bar"></i>AI の起動中</span>
+      </div>
+    </section>
+
+    <section id="wall-siblings-card" class="wall-card" aria-labelledby="wall-siblings-h" hidden>
+      <div class="wall-card-head">
+        <h2 id="wall-siblings-h">兄弟の動き</h2>
+        <span class="wall-muted" id="wall-siblings-meta"></span>
       </div>
       <div id="wall-siblings" class="wall-siblings"></div>
     </section>
-
-    <section id="wall-timeline-card" class="wall-tl-card" aria-label="今日の出来事">
-      <div class="wall-tl-head">
-        <h2>今日の出来事（0時 → 今）</h2>
-        <span class="wall-tl-hint">点を押すと中身が出ます</span>
-      </div>
-      <div id="wall-timeline-lanes" class="wall-tl-lanes"></div>
-      <div class="wall-legend">
-        <span><b class="lg-in">●</b> 入室</span>
-        <span><b class="lg-sudo">●</b> sudo</span>
-        <span><b class="lg-ai">▬</b> AI 稼働</span>
-        <span><b class="lg-bad">◆</b> 見覚えのない入室</span>
-      </div>
-    </section>
   </main>
 
-  <!-- Detail view: S-02 (modal over the overview) -->
-  <section id="wall-detail-view" class="wall-detail-modal" hidden>
-    <div class="wall-detail-modal-box" role="dialog" aria-modal="true" aria-labelledby="wall-detail-title">
-      <div class="wall-detail-modal-head">
-        <h2 id="wall-detail-title" class="wall-detail-modal-title">読み込み中...</h2>
-        <button type="button" id="wall-detail-close" class="wall-btn wall-detail-close" aria-label="閉じる">✕ 閉じる</button>
+  <!-- Detail view: S-02 (sheet over the overview) -->
+  <section id="wall-detail-view" class="wall-sheet" hidden>
+    <div class="wall-sheet-box" role="dialog" aria-modal="true" aria-labelledby="wall-detail-title">
+      <div class="wall-sheet-head">
+        <h2 id="wall-detail-title" class="wall-title">読み込み中...</h2>
+        <button type="button" id="wall-detail-close" class="wall-btn">閉じる</button>
       </div>
-    <div id="wall-detail-status-bar" class="wall-detail-status-bar"></div>
-    <div class="wall-detail-grid">
-      <div class="wall-panel">
-        <h3>メトリクス</h3>
-        <div id="wall-detail-metrics" class="wall-metrics-grid"></div>
-        <h3 class="wall-panel-sub">24 時間のグラフ</h3>
-        <div id="wall-detail-chart" class="wall-detail-chart"></div>
-        <div class="wall-legend">
-          <span><b class="lg-sudo">━</b> CPU</span>
-          <span><b class="lg-in">━</b> メモリ</span>
-          <span><b class="lg-temp">━</b> CPU温度（30〜100℃）</span>
+      <div class="wall-sheet-body">
+        <div id="wall-detail-status-bar" class="wall-detail-status"></div>
+        <div class="wall-card">
+          <h3>今動いているもの</h3>
+          <div id="wall-detail-active" class="wall-rows"></div>
         </div>
-        <h3 class="wall-panel-sub">今動いているもの</h3>
-        <div id="wall-detail-active" class="wall-rows"></div>
-      </div>
-      <div class="wall-panel">
-        <div class="wall-panel-head">
-          <h3>記録（新しい順）</h3>
-          <span id="wall-detail-retention" class="wall-muted"></span>
+        <div class="wall-card">
+          <h3>24 時間のグラフ</h3>
+          <div id="wall-detail-chart" class="wall-detail-chart"></div>
+          <div class="wall-legend">
+            <span><i class="wall-dot is-bar ln-cpu"></i>CPU</span>
+            <span><i class="wall-dot is-bar ln-mem"></i>メモリ</span>
+            <span><i class="wall-dot is-bar ln-temp"></i>CPU温度（30〜100℃）</span>
+          </div>
         </div>
-        <div id="wall-detail-events" class="wall-rows wall-rows-scroll"></div>
+        <div class="wall-card">
+          <h3>くわしい数字</h3>
+          <div id="wall-detail-metrics" class="wall-metrics-grid"></div>
+        </div>
+        <div class="wall-card">
+          <div class="wall-card-head">
+            <h3>記録（新しい順）</h3>
+            <span id="wall-detail-retention" class="wall-muted"></span>
+          </div>
+          <div id="wall-detail-events" class="wall-rows"></div>
+        </div>
       </div>
-    </div>
     </div>
   </section>
 
   <!-- Settings view: S-06 -->
   <section id="wall-settings-view" class="wall-settings-view" hidden>
-    <div class="wall-detail-grid">
-      <form id="wall-settings-form" class="wall-panel">
+    <div id="wall-settings-tabs" class="wall-segments" role="group" aria-label="設定の種類">
+      <button type="button" data-settings-tab="notify" aria-pressed="true">知らせ方</button>
+      <button type="button" data-settings-tab="devices" aria-pressed="false">知っている端末</button>
+    </div>
+      <form id="wall-settings-form" class="wall-settings-page">
+        <div class="wall-card">
         <h3>何が起きたら知らせるか</h3>
         <div class="wall-toggle-list">
           <label class="wall-toggle-row">
-            <span><b>見覚えのない端末からの入室</b><small>右の「知っている端末」以外から SSH で入ったとき</small></span>
+            <span><b>見覚えのない端末からの入室</b><small>「知っている端末」に無い端末から SSH で入ったとき</small></span>
             <input type="checkbox" name="notify_unknown_ssh">
           </label>
           <label class="wall-toggle-row">
@@ -129,12 +126,14 @@
             <input type="checkbox" name="notify_high_load_or_long_ai">
           </label>
           <label class="wall-toggle-row">
-            <span><b>この画面の上の帯に表示</b><small>iPad・ブラウザ上部に異常帯を出す</small></span>
+            <span><b>この画面の上の帯に表示</b><small>異常のとき、画面の上に赤い帯を出す</small></span>
             <input type="checkbox" name="banner_enabled">
           </label>
         </div>
 
-        <h3 class="wall-panel-sub">しきい値</h3>
+        </div>
+        <div class="wall-card">
+        <h3>しきい値</h3>
         <div class="wall-num-grid">
           <label>連絡途絶（分）<input type="number" name="offline_minutes" min="1" max="1440"></label>
           <label>メモリ注意（%）<input type="number" name="mem_warn_percent" min="1" max="100"></label>
@@ -143,7 +142,9 @@
           <label>記録の保持（日）<input type="number" name="retention_days" min="1" max="365"></label>
         </div>
 
-        <h3 class="wall-panel-sub">スマホ通知（ntfy）</h3>
+        </div>
+        <div class="wall-card">
+        <h3>スマホ通知（ntfy）</h3>
         <label class="wall-toggle-row">
           <span><b>ntfy 通知を使う</b><small>常設サーバーの ntfy へ送信</small></span>
           <input type="checkbox" name="ntfy_enabled">
@@ -155,23 +156,25 @@
           <label>または直接トークン（保存済みは空のまま維持）<input type="password" name="ntfy_token" autocomplete="new-password" placeholder="変更するときだけ入力"></label>
         </div>
         <div id="wall-token-status" class="wall-muted"></div>
-        <div class="wall-form-actions">
+        </div>
+        <div class="wall-form-actions wall-save-bar">
           <button type="submit" class="wall-btn wall-btn-primary">設定を保存</button>
           <button type="button" id="wall-ntfy-test-btn" class="wall-btn">テスト通知を送る</button>
           <span id="wall-settings-msg" class="wall-msg"></span>
         </div>
       </form>
 
-      <div class="wall-panel">
+      <div id="wall-settings-devices" class="wall-settings-page" hidden>
+        <div class="wall-card">
         <h3>知っている端末・入室者の印</h3>
         <p class="wall-muted">端末や SSH ユーザーごとに「印（アイコン＋色＋名前）」を付けられます。未登録の端末からの入室は赤で警告します。</p>
         <div id="wall-known-devices" class="wall-rows"></div>
+        </div>
 
-        <form id="wall-device-add-form" class="wall-device-add">
-          <h4 id="wall-device-form-title">端末・印を追加</h4>
+        <form id="wall-device-add-form" class="wall-card">
+          <h3 id="wall-device-form-title">端末・印を追加</h3>
           <input type="hidden" name="edit_id" value="">
           <div class="wall-picker-row">
-            <span class="wall-muted">印:</span>
             <div class="wall-icon-presets" id="wall-icon-presets">
               <button type="button" class="wall-preset-btn active" data-pick-icon="💻" title="PC・母艦">💻</button>
               <button type="button" class="wall-preset-btn" data-pick-icon="👤" title="本人">👤</button>
@@ -181,19 +184,23 @@
               <button type="button" class="wall-preset-btn" data-pick-icon="🛡" title="監視">🛡</button>
             </div>
             <input type="text" name="icon" value="💻" maxlength="4" class="wall-icon-input" aria-label="アイコン">
-            <span class="wall-muted">色:</span>
+          </div>
+          <div class="wall-num-grid">
+            <label>色
             <select name="color" class="wall-color-select" aria-label="色">
               <option value="blue">青（本人・PC）</option>
               <option value="green">緑（管理）</option>
               <option value="purple">紫（AI）</option>
               <option value="amber">黄（その他）</option>
             </select>
-            <span class="wall-muted">扱い:</span>
+            </label>
+            <label>扱い
             <select name="role" class="wall-color-select" aria-label="扱い">
               <option value="actor">通常（入室表示）</option>
               <option value="machine">機械連携（非表示・集計のみ）</option>
               <option value="inactive">休止経路（出たら赤警告）</option>
             </select>
+            </label>
           </div>
           <div class="wall-field-grid">
             <label>表示名（印の名前）<input type="text" name="label" placeholder="例: 母艦 / 本人スマホ / 外部AI"></label>
@@ -208,7 +215,6 @@
           </div>
         </form>
       </div>
-    </div>
   </section>
 
   <!-- Event popover modal (when clicking timeline dots) -->
@@ -221,6 +227,7 @@
       <div id="wall-popover-body" class="wall-popover-body"></div>
     </div>
   </div>
+  <div id="wall-toast" class="wall-toast" role="status" hidden></div>
 </div>
 <script src="{{.StaticBase}}/js/wall.js?v={{.AssetVersion}}"></script>
 </body>

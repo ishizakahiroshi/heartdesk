@@ -5,6 +5,8 @@
   // the 🌡 icon / metric value, they do not change server health status.
   const TEMP_WARN_C = 80;
   const TEMP_DANGER_C = 90;
+  // A meter turns amber from here. Display-only as well.
+  const METER_HIGH_PERCENT = 90;
   // Temperature chart scale (°C) mapped onto the chart's 0-100% axis.
   const TEMP_CHART_MIN_C = 30;
   const TEMP_CHART_MAX_C = 100;
@@ -24,8 +26,8 @@
     view: 'overview', // 'overview' | 'detail' | 'settings'
     detailAgentId: '',
     detailOpener: null,
-    layoutMode: body.dataset.compactDefault === '1' ? 'compact' : 'auto', // 'auto' | 'compact' | 'wide'
-    density: 'wide', // 'narrow' | 'compact' | 'wide'
+    forceCompact: body.dataset.compactDefault === '1', // ?compact=1 / ?mode=split
+    density: 'wide', // 'compact' | 'wide'
     lastSuccessTime: '',
     summary: null,
     timerId: null,
@@ -36,12 +38,7 @@
     netLast: document.getElementById('wall-net-last'),
     backBtn: document.getElementById('wall-back-btn'),
     title: document.getElementById('wall-title'),
-    counts: document.getElementById('wall-counts'),
-    countOk: document.getElementById('wall-count-ok'),
-    countWarn: document.getElementById('wall-count-warn'),
-    countBad: document.getElementById('wall-count-bad'),
     updated: document.getElementById('wall-updated'),
-    compactBtn: document.getElementById('wall-compact-btn'),
     settingsBtn: document.getElementById('wall-settings-btn'),
     alertBanners: document.getElementById('wall-alert-banners'),
     overviewView: document.getElementById('wall-overview-view'),
@@ -50,6 +47,8 @@
     siblings: document.getElementById('wall-siblings'),
     siblingsMeta: document.getElementById('wall-siblings-meta'),
     timelineLanes: document.getElementById('wall-timeline-lanes'),
+    recent: document.getElementById('wall-recent'),
+    toast: document.getElementById('wall-toast'),
     detailView: document.getElementById('wall-detail-view'),
     detailTitle: document.getElementById('wall-detail-title'),
     detailClose: document.getElementById('wall-detail-close'),
@@ -61,6 +60,8 @@
     detailRetention: document.getElementById('wall-detail-retention'),
     settingsView: document.getElementById('wall-settings-view'),
     settingsForm: document.getElementById('wall-settings-form'),
+    settingsTabs: document.getElementById('wall-settings-tabs'),
+    settingsDevices: document.getElementById('wall-settings-devices'),
     settingsMsg: document.getElementById('wall-settings-msg'),
     tokenStatus: document.getElementById('wall-token-status'),
     ntfyTestBtn: document.getElementById('wall-ntfy-test-btn'),
@@ -136,32 +137,22 @@
     return data;
   }
 
-  function computeDensity() {
-    const w = window.innerWidth;
-    if (state.layoutMode === 'wide') return 'wide';
-    if (state.layoutMode === 'compact') return w < 360 ? 'narrow' : 'compact';
-    // Auto responsive density driven by actual pane/viewport width
-    if (w < 360) return 'narrow';
-    if (w < 620) return 'compact';
-    return 'wide';
-  }
-
-  function applyCompactMode() {
-    const next = computeDensity();
+  // The layout follows the pane width on its own: dragging the split divider
+  // is the only control, so there is no layout button to understand.
+  function applyDensity() {
+    const next = state.forceCompact || window.innerWidth < 620 ? 'compact' : 'wide';
     const changed = state.density !== next;
     state.density = next;
-    body.dataset.density = next;
-    body.classList.toggle('is-compact', next === 'compact' || next === 'narrow');
-    body.classList.toggle('is-narrow', next === 'narrow');
-    el.compactBtn.classList.toggle('active', state.layoutMode !== 'auto');
-    if (state.layoutMode === 'auto') {
-      el.compactBtn.textContent = next === 'narrow' ? '🔹 自動(小)' : next === 'compact' ? '☰ 自動(中)' : '⊞ 自動(大)';
-    } else if (state.layoutMode === 'compact') {
-      el.compactBtn.textContent = '☰ 1行固定';
-    } else {
-      el.compactBtn.textContent = '⊞ タイル固定';
-    }
+    body.classList.toggle('is-compact', next === 'compact');
     return changed;
+  }
+
+  let toastTimer = null;
+  function toast(text) {
+    el.toast.textContent = text;
+    el.toast.hidden = false;
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => { el.toast.hidden = true; }, 6000);
   }
 
   function setView(nextView, agentId, opener) {
@@ -175,9 +166,11 @@
     el.settingsView.hidden = nextView !== 'settings';
     document.body.classList.toggle('wall-modal-open', nextView === 'detail');
     el.backBtn.hidden = nextView !== 'settings';
-    el.counts.hidden = nextView === 'settings';
+    el.updated.hidden = nextView === 'settings';
+    el.settingsBtn.hidden = nextView === 'settings';
+    body.classList.toggle('is-settings', nextView === 'settings');
     if (nextView === 'overview') {
-      el.title.textContent = 'サーバー監視';
+      renderHeadline(state.summary);
       refreshOverview();
       if (wasDetail && state.detailOpener && document.contains(state.detailOpener)) {
         state.detailOpener.focus();
@@ -186,19 +179,21 @@
     } else if (nextView === 'detail') {
       if (opener) state.detailOpener = opener;
       el.detailClose.focus();
-      loadDetail(state.detailAgentId);
+      loadDetail(state.detailAgentId, true);
     } else if (nextView === 'settings') {
-      el.title.textContent = '通知の設定';
+      el.title.textContent = '設定';
+      el.title.dataset.tone = '';
+      window.scrollTo(0, 0);
       loadSettings();
     }
   }
 
-  function buildSparkSVG(points, strokeColor, stale) {
+  function buildSparkSVG(points, stale) {
     if (stale) {
-      return '<svg class="wall-spark-svg" viewBox="0 0 100 24"><line x1="0" y1="12" x2="100" y2="12" stroke="#5c3a3a" stroke-dasharray="4 4" stroke-width="2"/></svg>';
+      return '<svg class="wall-spark-svg" viewBox="0 0 100 24"><line x1="0" y1="12" x2="100" y2="12" class="wall-spark-stale" stroke-dasharray="4 4" stroke-width="2"/></svg>';
     }
     if (!points || points.length === 0) {
-      return '<svg class="wall-spark-svg" viewBox="0 0 100 24"><line x1="0" y1="20" x2="100" y2="20" stroke="#2c3440" stroke-width="1.5"/></svg>';
+      return '<svg class="wall-spark-svg" viewBox="0 0 100 24"><line x1="0" y1="20" x2="100" y2="20" class="wall-spark-base" stroke-width="1.5"/></svg>';
     }
     const pts = points.length === 1 ? [points[0], points[0]] : points;
     const coords = pts.map((v, idx) => {
@@ -207,7 +202,7 @@
       const y = 22 - (clamped / 100) * 19;
       return x.toFixed(1) + ',' + y.toFixed(1);
     }).join(' ');
-    return '<svg class="wall-spark-svg" viewBox="0 0 100 24"><polyline fill="none" stroke="' + strokeColor + '" stroke-width="2" points="' + coords + '"/></svg>';
+    return '<svg class="wall-spark-svg" viewBox="0 0 100 24"><polyline class="wall-spark-line" fill="none" stroke-width="2" points="' + coords + '"/></svg>';
   }
 
   function fmtKB(kb) {
@@ -268,15 +263,18 @@
       : '';
     el.siblingsMeta.innerHTML = esc(genTxt) +
       (sib.stale ? ' <span class="wall-sib-stale">古い情報（2時間以上前）</span>' : '');
-    el.siblings.innerHTML = sib.siblings.map((s) =>
-      '<div class="wall-sib-row' + (sib.stale ? ' is-stale' : '') + '">' +
-        '<span class="wall-sib-name">' + esc(s.name || s.id) + '</span>' +
-        '<span>最終活動 ' + esc(fmtRelative(s.last_activity_at)) + '</span>' +
-        '<span>今日 ' + esc(fmtCount(s.activity_today)) + ' / 7日 ' + esc(fmtCount(s.activity_7d)) + '</span>' +
-        '<span>進行中 ' + esc(fmtCount(s.in_progress)) + ' / 完了7日 ' + esc(fmtCount(s.done_7d)) + '</span>' +
-        (s.note ? '<span class="wall-muted">' + esc(s.note) + '</span>' : '') +
-      '</div>'
-    ).join('');
+    // "In progress" is a column only when at least one source reported it.
+    const hasProgress = sib.siblings.some((s) => s.in_progress != null);
+    const cell = (v) => '<td>' + esc(fmtCount(v)) + '</td>';
+    el.siblings.innerHTML = '<table class="wall-table' + (sib.stale ? ' is-stale' : '') + '"><thead><tr>' +
+      '<th scope="col">名前</th><th scope="col">最終活動</th><th scope="col">今日</th><th scope="col">7日</th>' +
+      (hasProgress ? '<th scope="col">進行中</th>' : '') + '<th scope="col">完了<small>（7日）</small></th></tr></thead><tbody>' +
+      sib.siblings.map((s) =>
+        '<tr><th scope="row">' + esc(s.name || s.id) + (s.note ? '<small>' + esc(s.note) + '</small>' : '') + '</th>' +
+        '<td>' + esc(fmtRelative(s.last_activity_at)) + '</td>' +
+        cell(s.activity_today) + cell(s.activity_7d) +
+        (hasProgress ? cell(s.in_progress) : '') + cell(s.done_7d) + '</tr>'
+      ).join('') + '</tbody></table>';
   }
 
   // Compact metrics grid for the detail panel. Rows appear only when the
@@ -326,31 +324,38 @@
     return rows.length > 0 ? rows.join('') : '<div class="wall-muted">メトリクスはまだありません。</div>';
   }
 
+  // The headline answers "is everything all right?" in one line.
+  function renderHeadline(data) {
+    const c = data && data.counts;
+    if (!c) { el.title.textContent = 'サーバー監視'; el.title.dataset.tone = ''; return; }
+    const total = (data.servers || []).length;
+    const parts = [];
+    if (c.bad > 0) parts.push('異常 ' + c.bad + ' 台');
+    if (c.warn > 0) parts.push('注意 ' + c.warn + ' 台');
+    if (parts.length > 0) {
+      el.title.innerHTML = esc(parts.join('・')) + (c.ok > 0 ? ' <small>正常 ' + esc(c.ok) + ' 台</small>' : '');
+    } else {
+      el.title.textContent = total > 0 ? total + ' 台とも正常' : 'サーバー監視';
+    }
+    el.title.dataset.tone = c.bad > 0 ? 'bad' : c.warn > 0 ? 'warn' : total > 0 ? 'ok' : '';
+  }
+
   function renderOverview(data) {
     state.summary = data;
     state.lastSuccessTime = data.updated_time || '';
     el.netBanner.hidden = true;
-    el.updated.textContent = (data.updated_time || '--:--') + (state.density === 'narrow' ? '' : ' 更新');
-    if (state.density === 'narrow') {
-      el.countOk.textContent = '● ' + (data.counts ? data.counts.ok : 0);
-      el.countWarn.textContent = '▲ ' + (data.counts ? data.counts.warn : 0);
-      el.countBad.textContent = '✕ ' + (data.counts ? data.counts.bad : 0);
-    } else {
-      el.countOk.textContent = '● 正常 ' + (data.counts ? data.counts.ok : 0);
-      el.countWarn.textContent = '▲ 注意 ' + (data.counts ? data.counts.warn : 0);
-      el.countBad.textContent = '✕ 異常 ' + (data.counts ? data.counts.bad : 0);
-    }
+    el.updated.textContent = (data.updated_time || '--:--') + ' 更新';
+    renderHeadline(data);
 
     // Alert banners
     if (data.banner_enabled && data.alerts && data.alerts.length > 0) {
       el.alertBanners.hidden = false;
       el.alertBanners.innerHTML = data.alerts.map((a, idx) => {
-        const icon = a.kind === 'unknown_ssh' ? '◆' : '✕';
         const regBtn = a.kind === 'unknown_ssh'
           ? '<button type="button" class="wall-btn wall-btn-sm" data-reg-alert="' + idx + '">知っている端末へ登録</button>'
           : '';
         return '<div class="wall-alert-bar">' +
-          '<span>' + icon + ' ' + esc(a.message) + '</span>' +
+          '<span>' + esc(a.message) + '</span>' +
           '<div class="wall-alert-bar-actions">' +
           regBtn +
           '<button type="button" class="wall-btn wall-btn-sm" data-open-agent="' + esc(a.agent_id) + '">確認 ›</button>' +
@@ -367,25 +372,13 @@
     if (servers.length === 0) {
       el.servers.innerHTML = '<div class="wall-empty">監視対象のサーバー報告がまだありません。heartpost エージェントから報告が届くと自動で表示されます。</div>';
       el.timelineLanes.innerHTML = '';
+      el.recent.innerHTML = '';
       return;
     }
 
-    if (state.density === 'narrow') {
-      el.servers.innerHTML = servers.map((s) => renderNarrowRow(s)).join('');
-    } else if (state.density === 'compact') {
-      el.servers.innerHTML = servers.map((s) => renderCompactRow(s)).join('');
-    } else {
-      el.servers.innerHTML = servers.map((s) => renderTile(s)).join('');
-    }
+    el.servers.innerHTML = servers.map((s) => renderTile(s)).join('');
     renderTimeline(servers, data.now_minute || 0);
-  }
-
-  function actorColorHex(color) {
-    if (color === 'green') return '#8ee6ad';
-    if (color === 'purple') return '#c59bff';
-    if (color === 'amber') return '#ffd666';
-    if (color === 'red') return '#ff8a80';
-    return '#7fb3ff';
+    renderRecent(servers);
   }
 
   function formatSessionActor(sess) {
@@ -430,18 +423,18 @@
     const role = p.role || '';
     const st = p.state || '';
     if (role === 'bridge' && st === 'active') {
-      return { cls: 'st-bridge-active', dot: '🔵', label: '常駐・稼働' };
+      return { cls: 'st-bridge-active', label: '常駐・稼働' };
     }
     if (role === 'bridge' || st === 'bridge') {
-      return { cls: 'st-bridge', dot: '🔵', label: '常駐待機' };
+      return { cls: 'st-bridge', label: '常駐待機' };
     }
     if (st === 'active') {
-      return { cls: 'st-active', dot: '🟢', label: '稼働中' };
+      return { cls: 'st-active', label: '稼働中' };
     }
     if (st === 'stale_idle') {
-      return { cls: 'st-stale', dot: '🔴', label: '放置疑い' };
+      return { cls: 'st-stale', label: '放置疑い' };
     }
-    return { cls: 'st-idle', dot: '🟡', label: '待機中' };
+    return { cls: 'st-idle', label: '待機中' };
   }
 
   function formatAIOrigin(origin) {
@@ -479,7 +472,7 @@
       const fresh = formatAIFreshness(p);
       const meta = [p.user, orig, child].filter(Boolean).join(' · ');
       return '<div class="wall-ai-item ' + st.cls + '">' +
-        '<span class="wall-ai-badge">' + st.dot + ' ' + esc(st.label) + '</span>' +
+        '<span class="wall-ai-badge">' + esc(st.label) + '</span>' +
         '<span class="wall-ai-name" title="' + esc(p.summary || p.name) + '">' + esc(p.name) + (meta ? ' <small>' + esc(meta) + '</small>' : '') + '</span>' +
         '<span class="wall-ai-right">' +
           (mem ? '<span class="wall-ai-mem">' + esc(mem) + '</span>' : '') +
@@ -493,152 +486,66 @@
     return '<div class="wall-ai-list">' + rows.join('') + '</div>';
   }
 
-  function renderCompactAISummary(s) {
-    if (s.stale) return '古い情報';
+  function aiSummaryText(s) {
     if (!s.active_ai_count) return '';
     const parts = [];
-    if (s.working_ai_count > 0) parts.push('🟢' + s.working_ai_count);
-    if (s.stale_idle_ai_count > 0) parts.push('🔴' + s.stale_idle_ai_count);
-    if (s.idle_ai_count > 0) parts.push('🟡' + s.idle_ai_count);
-    if (s.bridge_ai_count > 0) parts.push('🔵' + s.bridge_ai_count);
-    const mem = formatMB(s.total_ai_rss_mb);
-    if (parts.length > 0) {
-      return '🤖 ' + parts.join(' ') + (mem ? ' (' + mem + ')' : '');
-    }
-    return '🤖 ' + (s.longest_ai_sec ? fmtDuration(s.longest_ai_sec) : s.active_ai_count + '本');
+    if (s.working_ai_count > 0) parts.push('稼働 ' + s.working_ai_count);
+    if (s.stale_idle_ai_count > 0) parts.push('放置疑い ' + s.stale_idle_ai_count);
+    if (s.idle_ai_count > 0) parts.push('待機 ' + s.idle_ai_count);
+    if (s.bridge_ai_count > 0) parts.push('常駐 ' + s.bridge_ai_count);
+    return 'AI ' + (parts.length > 0 ? parts.join('・') : s.active_ai_count + ' 本');
   }
 
-  function renderMachineSyncLine(s, compact) {
-    if (s.stale || !s.machine_syncs || s.machine_syncs.length === 0) return '';
-    const parts = s.machine_syncs.map((m) => {
-      const t = m.last_time_display || '';
-      const cnt = !compact && m.count_today > 0 ? (' (' + m.count_today + ')') : '';
-      return (m.label || m.user || '連携') + (t ? ' ' + t : '') + cnt;
-    });
-    const cls = compact ? 'wall-machine-sync compact' : 'wall-machine-sync';
-    return '<div class="' + cls + '" title="機械連携の最終成功時刻">🔄 ' + esc(parts.join(' · ')) + '</div>';
+  // One meter row: label, track, value.
+  function renderMeter(label, value, stale) {
+    const known = !stale && value != null;
+    const v = known ? Math.max(0, Math.min(100, Math.round(value))) : 0;
+    return '<span class="wall-meter' + (known && v >= METER_HIGH_PERCENT ? ' is-high' : '') + '">' +
+      '<span class="wall-meter-label">' + esc(label) + '</span>' +
+      '<span class="wall-meter-track"><span class="wall-meter-fill" style="width:' + v + '%"></span></span>' +
+      '<span class="wall-meter-value">' + (known ? v + '%' : '—') + '</span></span>';
   }
 
   function renderTile(s) {
-    const stClass = esc(s.status || 'ok');
-    const cpuTxt = s.stale || s.cpu_percent == null ? '—' : Math.round(s.cpu_percent) + '%';
-    const memTxt = s.stale || s.mem_percent == null ? '—' : Math.round(s.mem_percent) + '%';
-    const sparkColor = s.status === 'warn' ? '#ffd666' : '#8ee6ad';
-    const memColor = s.status === 'warn' ? '#ffd666' : '#7fb3ff';
-
-    let actorsHTML = '';
-    if (!s.stale && s.active_ssh_sessions && s.active_ssh_sessions.length > 0) {
-      actorsHTML = '<div class="wall-actors">' + renderSessionActorPills(s.active_ssh_sessions, false) + '</div>';
-    }
-
-    let aiListHTML = '';
-    if (!s.stale && s.active_ai_processes && s.active_ai_processes.length > 0) {
-      aiListHTML = renderAIProcessList(s.active_ai_processes);
-    }
-
-    const icons = [];
-    if (s.stale) {
-      icons.push('<span class="wall-ic alert">古い情報です。止まっているかもしれません</span>');
-    } else {
+    const wide = state.density === 'wide';
+    const sessions = s.active_ssh_sessions || [];
+    const temp = s.metrics && s.metrics.cpu_package_temp_c;
+    const chips = [];
+    let extra = '';
+    if (!s.stale) {
       if (s.unknown_ssh_count > 0 && s.latest_unknown_ssh) {
-        const uMsg = s.latest_unknown_ssh.device_role === 'inactive'
-          ? ('◆ ' + esc(s.latest_unknown_ssh.time_display) + ' 休止経路（' + esc(s.latest_unknown_ssh.device_label || s.latest_unknown_ssh.user || '') + '）から入室')
-          : ('◆ ' + esc(s.latest_unknown_ssh.time_display) + ' 登録外の端末から入室');
-        icons.push('<span class="wall-ic alert">' + uMsg + '</span>');
+        chips.push('<span class="wall-chip bad">' + esc(s.latest_unknown_ssh.time_display) + ' 登録外の入室</span>');
       }
-      if (s.active_ai_count > 0 && !aiListHTML) {
-        const dur = s.longest_ai_sec ? ('・' + fmtDuration(s.longest_ai_sec)) : '';
-        icons.push('<span class="wall-ic ai">🤖 AI ' + s.active_ai_count + ' 本' + esc(dur) + '</span>');
-      } else if (s.total_ai_rss_mb > 0) {
-        icons.push('<span class="wall-ic ai">🤖 AI 計 ' + esc(formatMB(s.total_ai_rss_mb)) + '</span>');
+      chips.push(sessions.length > 0
+        ? renderSessionActorPills(wide ? sessions : sessions.slice(0, 2), !wide)
+        : s.unknown_ssh_count > 0 ? '' : renderRecentLoginPill(s));
+      if (!wide && sessions.length > 2) chips.push('<span class="wall-chip">ほか ' + (sessions.length - 2) + '</span>');
+      const ai = aiSummaryText(s);
+      if (ai) chips.push('<span class="wall-chip' + (s.stale_idle_ai_count > 0 ? ' warn' : '') + '">' + esc(ai) + '</span>');
+      if (temp != null && temp >= TEMP_WARN_C) {
+        chips.push('<span class="wall-chip' + (temp >= TEMP_DANGER_C ? ' bad' : ' warn') + '">CPU ' + Math.round(temp) + '℃</span>');
       }
-      if (s.active_ssh_count === 0) {
-        icons.push('<span class="wall-ic">👤 入室 0</span>');
+      if (wide) {
+        if (s.sudo_today > 0) chips.push('<span class="wall-chip">sudo 今日 ' + s.sudo_today + '</span>');
+        const live = sessions.find((x) => x.commands && x.commands.length > 0);
+        extra = '<span class="wall-spark"><small>CPU 1時間</small>' + buildSparkSVG(s.cpu_spark, false) + '</span>' +
+          (live ? '<span class="wall-live-cmds">' + esc((live.local_user || 'ssh') + ': ' + live.commands[0]) + '</span>' : '') +
+          renderAIProcessList(s.active_ai_processes);
       }
-      if (s.sudo_today > 0) {
-        icons.push('<span class="wall-ic">🛡 sudo 今日 ' + s.sudo_today + '</span>');
-      }
-      if (s.metrics && s.metrics.cpu_package_temp_c != null) {
-        icons.push('<span class="wall-ic' + tempClass(s.metrics.cpu_package_temp_c) + '">🌡 CPU ' +
-          Math.round(s.metrics.cpu_package_temp_c) + '℃</span>');
-      }
-      if (s.metrics && s.metrics.battery && s.metrics.battery.capacity_percent != null) {
-        icons.push('<span class="wall-ic">🔋 ' + Math.round(s.metrics.battery.capacity_percent) + '%</span>');
+      if (s.machine_syncs && s.machine_syncs.length > 0) {
+        extra += '<span class="wall-sync">' + s.machine_syncs.map((m) =>
+          '<span>' + esc((m.label || m.user || '連携') + ' ' + (m.last_time_display || '--:--')) + '</span>').join('') + '</span>';
       }
     }
-
-    let liveCmdHTML = '';
-    if (!s.stale && s.active_ssh_sessions && s.active_ssh_sessions.length > 0) {
-      const cmds = [];
-      s.active_ssh_sessions.forEach((sess) => {
-        if (sess.commands && sess.commands.length > 0) {
-          cmds.push((sess.local_user || 'ssh') + ': ' + sess.commands[0]);
-        }
-      });
-      if (cmds.length > 0) {
-        liveCmdHTML = '<div class="wall-live-cmds">&gt; ' + esc(cmds[0]) + '</div>';
-      }
-    }
-
-    return '<button type="button" class="wall-tile ' + stClass + '" data-open-agent="' + esc(s.agent_id) + '">' +
-      '<div class="wall-th">' +
-        '<div><div class="wall-nm">' + esc(s.label) + '</div>' +
-          (s.subtitle ? '<div class="wall-sub">' + esc(s.subtitle) + '</div>' : '') +
-        '</div>' +
-        '<div class="wall-st">' + statusSymbol(s.status) + ' ' + esc(s.status_reason) + '</div>' +
-      '</div>' +
-      '<div class="wall-seen">最終連絡 ' + esc(s.last_seen_display) + '</div>' +
-      '<div class="wall-sparks' + (s.stale ? ' is-stale' : '') + '">' +
-        '<div class="wall-spark-box"><small>CPU 1時間</small><b>' + cpuTxt + '</b>' + buildSparkSVG(s.cpu_spark, sparkColor, s.stale) + '</div>' +
-        '<div class="wall-spark-box"><small>メモリ</small><b>' + memTxt + '</b>' + buildSparkSVG(s.mem_spark, memColor, s.stale) + '</div>' +
-      '</div>' +
-      actorsHTML +
-      liveCmdHTML +
-      aiListHTML +
-      '<div class="wall-icons">' + icons.join('') + '</div>' +
-      renderMachineSyncLine(s, false) +
-    '</button>';
-  }
-
-  function renderNarrowRow(s) {
-    const stClass = esc(s.status || 'ok') + (s.stale ? ' is-stale' : '');
-    const cpuMem = s.stale
-      ? '—'
-      : ((s.cpu_percent != null ? Math.round(s.cpu_percent) + '%' : '—') + '/' +
-         (s.mem_percent != null ? Math.round(s.mem_percent) + '%' : '—'));
-    const badges = [];
-    if (s.stale) {
-      badges.push('<span class="wall-mini-ic bad" title="連絡途絶">📡</span>');
-    } else {
-      if (s.active_ai_count > 0) {
-        let aiCls = 'ai';
-        let aiIcon = '🤖';
-        if (s.stale_idle_ai_count > 0) { aiCls = 'ai-stale'; aiIcon = '🔴'; }
-        else if (s.working_ai_count > 0) { aiCls = 'ai-active'; aiIcon = '🟢'; }
-        else if (s.bridge_ai_count === s.active_ai_count) { aiCls = 'ai-bridge'; aiIcon = '🔵'; }
-        const tip = renderCompactAISummary(s);
-        badges.push('<span class="wall-mini-ic ' + aiCls + '" title="' + esc(tip) + '">' + aiIcon + (s.active_ai_count > 1 ? s.active_ai_count : '') + '</span>');
-      }
-      if (s.active_ssh_sessions && s.active_ssh_sessions.length > 0) {
-        const seen = new Set();
-        s.active_ssh_sessions.forEach((sess) => {
-          const a = formatSessionActor(sess);
-          const k = a.color + '|' + a.icon;
-          if (!seen.has(k)) {
-            seen.add(k);
-            badges.push('<span class="wall-mini-ic c-' + esc(a.color) + '" title="' + esc(a.text) + '">' + esc(a.icon) + '</span>');
-          }
-        });
-      }
-      if (s.unknown_ssh_count > 0 && badges.every((b) => !b.includes('⚠️'))) {
-        badges.push('<span class="wall-mini-ic c-red" title="見覚えのない入室">⚠️</span>');
-      }
-    }
-    return '<button type="button" class="wall-row-narrow ' + stClass + '" data-open-agent="' + esc(s.agent_id) + '">' +
-      '<span class="wall-rn-st" title="' + esc(s.status_reason) + '">' + statusSymbol(s.status) + '</span>' +
-      '<span class="wall-rn-name">' + esc(s.label) + '</span>' +
-      '<span class="wall-rn-metric">' + esc(cpuMem) + '</span>' +
-      '<span class="wall-rn-icons">' + badges.join('') + '</span>' +
+    const chipHTML = chips.join('');
+    return '<button type="button" class="wall-tile ' + esc(s.status || 'ok') + (s.stale ? ' is-stale' : '') + '" data-open-agent="' + esc(s.agent_id) + '">' +
+      '<span class="wall-tile-head"><span class="wall-nm">' + esc(s.label) + '</span>' +
+        (wide && s.subtitle ? '<span class="wall-sub">' + esc(s.subtitle) + '</span>' : '') +
+        '<span class="wall-st">' + esc(s.status_reason) + '</span>' +
+        (s.stale ? '<span class="wall-sub">最終連絡 ' + esc(s.last_seen_display) + '</span>' : '') + '</span>' +
+      '<span class="wall-meters">' + renderMeter('CPU', s.cpu_percent, s.stale) +
+        renderMeter('メモリ', s.mem_percent, s.stale) + renderMeter('ディスク', s.disk_percent, s.stale) + '</span>' +
+      (chipHTML ? '<span class="wall-chips">' + chipHTML + '</span>' : '') + extra +
     '</button>';
   }
 
@@ -665,63 +572,64 @@
     '</span>';
   }
 
-  function renderCompactRow(s) {
-    const stClass = esc(s.status || 'ok') + (s.stale ? ' is-stale' : '');
-    const sparkColor = s.status === 'warn' ? '#ffd666' : '#8ee6ad';
-    const aiTxt = renderCompactAISummary(s);
-    let sshHTML = '';
-    if (!s.stale) {
-      if (s.active_ssh_sessions && s.active_ssh_sessions.length > 0) {
-        sshHTML = renderSessionActorPills(s.active_ssh_sessions.slice(0, 2), true);
-      } else {
-        sshHTML = renderRecentLoginPill(s) || '<span class="wall-rc-ci">👤0</span>';
-      }
-    }
-    const syncTitle = (!s.stale && s.machine_syncs && s.machine_syncs.length > 0)
-      ? s.machine_syncs.map((m) => (m.label || m.user) + ' ' + (m.last_time_display || '')).join(' · ')
-      : '';
-    return '<button type="button" class="wall-row-compact ' + stClass + '" data-open-agent="' + esc(s.agent_id) + '"' +
-      (syncTitle ? ' title="機械連携: ' + esc(syncTitle) + '"' : '') + '>' +
-      '<span class="wall-rc-name">' + esc(s.label) + '</span>' +
-      '<span class="wall-rc-st">' + statusSymbol(s.status) + ' ' + esc(s.status_reason) + '</span>' +
-      '<span class="wall-rc-spark">' + buildSparkSVG(s.cpu_spark, sparkColor, s.stale) + '</span>' +
-      '<span class="wall-rc-ci">' + esc(aiTxt) + '</span>' +
-      '<span class="wall-rc-ci wall-rc-ci-extra">' + sshHTML + '</span>' +
-      (syncTitle ? '<span class="wall-rc-sync">🔄 ' + esc(syncTitle) + '</span>' : '') +
-    '</button>';
+  const pct = (min) => (Math.max(0, Math.min(1440, min)) / 14.4).toFixed(2) + '%';
+
+  function eventTone(ev) {
+    if (ev.event === 'sudo') return 'c-amber';
+    return ev.known_device ? 'c-' + (ev.device_color || 'blue') : 'c-red';
   }
 
+  function eventWho(ev) {
+    return ev.device_label || ev.host || ev.ip || ev.user || '';
+  }
+
+  // Dots are HTML, not a stretched SVG, so they stay round and large enough
+  // to press at any pane width.
   function renderTimeline(servers, nowMin) {
-    const axis = '<div class="wall-tl-axis"><span>0時</span><span>6時</span><span>12時</span><span>18時</span><span>24時</span></div>';
-    const nowX = Math.max(2, Math.min(898, (nowMin / 1440) * 900)).toFixed(1);
-    const lanes = servers.map((s, sIdx) => {
-      const shapes = [];
-      shapes.push('<line x1="0" y1="14" x2="900" y2="14" stroke="#2c3440" stroke-width="2"/>');
-      shapes.push('<line x1="' + nowX + '" y1="2" x2="' + nowX + '" y2="26" stroke="#3f4c5e" stroke-dasharray="2 2" stroke-width="1.5"/>');
+    const axis = '<div class="wall-tl-lane wall-tl-axis"><span></span><div><span>0時</span><span>6時</span><span>12時</span><span>18時</span><span>24時</span></div></div>';
+    el.timelineLanes.innerHTML = axis + servers.map((s, sIdx) => {
+      const marks = ['<i class="wall-tl-now" style="left:' + pct(nowMin) + '"></i>'];
       (s.today_ai_spans || []).forEach((sp) => {
-        const x1 = (sp.start_minute / 1440) * 900;
-        const x2 = Math.max(x1 + 8, (sp.end_minute / 1440) * 900);
-        shapes.push('<rect x="' + x1.toFixed(1) + '" y="8" width="' + (x2 - x1).toFixed(1) + '" height="12" rx="6" fill="#5b3f8f"><title>AI: ' + esc(sp.label) + '</title></rect>');
+        marks.push('<i class="wall-tl-span" style="left:' + pct(sp.start_minute) + ';width:' +
+          pct(Math.max(0, sp.end_minute - sp.start_minute)) + '" title="AI: ' + esc(sp.label) + '"></i>');
       });
       (s.today_events || []).forEach((ev, eIdx) => {
-        const cx = Math.max(6, Math.min(894, (ev.minute_of_day / 1440) * 900));
-        if (ev.event === 'ssh_login' && !ev.known_device) {
-          const d = 'M' + cx.toFixed(1) + ',6 L' + (cx + 7).toFixed(1) + ',14 L' + cx.toFixed(1) + ',22 L' + (cx - 7).toFixed(1) + ',14 Z';
-          shapes.push('<path class="wall-tl-dot" data-tl-server="' + sIdx + '" data-tl-event="' + eIdx + '" d="' + d + '" fill="#ff8a80"/>');
-        } else if (ev.event === 'sudo') {
-          shapes.push('<circle class="wall-tl-dot" data-tl-server="' + sIdx + '" data-tl-event="' + eIdx + '" cx="' + cx.toFixed(1) + '" cy="14" r="5" fill="#ffd666"/>');
-        } else if (ev.event === 'ssh_login') {
-          const fill = actorColorHex(ev.device_color || 'blue');
-          const tip = ev.time_display + ' ' + (ev.device_icon || '👤') + ' ' + (ev.device_label || ev.host || ev.ip || ev.user || '');
-          shapes.push('<circle class="wall-tl-dot" data-tl-server="' + sIdx + '" data-tl-event="' + eIdx + '" cx="' + cx.toFixed(1) + '" cy="14" r="5" fill="' + fill + '"><title>' + esc(tip) + '</title></circle>');
-        }
+        if (ev.event !== 'ssh_login' && ev.event !== 'sudo') return;
+        const tip = ev.time_display + ' ' + (ev.event === 'sudo' ? 'sudo ' + (ev.user || '') : '入室 ' + eventWho(ev));
+        marks.push('<button type="button" class="wall-tl-dot ' + esc(eventTone(ev)) + '" style="left:' + pct(ev.minute_of_day) +
+          '" data-tl-server="' + sIdx + '" data-tl-event="' + eIdx + '" title="' + esc(tip) + '" aria-label="' + esc(s.label + ' ' + tip) + '"></button>');
       });
-      return '<div class="wall-tl-lane">' +
-        '<span class="wall-tl-lane-label" title="' + esc(s.label) + '">' + esc(s.label) + '</span>' +
-        '<svg class="wall-tl-svg" viewBox="0 0 900 28" preserveAspectRatio="none">' + shapes.join('') + '</svg>' +
-      '</div>';
+      return '<div class="wall-tl-lane"><span class="wall-tl-lane-label">' + esc(s.label) + '</span>' +
+        '<div class="wall-tl-track">' + marks.join('') + '</div></div>';
     }).join('');
-    el.timelineLanes.innerHTML = axis + lanes;
+  }
+
+  // Latest events in words. Repeats of the same thing (same server, person
+  // and kind in a row) fold into one line with a count.
+  function renderRecent(servers) {
+    const all = [];
+    servers.forEach((s, sIdx) => (s.today_events || []).forEach((ev, eIdx) => {
+      if ((ev.event === 'ssh_login' && ev.device_role !== 'machine') || ev.event === 'sudo') all.push({ s, sIdx, ev, eIdx });
+    }));
+    all.sort((a, b) => b.ev.minute_of_day - a.ev.minute_of_day);
+    const rows = [];
+    for (const x of all) {
+      const key = [x.sIdx, x.ev.event, x.ev.user, eventWho(x.ev), x.ev.known_device].join('|');
+      const last = rows[rows.length - 1];
+      if (last && last.key === key) { last.count += 1; continue; }
+      if (rows.length === 5) break;
+      rows.push({ ...x, key, count: 1 });
+    }
+    el.recent.innerHTML = rows.length === 0 ? '<div class="wall-muted">今日はまだありません。</div>' : rows.map((r) => {
+      const ev = r.ev;
+      const what = ev.event === 'sudo'
+        ? 'sudo ' + (ev.user || '')
+        : (ev.known_device ? '入室 ' : ev.device_role === 'inactive' ? '休止経路の入室 ' : '登録外の入室 ') + eventWho(ev);
+      return '<button type="button" class="wall-recent-row" data-tl-server="' + r.sIdx + '" data-tl-event="' + r.eIdx + '">' +
+        '<time>' + esc(ev.time_display) + '</time><i class="wall-dot ' + esc(eventTone(ev)) + '"></i>' +
+        '<span class="wall-recent-what">' + esc(what) + (r.count > 1 ? ' <small>' + r.count + ' 回</small>' : '') + '</span>' +
+        '<span class="wall-recent-where">' + esc(r.s.label) + '</span></button>';
+    }).join('');
   }
 
   function openEventPopover(server, ev) {
@@ -738,7 +646,7 @@
       const warnTxt = ev.device_role === 'inactive'
         ? '休止経路（' + esc(ev.device_label || ev.user || '') + '）からの入室です'
         : '登録外の端末からの入室です';
-      lines.push('<div style="color:#ff8a80;font-weight:700">' + warnTxt + '</div>');
+      lines.push('<div class="wall-text-bad">' + warnTxt + '</div>');
       if (ev.device_role !== 'inactive') {
         lines.push('<div><button type="button" class="wall-btn wall-btn-primary wall-btn-sm" id="wall-popover-reg">この端末を「知っている端末」へ登録</button></div>');
       }
@@ -756,7 +664,7 @@
           el.popover.hidden = true;
           refreshOverview();
         } catch (err) {
-          alert('登録失敗: ' + err.message);
+          toast('登録できませんでした: ' + err.message);
         }
       });
     }
@@ -764,28 +672,34 @@
   }
 
   // S-02 Server Detail
-  async function loadDetail(agentId) {
-    el.detailTitle.textContent = '読み込み中...';
-    el.detailActive.innerHTML = '<div class="wall-muted">読み込み中...</div>';
-    el.detailEvents.innerHTML = '';
+  // The 15-second refresh keeps what is on screen until the new data is in,
+  // so the sheet does not blink or lose its scroll position.
+  async function loadDetail(agentId, first) {
+    if (first) {
+      const known = state.summary && (state.summary.servers || []).find((x) => x.agent_id === agentId);
+      el.detailTitle.textContent = known ? known.label : '読み込み中...';
+      [el.detailStatusBar, el.detailMetrics, el.detailChart, el.detailEvents].forEach((n) => { n.innerHTML = ''; });
+      el.detailActive.innerHTML = '<div class="wall-muted">読み込み中...</div>';
+    }
     try {
       const data = await apiGet('wall_detail', { agent: agentId });
-      renderDetail(data);
+      if (state.view === 'detail' && state.detailAgentId === agentId) renderDetail(data);
     } catch (err) {
-      el.detailTitle.textContent = '読み込み失敗';
-      el.detailActive.innerHTML = '<div class="wall-muted">' + esc(err.message) + '</div>';
+      if (state.view !== 'detail' || state.detailAgentId !== agentId) return;
+      if (first) el.detailActive.innerHTML = '<div class="wall-text-bad">読み込めませんでした: ' + esc(err.message) + '</div>';
+      else toast('更新できませんでした: ' + err.message);
     }
   }
 
   function renderDetail(data) {
     const s = data.server;
-    el.detailTitle.textContent = s.label + (s.subtitle ? ' ・ ' + s.subtitle : '');
+    el.detailTitle.innerHTML = esc(s.label) + (s.subtitle ? ' <small>' + esc(s.subtitle) + '</small>' : '');
+    el.detailStatusBar.className = 'wall-detail-status ' + (s.status || 'ok');
     el.detailStatusBar.innerHTML =
-      '<span class="wall-pill p-' + esc(s.status) + '">' + statusSymbol(s.status) + ' ' + esc(s.status_reason) + '</span>' +
-      '<span>最終連絡: ' + esc(s.last_seen_display) + '</span>' +
-      (s.cpu_percent != null ? '<span>CPU: ' + Math.round(s.cpu_percent) + '%</span>' : '') +
-      (s.mem_percent != null ? '<span>メモリ: ' + Math.round(s.mem_percent) + '%</span>' : '') +
-      (s.disk_percent != null ? '<span>ディスク: ' + Math.round(s.disk_percent) + '%</span>' : '');
+      '<div class="wall-st">' + esc(s.status_reason) + '</div>' +
+      '<div class="wall-sub">最終連絡 ' + esc(s.last_seen_display) + '</div>' +
+      '<div class="wall-meters">' + renderMeter('CPU', s.cpu_percent, s.stale) +
+      renderMeter('メモリ', s.mem_percent, s.stale) + renderMeter('ディスク', s.disk_percent, s.stale) + '</div>';
 
     el.detailMetrics.innerHTML = renderMetricsGrid(s.metrics);
     el.detailChart.innerHTML = buildDetailChartSVG(data.cpu_24h || [], data.mem_24h || [], data.temp_24h || []);
@@ -811,7 +725,7 @@
       ].filter(Boolean).join(' · ');
       activeRows.push(
         '<div class="wall-row' + (p.state === 'stale_idle' ? ' hl' : '') + '">' +
-          '<span class="wall-ai-badge ' + st.cls + '">' + st.dot + ' ' + esc(st.label) + '</span>' +
+          '<span class="wall-ai-badge ' + st.cls + '">' + esc(st.label) + '</span>' +
           '<span>' + esc(metaParts) + '</span>' +
           '<span class="wall-muted">' + esc(statsParts) + '</span>' +
           (p.summary ? '<div class="wall-row-cmd">' + esc(p.summary) + '</div>' : '') +
@@ -820,7 +734,7 @@
     });
     (data.sessions || []).forEach((sess) => {
       const a = formatSessionActor(sess);
-      const cmds = (sess.commands || []).map((c) => '<div class="wall-row-cmd">&gt; ' + esc(c) + '</div>').join('');
+      const cmds = (sess.commands || []).map((c) => '<div class="wall-row-cmd">' + esc(c) + '</div>').join('');
       const hl = sess.known_device ? '' : ' hl';
       const reg = sess.known_device ? '' :
         '<button type="button" class="wall-btn wall-btn-sm" data-reg-host="' + esc(sess.remote_host || '') + '" data-reg-ip="' + esc(sess.remote_ip || '') + '">登録する ›</button>';
@@ -841,7 +755,7 @@
       const syncItems = s.machine_syncs.map((m) =>
         esc((m.label || m.user || '連携') + ' 最終 ' + (m.last_time_display || '--:--') + '（今日 ' + m.count_today + '回）')
       ).join(' ／ ');
-      activeRows.push('<div class="wall-machine-sync detail">🔄 機械連携: ' + syncItems + '</div>');
+      activeRows.push('<div class="wall-muted">機械連携: ' + syncItems + '</div>');
     }
     el.detailActive.innerHTML = activeRows.join('');
 
@@ -850,11 +764,11 @@
       if (ev.event === 'ssh_login') {
         kClass = ev.known_device ? 'k-in' : 'k-bad';
         if (ev.known_device) {
-          kText = (ev.device_icon || '👤') + ' 入室';
+          kText = '入室';
         } else if (ev.device_role === 'inactive') {
-          kText = '◆ 休止経路';
+          kText = '休止経路';
         } else {
-          kText = '◆ 未登録';
+          kText = '登録外';
         }
         desc = (ev.device_label || ev.host || ev.ip || '') + (ev.user ? ' · ' + ev.user : '');
       } else if (ev.event === 'ssh_logout') {
@@ -890,19 +804,19 @@
         const y = 190 - (v / 100) * 165;
         return x.toFixed(1) + ',' + y.toFixed(1);
       }).join(' ');
-      return '<polyline fill="none" stroke="' + color + '" stroke-width="2.5" points="' + coords + '"/>';
+      return '<polyline class="' + color + '" fill="none" stroke-width="2.5" points="' + coords + '"/>';
     };
     // Temperature uses its own °C scale mapped onto the % axis.
     const tempScale = (t) => ((t - TEMP_CHART_MIN_C) / (TEMP_CHART_MAX_C - TEMP_CHART_MIN_C)) * 100;
     const emptyText = (!cpuPts.length && !memPts.length && !tempPts.length)
-      ? '<text x="240" y="110" text-anchor="middle" fill="#6b7785" font-size="13">24時間の履歴データがまだありません</text>'
+      ? '<text x="240" y="110" text-anchor="middle" class="wall-chart-text" font-size="13">24時間の履歴データがまだありません</text>'
       : '';
     return '<svg viewBox="0 0 480 215">' +
-      '<g stroke="#232b36"><line x1="34" y1="25" x2="466" y2="25"/><line x1="34" y1="80" x2="466" y2="80"/><line x1="34" y1="135" x2="466" y2="135"/><line x1="34" y1="190" x2="466" y2="190"/></g>' +
-      '<g font-size="10" fill="#6b7785"><text x="2" y="29">100%</text><text x="8" y="139">33%</text><text x="34" y="207">24時間前</text><text x="235" y="207">12時間前</text><text x="444" y="207">今</text></g>' +
-      toPolyline(cpuPts, '#ffd666') +
-      toPolyline(memPts, '#7fb3ff') +
-      toPolyline(tempPts, '#ff8a65', tempScale) +
+      '<g class="wall-chart-grid"><line x1="34" y1="25" x2="466" y2="25"/><line x1="34" y1="80" x2="466" y2="80"/><line x1="34" y1="135" x2="466" y2="135"/><line x1="34" y1="190" x2="466" y2="190"/></g>' +
+      '<g font-size="12" class="wall-chart-text"><text x="2" y="29">100%</text><text x="8" y="139">33%</text><text x="34" y="207">24時間前</text><text x="235" y="207">12時間前</text><text x="444" y="207">今</text></g>' +
+      toPolyline(cpuPts, 'ln-cpu') +
+      toPolyline(memPts, 'ln-mem') +
+      toPolyline(tempPts, 'ln-temp', tempScale) +
       emptyText +
     '</svg>';
   }
@@ -1004,18 +918,22 @@
     if (e.target === el.detailView) setView('overview');
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && state.view === 'detail') setView('overview');
+    if (e.key !== 'Escape') return;
+    if (!el.popover.hidden) el.popover.hidden = true;
+    else if (state.view === 'detail') setView('overview');
   });
   el.settingsBtn.addEventListener('click', () => {
     if (state.view === 'settings') setView('overview');
     else setView('settings');
   });
-  el.compactBtn.addEventListener('click', () => {
-    if (state.layoutMode === 'auto') state.layoutMode = 'compact';
-    else if (state.layoutMode === 'compact') state.layoutMode = 'wide';
-    else state.layoutMode = 'auto';
-    applyCompactMode();
-    if (state.summary && state.view === 'overview') renderOverview(state.summary);
+  el.settingsTabs.addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-settings-tab]');
+    if (!tab) return;
+    el.settingsTabs.querySelectorAll('[data-settings-tab]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b === tab));
+    });
+    el.settingsForm.hidden = tab.dataset.settingsTab !== 'notify';
+    el.settingsDevices.hidden = tab.dataset.settingsTab !== 'devices';
   });
   el.popoverClose.addEventListener('click', () => { el.popover.hidden = true; });
   el.popover.addEventListener('click', (e) => {
@@ -1028,7 +946,7 @@
       setView('detail', openBtn.dataset.openAgent, openBtn);
       return;
     }
-    const dot = e.target.closest('.wall-tl-dot');
+    const dot = e.target.closest('[data-tl-event]');
     if (dot && state.summary) {
       const s = state.summary.servers[Number(dot.dataset.tlServer)];
       const ev = s && s.today_events && s.today_events[Number(dot.dataset.tlEvent)];
@@ -1047,7 +965,7 @@
           });
           refreshOverview();
         } catch (err) {
-          alert('登録失敗: ' + err.message);
+          toast('登録できませんでした: ' + err.message);
         }
       }
       return;
@@ -1061,7 +979,7 @@
         if (state.view === 'detail') loadDetail(state.detailAgentId);
         else refreshOverview();
       } catch (err) {
-        alert('登録失敗: ' + err.message);
+        toast('登録できませんでした: ' + err.message);
       }
       return;
     }
@@ -1094,6 +1012,16 @@
     }
     const delBtn = e.target.closest('[data-del-device]');
     if (delBtn) {
+      // Two presses to delete: the first one only arms the button.
+      if (delBtn.dataset.armed !== '1') {
+        delBtn.dataset.armed = '1';
+        delBtn.textContent = 'もう一度押すと削除';
+        window.setTimeout(() => {
+          delBtn.dataset.armed = '';
+          delBtn.textContent = '削除';
+        }, 4000);
+        return;
+      }
       try {
         await apiPost('wall_known_device_delete', { id: delBtn.dataset.delDevice });
         if (el.deviceAddForm.edit_id.value === delBtn.dataset.delDevice) resetDeviceForm();
@@ -1180,13 +1108,16 @@
   });
 
   window.addEventListener('resize', () => {
-    const changed = applyCompactMode();
+    const changed = applyDensity();
     if (changed && state.summary && state.view === 'overview') {
       renderOverview(state.summary);
     }
   });
 
-  applyCompactMode();
+  // Inside a split screen the parent page draws a reload button over the
+  // top right corner; the header keeps clear of it.
+  if (window.parent !== window) body.classList.add('is-embedded');
+  applyDensity();
   refreshOverview();
   state.timerId = window.setInterval(() => {
     if (state.view === 'overview') refreshOverview();
