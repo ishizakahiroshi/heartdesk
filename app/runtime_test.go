@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/ishizakahiroshi/heartdesk/app"
+	"github.com/ishizakahiroshi/heartdesk/internal/alerts"
 	"github.com/ishizakahiroshi/heartpost/agentsig"
 )
 
@@ -283,6 +284,11 @@ func TestRuntimeScenario(t *testing.T) {
 		}
 		defer rt.Close()
 	case "scheduler":
+		// ジョブの鍵のファイル（Linux 以外は os.TempDir() に置く）を、この試験の一時フォルダに置く。
+		lockDir := t.TempDir()
+		for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+			t.Setenv(key, lockDir)
+		}
 		opts.SchedulerOnly = true
 		opts.ExtractJobID = "example_extract"
 		var called atomic.Int32
@@ -296,6 +302,11 @@ func TestRuntimeScenario(t *testing.T) {
 		rt, err := app.New(opts)
 		if err != nil {
 			t.Fatal(err)
+		}
+		// 通知を回す側だけの起動でも、「報告が止まった」の材料の出どころが登録されていること
+		// （登録が抜けると、agent_silent は黙って何も評価しない）。
+		if !alerts.AgentLivenessSourceRegistered() {
+			t.Fatal("agent liveness source is not registered; agent_silent would never be evaluated")
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)

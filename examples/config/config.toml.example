@@ -13,6 +13,12 @@ name = "heartdesk-example"
 # the HMAC signature. false accepts reports that have only the HMAC signature.
 strict_license = false
 
+# Optional. Minutes without a report before a server is shown in red and the agent_silent
+# alert is sent. Default is 15 for both (the agent reports every 5 minutes).
+# [agent_health]
+# vps_alert_min = 15
+# rental_alert_min = 15
+
 # One table per monitored server. The table name must equal agent_id, and agent_id must be
 # "<tenant_id>-<name>": the part before the first "-" is the tenant ID (lowercase letters,
 # digits and "_" only). The default tenant ID is "default".

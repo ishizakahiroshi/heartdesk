@@ -467,6 +467,12 @@ type AlertRuleDef struct {
 	// 評価側（internal/alerts の ncFADefaults）も 0 以下のときに同じ値を使う。
 	DefaultThreshold   float64
 	DefaultCooldownSec int
+	// DefaultEnabled / DefaultNotifyRecovery は、alert_rules.json に書かれていないルールの
+	// 「有効」「復旧通知」の初期値。true のルールは、設定に書く前から動く
+	// （評価側の internal/alerts の defaultRules と同じにする。ずれは parity テストで見る）。
+	// false のルール（ほとんど全部）は、今までどおり、設定で有効にするまで動かない。
+	DefaultEnabled        bool
+	DefaultNotifyRecovery bool
 }
 
 // AlertRuleConfig はアラートルールの設定値（JSON永続化）

@@ -1,11 +1,14 @@
 # Go CI. Template: github-actions assets/ci-go.yml.
 # web/ is go:embed of static HTML/JS/CSS, not a frontend build — no frontend job.
 # 2026-10-21: This is a private repo, so commits made locally are checked locally. On GitHub this runs only for PRs from the external AI (bot account ishizakahiroshi-bot) and for manual runs.
-# It no longer starts on push (it does not run for pushes from the local machine or for merging a PR).
+# 2026-12-15: it also runs on pushes to main (see on.push below).
 name: Validate
 
 on:
   pull_request:
+  push:
+    # 2026-12-15 から変更は main に直接積むので、main への push でも動かす
+    branches: ['main']
   workflow_dispatch:
 
 permissions:
@@ -14,15 +17,15 @@ permissions:
 jobs:
   go-check:
     name: Go (${{ matrix.os }})
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -36,11 +39,11 @@ jobs:
         run: go mod verify
 
   go-mod-tidy:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -50,24 +53,24 @@ jobs:
         run: git diff --exit-code -- go.mod go.sum
 
   govulncheck:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
       - name: Run govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   claude-md:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
       - name: Check CLAUDE.md stays an index
         run: node scripts/check-claude-md.mjs

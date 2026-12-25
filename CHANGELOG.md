@@ -8,7 +8,7 @@ All notable changes to this project are documented in this file.
 
 - `[agent."<agent_id>"] intermittent = true` for a machine that is normally switched off, such
   as a desktop PC. While it is silent the wall shows "停止中" instead of an error. A machine
-  that never reported is still shown as an error.
+  that never reported is still shown as an error. The `agent_silent` alert skips such a machine.
 - Reports from a Windows PC, whose drives arrive as `C:`, `D:`, ... The wall shows the fullest
   drive in the disk meter and lists the free space of every drive in the detail sheet.
 
@@ -21,6 +21,96 @@ All notable changes to this project are documented in this file.
   are split into two tabs, deleting a known device takes two presses, and the
   detail sheet no longer blinks or loses its scroll position on refresh.
 
+## [0.3.13] - 2026-12-18
+
+### Fixed
+
+- The Vendor Console cards "サーバー健全性" and "CVE で当たる台を調べる" now also list the VPS
+  agents that report to this Monitor but are not defined in its own configuration. With
+  `tenants.toml`, a Monitor only loads the agents of its own tenant, so an aggregating
+  Monitor showed only its own server although the reports of the other tenants' servers
+  had arrived. The same agents were already shown in "テナント × Agent ビュー". The agent
+  type and label written in the configuration still take precedence over the reported ones.
+
+## [0.3.12] - 2026-12-18
+
+### Added
+
+- systemd socket activation: when systemd passes a listening socket (`LISTEN_PID` /
+  `LISTEN_FDS`), the server uses it instead of opening `listen_addr`. Restarting the
+  service for an update then keeps the address open, and requests that arrive while the
+  process is being replaced wait instead of being refused. Exactly one socket is accepted;
+  any other count stops start-up with an error. See "Replacing the server without
+  refusing requests" in the README. Without socket activation nothing changes.
+
+### Changed
+
+- The Vendor Console card "サーバー健全性" shows, in one row per server, when the server
+  last reported, the security updates left, the main runtimes (PHP, web server, database,
+  Redis) with their versions, the certificate expiry, the fail2ban bans in force and the
+  latest backup file. Each cell is one of "fine", "action needed", "unknown" (not
+  received, unreadable or old) or "not received" (the collector sends nothing), and a
+  "理由" button opens the details. Values that are missing or older than 36 hours are
+  shown as unknown, never as "none" or "0": an update list that was never fetched or is
+  older than 36 hours no longer reads as "no updates". Rows with something to do or
+  something unknown come first. The source of a runtime (`sury`, Ubuntu or other) is an
+  estimate from the package version string, not the apt origin. Kernel updates and held
+  packages moved from their own columns into the update cell and the details.
+
+### Fixed
+
+- The status dots of the "サーバー健全性" card were never coloured: the card put the
+  colour class on the dot itself, but the stylesheet colours a dot only inside an element
+  with that class. The card now uses its own labelled cells.
+
+- Saving alert recipients in the UI keeps each recipient's rule selection. Before, the
+  selection was dropped and every recipient received every rule again. A recipient with
+  no rule selected receives every rule, as before; rule IDs the screen does not show are
+  ignored.
+- Outside Linux (Windows, macOS, FreeBSD) the scheduler keeps its per-job lock files in
+  the temporary folder (`os.TempDir()`) instead of `/var/lock`. On Windows, which has no
+  `/var/lock`, every job run logged `lock acquire failed ... (continuing)` and the lock did
+  not stop a second run of the same job. Linux still uses `/var/lock`.
+
+### Deprecated
+
+- `monitor.EvaluateWallOfflineAlerts` (the monitoring wall's ntfy "no contact" notice).
+  heartdesk never calls it, so that notice and its recovery notice are not sent; the
+  alert that runs is the `agent_silent` rule. It stays only for embedding applications
+  that may call it and will be removed in a later release.
+
+## [0.3.11] - 2026-12-16
+
+### Added
+
+- Alert rule `agent_silent` ("報告が止まった"): an alert when a monitored server stops
+  reporting, and another when its reports return. One alert per outage; a server that
+  stays silent is not reported again, also across a restart of the scheduler. The decision
+  is heartpost's `liveness` package, the same rule its own monitor uses.
+  - **It is on by default**, unlike every other rule: it runs for each agent that has an
+    `[agent."<agent_id>"]` table even when `alert_rules.json` does not mention it. After
+    upgrading, a server that is still in the config but no longer reports produces one
+    alert at the first evaluation. Turn the rule off in the alert settings if you do not
+    want it; a rule saved as off stays off.
+  - An agent that has never reported sends no alert (it is still shown in red).
+  - A recipient that is limited to selected rules receives it only after the rule is
+    selected for that recipient. A recipient without a selection receives it.
+  - An alert that could not be delivered on any configured path is tried again at the next
+    evaluation. With no mail and no other notifier configured, nothing is sent or retried.
+  - The standalone `cmd/alerts` evaluator does not know this rule (as with the other rules
+    added after it was split off).
+
+### Changed
+
+- The default for `[agent_health] vps_alert_min` and `rental_alert_min` is now `15` minutes
+  for both (it was `5` for VPS and `10` for rental). With the old VPS default, one report
+  that arrived a few seconds late turned the server red. A value written in `config.toml`
+  is used as before. The screen and the `agent_silent` alert use the same value.
+- A server turns red when its last report is **more than** the configured minutes old
+  (heartpost's rule). Before, the age was cut to whole minutes and compared with "at
+  least", so the boundary moves by up to one minute.
+- Requires `github.com/ishizakahiroshi/heartpost` v0.3.7 (was v0.3.6) for its `liveness`
+  package.
 - `users.toml` has a new `tenant_id` field. When `tenants.toml` is in use, every
   `tenant_admin` and `tenant_user` must have a `tenant_id` listed in
   `tenants.toml`, or start-up stops with an error that names the user. The

@@ -229,6 +229,14 @@ func EvaluateWallAlertsOnReport(cfg *config.AppConfig, record agentReportRecord)
 
 // EvaluateWallOfflineAlerts checks all known agents and notifies once when any
 // agent has not reported for >= settings.OfflineMinutes.
+//
+// Deprecated: heartdesk itself never calls this function (no scheduler job or
+// handler runs it), so the wall's ntfy "offline" notice is not sent, and neither
+// is the recovery notice in EvaluateWallAlertsOnReport, which only follows an
+// offline mark recorded here. The alert that runs is the agent_silent rule
+// (internal/alerts/agent_silent.go), whose wait is [agent_health] (15 minutes
+// by default), not the wall's OfflineMinutes. It is kept only for applications
+// that embed heartdesk and may call it; it will be removed once no caller is left.
 func EvaluateWallOfflineAlerts(cfg *config.AppConfig) {
 	settings := LoadWallSettings()
 	if !settings.NtfyEnabled || !settings.NotifyOffline {

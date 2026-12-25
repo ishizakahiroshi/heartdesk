@@ -87,6 +87,8 @@ type AlertState struct {
 	EventReceipts     map[string]time.Time `json:"event_receipts,omitempty"`
 	// IntegrationHTTP: integration_http_error の未送信・送信済みの控え（キーはルール ID + 対象のハッシュ）。
 	IntegrationHTTP map[string]*IntegrationHTTPItem `json:"integration_http,omitempty"`
+	// AgentSilent: agent_silent の Agent ごとの状態（キーは agent_id）。evaluateAgentSilent 専用。
+	AgentSilent map[string]*AgentSilentState `json:"agent_silent,omitempty"`
 }
 
 // nowFn は現在時刻取得（テストで差し替え可能）。
@@ -206,6 +208,8 @@ func Run(cfg *config.AppConfig) ([]string, error) {
 	//    security_updates_pending / reboot_required / updates_collection_failed）
 	observationEvents, eventErr := evaluateEvents(cfg, rules, state)
 	fired = append(fired, observationEvents...)
+	// 9. サーバー（Agent）からの報告が止まった・戻った（判定は heartpost の liveness）
+	fired = append(fired, evaluateAgentSilent(cfg, rules, state)...)
 
 	if err := saveAlertState(statePath(cfg), state); err != nil {
 		// state 保存失敗は致命ではない（次回ログから再評価できる）が記録する。
@@ -216,12 +220,14 @@ func Run(cfg *config.AppConfig) ([]string, error) {
 
 // loadAlertRules はルールファイルを読む。
 // ファイルが存在しない場合は空ルール（error なし）。parse 失敗は error。
+// どちらの場合も、ファイルに書かれていないルールのうち defaultRules にあるものは、その値で動く。
 func loadAlertRules(path string) (AlertRules, error) {
 	rules := AlertRules{Rules: map[string]AlertRule{}, Recipients: []Recipient{}, SMTP: map[string]string{}}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			log.Printf("alerts: rules file not found, using empty ruleset: %s", path)
+			applyDefaultRules(&rules)
 			return rules, nil
 		}
 		return rules, err
@@ -239,6 +245,7 @@ func loadAlertRules(path string) (AlertRules, error) {
 	if rules.SMTP == nil {
 		rules.SMTP = map[string]string{}
 	}
+	applyDefaultRules(&rules)
 	return rules, nil
 }
 
@@ -339,6 +346,9 @@ func (st *AlertState) ensureMaps() {
 	}
 	if st.IntegrationHTTP == nil {
 		st.IntegrationHTTP = map[string]*IntegrationHTTPItem{}
+	}
+	if st.AgentSilent == nil {
+		st.AgentSilent = map[string]*AgentSilentState{}
 	}
 }
 

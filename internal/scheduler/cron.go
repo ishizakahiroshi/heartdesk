@@ -1,7 +1,9 @@
 package scheduler
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -10,9 +12,21 @@ import (
 )
 
 // jobLockPath は per-job filelock のパスを返す（二重起動防止用）。
-// 本番（Linux）は /var/lock/heartdesk-job-<id>.lock。非 Unix では filelock 側が no-op。
+// 本番（Linux）は /var/lock/heartdesk-job-<id>.lock。置き場は jobLockDir。
 func jobLockPath(jobID string) string {
-	return filepath.Join("/var/lock", heartdesk.OperationalIdentity().SchedulerLockPrefix+"-job-"+jobID+".lock")
+	return filepath.Join(jobLockDir(runtime.GOOS), heartdesk.OperationalIdentity().SchedulerLockPrefix+"-job-"+jobID+".lock")
+}
+
+// jobLockDir は per-job filelock を置くフォルダを返す。
+// Linux は /var/lock（本番の置き場。ほかのユーザーのプロセスとも同じ場所を見る）。
+// それ以外（Windows・macOS・FreeBSD など）は /var/lock を前提にせず os.TempDir()。
+// 固定の /var/lock のままだと、Windows ではファイルを開けず、評価のたびに
+// 「lock acquire failed」の WARN が出て、二重起動の防止も効かない（filelock は Windows でも鍵を取る）。
+func jobLockDir(goos string) string {
+	if goos == "linux" {
+		return "/var/lock"
+	}
+	return os.TempDir()
 }
 
 // cronSpec は 5 フィールド cron（分 時 日 月 曜）の最小表現。

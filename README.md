@@ -12,6 +12,16 @@ It receives heartbeat reports over HTTP from the agent side. The agent side is t
 
 License: Apache-2.0 (see `LICENSE`).
 
+## Scope and boundaries
+
+- **Purpose:** watch several servers from one screen, and act on them.
+- **Owns:** users, roles, tenants and license records; alert rules; the screens built from the reports it receives.
+- **Does not own:** sending reports from the monitored servers, the report and signing packages, and the rule that decides a server has stopped reporting or has come back. Those belong to [heartpost](https://github.com/ishizakahiroshi/heartpost); heartdesk imports its `report`, `agentsig` and `liveness` packages. heartdesk keeps when each server last reported and applies heartpost's `liveness` rule to it: the same calculation turns a server red on the screen and sends the `agent_silent` alert, once when the reports stop and once when they return. Integrations specific to one deployment belong to the embedding application (see [Embedding the application](#embedding-the-application)).
+- **Depends on:** heartpost (as a Go module), and an SMTP server for alert mail.
+- **Kind:** a tool you install and run yourself. Pre-release, source only.
+
+AI coding agents: stay inside this scope, and follow your own global AI settings.
+
 ## Status
 
 **Pre-release. Source only, no prebuilt binaries. Use at your own risk.**
@@ -21,6 +31,7 @@ License: Apache-2.0 (see `LICENSE`).
 - The old internal names have been replaced by heartdesk names: environment variables are `HEARTDESK_*`, the root is `HEARTDESK_BASE_DIR` (for example `/var/lib/heartdesk`), with `config/`, `data/`, `log/` and `bin/` under it, and the commands are `heartdesk-doctor` and `heartdesk-scheduler`. Old names are not supported.
 - Many comments are in Japanese.
 - **What has been checked.** On 2026-10-21 the server and the scheduler were run on Windows and on Linux (Ubuntu in WSL) with a synthetic setup, never against real servers: start-up, login, account lockout, the main screens in dark and light themes, receiving signed reports from an agent, alert mail through a local test SMTP server, GeoIP lookups with a synthetic database (and with a missing or broken one), the Nextcloud login button for nine tenant configurations, and the refusal of host-changing operations for remote agents. The commands that host-changing operations would run were checked with fake executables, not on a real host. `go build`, `go vet` and `go test ./...` pass on Windows and Ubuntu in CI; the main packages' tests were also run on Linux.
+  - On 2026-12-16 the `agent_silent` alert was run on Windows with a synthetic setup (the server and the scheduler as two processes, a made-up agent, a 2-minute threshold and a 1-minute evaluation interval): one alert when the reports stopped, none while they stayed stopped or after the scheduler was restarted, one when they returned, and none for an agent that never reported. Mail delivery was not part of that check: no mail server was configured, so only the decision and the alert text in the scheduler log were observed.
 - **Not checked yet:** host-changing operations on a real host (apt, systemd, fail2ban), the Nextcloud login against a real Nextcloud (the OCS call), lookups with a real GeoIP database or the IPinfo API, mail through a real mail server, and the reverse-proxy rules. Do not rely on any behavior not listed here as verified.
 - Known limitations are listed in [Known limitations](#known-limitations).
 
@@ -30,8 +41,8 @@ These limitations also apply to the embedding API.
 
 - **Sessions are kept in memory.** Restarting the server signs everyone out.
 - **Alerts evaluate the machine heartdesk itself runs on.** The scheduler's `alerts` job reads `data/csv/resource_log.csv`, which `collect_resources` writes on that machine, so memory and disk rules are not evaluated per monitored agent. The alert mail has a fixed Japanese one-line body and no server name. The "recovery value" field of a rule is not used. Several settings in `config.toml` (`[scheduler] alert_rules_path` / `alert_state_path`, and most `[alerts]` keys except `rules_file` and `state_file`) are not read by the alerting code.
+- **`agent_silent` (a server stopped reporting) is the exception to the line above.** It is evaluated for every agent that has an `[agent."<agent_id>"]` table, the alert names the server, and it is the only rule that is on before you save it in the alert settings (turn it off there if you do not want it). It reads the last stored report of each agent; an agent that has never reported is shown in red but sends no alert. A recipient that is limited to selected rules does not receive it until the rule is selected for that recipient. The "cooldown" field is not used by this rule.
 - **Alert mail** is sent over SMTP with STARTTLS on port 587 or 25 and requires a user name and password; a server without STARTTLS is refused. SMTP settings live in `data/json/alert_rules.json` and are not editable in the UI. That file holds the SMTP password in plain text and is written with mode 0600, so the scheduler must run as the same user as the server.
-- **Saving alert recipients in the UI** does not keep the per-recipient "rules" selection (everyone receives every rule again).
 - **`cmd/alerts`** is an older copy of the alert logic that keeps its state in a fixed temporary path. Use the scheduler's `alerts` job.
 - **GeoIP** is configured with `[paths].geoip_db` (an absolute path to a MaxMind-format database, also for the optional update job) and, for lookups through the API, the IPinfo token. Without them no country is shown. With an IPinfo API that answers slowly, every lookup of the same address waits up to 3 seconds.
 - **Host-changing operations** (Monitor action buttons) run only on the machine heartdesk runs on (the agent configured with `is_primary = true`); remote agents are refused. `apt_update` and the `apt_upgrade` family report "started" even if the command later fails; read `data/json/apt_update_state.json` and `data/log/apt_update_*.log`. `fail2ban_ban` does not refuse your own or a loopback address, and "unban" works only for the four built-in jails. These operations use `sudo -n` and need a matching sudoers entry.
@@ -80,6 +91,7 @@ This is based on the setup used for the 2026-10-21 start-up check; sections that
 - `[agent."<agent_id>"] is_primary`: optional, default `false`. Set `true` only for the server that heartdesk itself runs on. For that agent, cards and actions run commands on this machine. For every other agent (including `default_agent`), cards are built only from the reports the agent sends, and a card whose data the agent does not send shows as unavailable.
 - `[ui] default_agent`: the agent shown first. It does not make that agent local; see `is_primary`.
 - `[agent_report] strict_license`: the default is `true`, which rejects a report that has no Bearer (JWT) token. The minimal setup sets `false` so that reports with only the HMAC signature are accepted.
+- `[agent_health] vps_alert_min` / `rental_alert_min`: optional, default `15` (minutes) for both. A server whose last report is more than this many minutes old is shown in red, and the `agent_silent` alert is sent for it. The agent reports every 5 minutes, so the default waits for three missed reports.
 
 An `agent_id` must look like `<tenant_id>-<name>` (for the default tenant: `default-web-01`). The part before the first `-` is the tenant ID and may contain only `a-z`, `0-9` and `_`. Entries in `[agent_keys]` and `[agent_allowed_ips]` whose tenant matches but which have no `[agent."<id>"]` table are dropped at load time with a log message.
 
@@ -144,6 +156,32 @@ Not part of this minimal setup and not described here: `tenants/<id>/` overrides
 The login page shows the "Nextcloud" login button only when `HEARTDESK_TENANT_ID` names a tenant in `tenants.toml` that has a public host (the button also needs a reverse-proxy rule that passes `/nextcloud/heartdesk-login` to `<login path>/nc`). In this minimal setup the button is not shown.
 
 Cards for a monitored agent show what that agent reported. With only the basic report from the 2026-10-21 check, cards such as system updates, services, disk and SSL show as unavailable until the agent sends the matching data.
+
+## Replacing the server without refusing requests (systemd socket activation)
+
+When systemd starts heartdesk with socket activation, heartdesk uses the socket that systemd holds instead of opening `listen_addr` itself. Restarting the service (for an update) then does not refuse requests: the ones that arrive between the old process stopping and the new one starting wait in the socket and are answered by the new process. The old process finishes the requests it is serving (up to 15 seconds) before it exits. Without socket activation heartdesk listens on `listen_addr` as before.
+
+heartdesk expects exactly one socket. A different number of sockets stops start-up with an error. The socket's address is used even when it differs from `listen_addr` (the log says so); keep the two the same.
+
+```ini
+# /etc/systemd/system/heartdesk.socket
+[Socket]
+ListenStream=127.0.0.1:8765
+
+[Install]
+WantedBy=sockets.target
+```
+
+```ini
+# /etc/systemd/system/heartdesk.service (add to the existing unit)
+[Unit]
+Requires=heartdesk.socket
+After=heartdesk.socket
+```
+
+Enable the socket once with `systemctl enable --now heartdesk.socket` (stop the service first, so that the address is free), then `systemctl restart heartdesk.service` for each update. Do not stop the socket unit during an update: while it is stopped, the address is closed.
+
+This was checked with unit tests (the socket passed by systemd is used, requests that connect before the server accepts are not refused, the variables are removed after use, and other processes' sockets or a wrong number of sockets are not taken). A restart under a real systemd has not been checked yet.
 
 ## Doctor
 
