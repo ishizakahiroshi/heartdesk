@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `[agent."<agent_id>"] intermittent = true` for a machine that is normally switched off, such
+  as a desktop PC. While it is silent the wall shows "停止中" instead of an error. A machine
+  that never reported is still shown as an error.
+- Reports from a Windows PC, whose drives arrive as `C:`, `D:`, ... The wall shows the fullest
+  drive in the disk meter and lists the free space of every drive in the detail sheet.
+
 ### Changed
 
 - The wall view has a new layout. The headline says how many servers need

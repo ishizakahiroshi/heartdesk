@@ -447,6 +447,8 @@ type AgentConfig struct {
 	AgentIP      string   `toml:"agent_ip"`
 	IsPrimary    bool     `toml:"is_primary"`   // true = heartdesk 自身が動いているサーバー（Main Server）。カードと操作はこのサーバー自身で実行する
 	Capabilities []string `toml:"capabilities"` // カード表示制御に使う能力キー
+	// Intermittent は、電源を切るのがふだんの機械（手元の PC など）。報告が無いことを異常にせず、知らせない。
+	Intermittent bool `toml:"intermittent"`
 }
 
 var defaultAgentCapabilitiesByType = map[string][]string{
@@ -505,6 +507,11 @@ func (cfg *AppConfig) AgentCapabilities(agentID string) []string {
 		return normalizeCapabilities(agent.Capabilities)
 	}
 	return normalizeCapabilities(DefaultAgentCapabilitiesByType(agent.AgentType))
+}
+
+// IsIntermittentAgent は agentID が [agent."<id>"] intermittent = true かを返す。
+func (c *AppConfig) IsIntermittentAgent(agentID string) bool {
+	return c != nil && c.Agents[agentID].Intermittent
 }
 
 // IsLocalAgent は agentID が heartdesk 自身の動いているサーバー（[agent."<id>"] is_primary = true）かを返す。

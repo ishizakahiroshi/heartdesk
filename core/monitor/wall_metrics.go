@@ -66,10 +66,12 @@ func i64p(v int64) *int64     { return &v }
 // buildWallServerMetrics converts a decoded system collector report into the
 // wall API metrics shape. It returns nil when nothing usable was reported.
 func buildWallServerMetrics(sys systemCollectorResult) *WallServerMetrics {
-	m := &WallServerMetrics{
-		Load1:  f64p(round2(sys.Load.Load1)),
-		Load5:  f64p(round2(sys.Load.Load5)),
-		Load15: f64p(round2(sys.Load.Load15)),
+	m := &WallServerMetrics{}
+	// Windows には load average が無い。0 と出すと、測った値に見える。
+	if sys.Host.OSName != "Windows" {
+		m.Load1 = f64p(round2(sys.Load.Load1))
+		m.Load5 = f64p(round2(sys.Load.Load5))
+		m.Load15 = f64p(round2(sys.Load.Load15))
 	}
 	if sys.Memory.TotalKB > 0 {
 		m.MemUsedKB = i64p(sys.Memory.UsedKB)

@@ -699,7 +699,8 @@
       '<div class="wall-st">' + esc(s.status_reason) + '</div>' +
       '<div class="wall-sub">最終連絡 ' + esc(s.last_seen_display) + '</div>' +
       '<div class="wall-meters">' + renderMeter('CPU', s.cpu_percent, s.stale) +
-      renderMeter('メモリ', s.mem_percent, s.stale) + renderMeter('ディスク', s.disk_percent, s.stale) + '</div>';
+      renderMeter('メモリ', s.mem_percent, s.stale) + renderMeter('ディスク', s.disk_percent, s.stale) + '</div>' +
+      (s.disk_summary ? '<div class="wall-sub">ディスク ' + esc(s.disk_summary) + '</div>' : '');
 
     el.detailMetrics.innerHTML = renderMetricsGrid(s.metrics);
     el.detailChart.innerHTML = buildDetailChartSVG(data.cpu_24h || [], data.mem_24h || [], data.temp_24h || []);

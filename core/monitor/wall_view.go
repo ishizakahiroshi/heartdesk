@@ -118,6 +118,7 @@ type WallServerSummary struct {
 	CPUPercent        *float64                 `json:"cpu_percent,omitempty"`
 	MemPercent        *float64                 `json:"mem_percent,omitempty"`
 	DiskPercent       *float64                 `json:"disk_percent,omitempty"`
+	DiskSummary       string                   `json:"disk_summary,omitempty"` // Windows の全ドライブの空き
 	Metrics           *WallServerMetrics       `json:"metrics,omitempty"`
 	CPUSpark          []float64                `json:"cpu_spark,omitempty"`
 	MemSpark          []float64                `json:"mem_spark,omitempty"`
@@ -348,7 +349,7 @@ func (h *Handler) GetWallSummary(r *http.Request) WallSummaryResponse {
 				MatchIP:    ev.IP,
 			})
 		}
-		if summary.Stale {
+		if summary.Stale && summary.Status == "bad" {
 			resp.Alerts = append(resp.Alerts, WallAlertBanner{
 				Kind:       "offline",
 				AgentID:    summary.AgentID,
@@ -421,6 +422,23 @@ func (h *Handler) GetWallDetail(r *http.Request, agentID string) (WallDetailResp
 	}, http.StatusOK
 }
 
+// driveUsage は、/ が無くドライブに分かれている機械（Windows）の、いちばん埋まっている
+// ドライブの使用率と、全部のドライブの空きの 1 行を返す。ほかの機械では nil と空。
+func driveUsage(sys systemCollectorResult) (*float64, string) {
+	var fullest *float64
+	var parts []string
+	for _, d := range sys.Disk {
+		if !strings.HasSuffix(d.MountPoint, ":") {
+			continue
+		}
+		if v := round1(d.UsagePercent); fullest == nil || v > *fullest {
+			fullest = &v
+		}
+		parts = append(parts, fmt.Sprintf("%s 空き %s（使用 %.0f%%）", d.MountPoint, humanBytesReport(d.AvailableKB*1024), d.UsagePercent))
+	}
+	return fullest, strings.Join(parts, "・")
+}
+
 func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, settings WallSettings, now time.Time) WallServerSummary {
 	label := item.AgentLabel
 	if label == "" {
@@ -445,6 +463,7 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 
 	rec := loadLatestAgentRecord(item.AgentID)
 	var cpuPct, memPct, diskPct *float64
+	diskSummary := ""
 	var metrics *WallServerMetrics
 	if rec != nil {
 		if sys, ok := decodeSystemCollectorResult(rec.Collectors["system"]); ok {
@@ -459,6 +478,9 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 					diskPct = &dv
 					break
 				}
+			}
+			if diskPct == nil {
+				diskPct, diskSummary = driveUsage(sys)
 			}
 			if sub == "" && sys.Host.OSName != "" {
 				sub = strings.TrimSpace(sys.Host.OSName + " " + sys.Host.OSVersion)
@@ -590,6 +612,9 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 	status := "ok"
 	reason := "正常"
 	switch {
+	// 1 度も届いていない機械（鍵や許可の間違い）と、見覚えのない入室のあとに黙った機械は、停止中にしない。
+	case stale && cfg.IsIntermittentAgent(item.AgentID) && lastSeenSec >= 0 && unknownCount == 0:
+		reason = "停止中"
 	case stale:
 		status = "bad"
 		if lastSeenSec < 0 {
@@ -643,6 +668,7 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 		CPUPercent:        cpuPct,
 		MemPercent:        memPct,
 		DiskPercent:       diskPct,
+		DiskSummary:       diskSummary,
 		Metrics:           metrics,
 		CPUSpark:          cpuSpark,
 		MemSpark:          memSpark,
