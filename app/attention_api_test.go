@@ -375,12 +375,14 @@ func TestAttentionAPIAfterARestart(t *testing.T) {
 	}
 	opts := testOptions(t)
 	opts.Config = nil
-	at := time.Now().Add(-2 * time.Minute).Format(time.RFC3339)
-	since := time.Now().Add(-3 * time.Hour).Format(time.RFC3339)
+	now := time.Now().In(heartdesk.JST())
+	atTime := now.Add(-2 * time.Minute)
+	at := atTime.Format(time.RFC3339)
+	since := now.Add(-3 * time.Hour).Format(time.RFC3339)
 	services := `{"services":{"nginx":{"status":"failed"}},"order":["nginx"]}`
 	writeSiteFiles(t, opts.BaseDir, map[string]string{
 		"config/config.toml": "[cards]\ndefault_mode = \"full\"\n[agent.\"alpha-vps-1\"]\nagent_type = \"vps\"\n",
-		"data/json/agent_reports/report_alpha-vps-1_" + time.Now().Format("200601") + ".jsonl": `{"agent_id":"alpha-vps-1","agent_type":"vps","received_at":"` + at + `","reported_at":"` + at + `","collectors":{"services":` + services + `}}` + "\n",
+		"data/json/agent_reports/report_alpha-vps-1_" + atTime.Format("200601") + ".jsonl": `{"agent_id":"alpha-vps-1","agent_type":"vps","received_at":"` + at + `","reported_at":"` + at + `","collectors":{"services":` + services + `}}` + "\n",
 		"data/json/attention_track.json": `{"version":1,"agents":{"alpha-vps-1":{"tracks":{"services|nginx":{"since":"` + since + `","measured_at":"` + since + `","count":2}}}}}`,
 		"data/json/monitor_alive.json":   `{"alive_at":"` + at + `"}`,
 	})
