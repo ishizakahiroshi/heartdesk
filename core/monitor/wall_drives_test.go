@@ -63,7 +63,7 @@ func TestIntermittentAgentIsStoppedNotBad(t *testing.T) {
 		item         AgentOverviewItem
 		status, text string
 	}{
-		{"stopped", true, silent, "ok", "停止中"},
+		{"stopped", true, silent, "stopped", "停止中"},
 		{"never reported", true, AgentOverviewItem{AgentID: id}, "bad", "未受信"},
 		{"ordinary server", false, silent, "bad", "連絡なし 60分"},
 	} {

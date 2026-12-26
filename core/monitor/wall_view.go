@@ -151,11 +151,12 @@ type WallAlertBanner struct {
 	MatchIP    string `json:"match_ip,omitempty"`
 }
 
-// WallCounts holds summary pill counts.
+// WallCounts holds summary pill counts. Stopped machines are not in OK.
 type WallCounts struct {
-	OK   int `json:"ok"`
-	Warn int `json:"warn"`
-	Bad  int `json:"bad"`
+	OK      int `json:"ok"`
+	Warn    int `json:"warn"`
+	Bad     int `json:"bad"`
+	Stopped int `json:"stopped"`
 }
 
 // WallSummaryResponse is returned by GET ?api=wall_summary.
@@ -326,6 +327,8 @@ func (h *Handler) GetWallSummary(r *http.Request) WallSummaryResponse {
 			resp.Counts.Bad++
 		case "warn":
 			resp.Counts.Warn++
+		case "stopped":
+			resp.Counts.Stopped++
 		default:
 			resp.Counts.OK++
 		}
@@ -614,6 +617,7 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 	switch {
 	// 1 度も届いていない機械（鍵や許可の間違い）と、見覚えのない入室のあとに黙った機械は、停止中にしない。
 	case stale && cfg.IsIntermittentAgent(item.AgentID) && lastSeenSec >= 0 && unknownCount == 0:
+		status = "stopped"
 		reason = "停止中"
 	case stale:
 		status = "bad"

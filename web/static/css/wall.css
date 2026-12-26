@@ -127,6 +127,16 @@ small { font-size: 12px; font-weight: 500; color: var(--muted); }
 .wall-st { font-size: 13px; font-weight: 600; color: var(--ok); }
 .warn .wall-st { color: var(--warn); }
 .bad .wall-st { color: var(--bad); }
+.stopped .wall-st { color: var(--muted); }
+.wall-st::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
 .warn .wall-st, .bad .wall-st { font-size: 14px; }
 .wall-sub, .wall-muted { font-size: 12px; color: var(--muted); }
 

@@ -14,6 +14,10 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- The wall shows a stopped machine in grey and counts it apart from the healthy ones
+  ("正常 2 台・停止 2 台"). It was green and counted as healthy. `wall_summary` returns
+  the status `stopped` and `counts.stopped`; `counts.ok` no longer includes such machines.
+  Every status line starts with a dot in the colour of the status.
 - The wall view has a new layout. The headline says how many servers need
   attention, every server card shows its full status reason and CPU, memory and
   disk meters, and the latest events are listed in words above the timeline. The

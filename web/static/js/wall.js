@@ -332,12 +332,17 @@
     const parts = [];
     if (c.bad > 0) parts.push('異常 ' + c.bad + ' 台');
     if (c.warn > 0) parts.push('注意 ' + c.warn + ' 台');
-    if (parts.length > 0) {
-      el.title.innerHTML = esc(parts.join('・')) + (c.ok > 0 ? ' <small>正常 ' + esc(c.ok) + ' 台</small>' : '');
+    // A machine that is switched off is neither a problem nor "all right".
+    const rest = [];
+    if (c.ok > 0) rest.push('正常 ' + c.ok + ' 台');
+    if (c.stopped > 0) rest.push('停止 ' + c.stopped + ' 台');
+    if (parts.length > 0 || c.stopped > 0) {
+      const lead = parts.length > 0 ? parts.join('・') : rest.shift();
+      el.title.innerHTML = esc(lead) + (rest.length > 0 ? ' <small>' + esc(rest.join('・')) + '</small>' : '');
     } else {
       el.title.textContent = total > 0 ? total + ' 台とも正常' : 'サーバー監視';
     }
-    el.title.dataset.tone = c.bad > 0 ? 'bad' : c.warn > 0 ? 'warn' : total > 0 ? 'ok' : '';
+    el.title.dataset.tone = c.bad > 0 ? 'bad' : c.warn > 0 ? 'warn' : c.ok > 0 ? 'ok' : '';
   }
 
   function renderOverview(data) {
