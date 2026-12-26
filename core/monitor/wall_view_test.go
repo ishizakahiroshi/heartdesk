@@ -250,6 +250,26 @@ func TestWallSummaryDetailAndTemplate(t *testing.T) {
 		t.Errorf("unexpected activity counts: ssh=%d ai=%d sudo=%d", srv.ActiveSSHCount, srv.ActiveAICount, srv.SudoToday)
 	}
 
+	if summary.Counts != (WallCounts{Warn: 1}) {
+		t.Errorf("counts: %+v", summary.Counts)
+	}
+
+	// A machine that is switched off is counted apart from the healthy ones.
+	off := rec
+	off.AgentID, off.ReceivedAt = "alpha-vps-pc", now.Add(-time.Hour).Format(time.RFC3339)
+	off.Collectors = map[string]json.RawMessage{"system": sysRaw}
+	if err := saveAgentReport(off, 1); err != nil {
+		t.Fatal(err)
+	}
+	updateAgentLastSeen(off, &config.AppConfig{})
+	h.appCfg.Agents = map[string]config.AgentConfig{
+		rec.AgentID: {AgentID: rec.AgentID},
+		off.AgentID: {AgentID: off.AgentID, Intermittent: true},
+	}
+	if got := h.GetWallSummary(req).Counts; got != (WallCounts{Warn: 1, Stopped: 1}) {
+		t.Errorf("counts with a stopped machine: %+v", got)
+	}
+
 	detail, code := h.GetWallDetail(req, "alpha-vps-host1")
 	if code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", code)
