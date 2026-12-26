@@ -23,6 +23,7 @@ type vendorServerHealthRow struct {
 	SSLDays        int      `json:"ssl_days"`
 	SSLExpiry      string   `json:"ssl_expiry"`
 	SSLUnavailable bool     `json:"ssl_unavailable"`
+	SSLFailed      bool     `json:"ssl_failed,omitempty"` // 届いたが、証明書を読めていない
 	KernelOutdated bool     `json:"kernel_outdated"`
 	KernelCurrent  string   `json:"kernel_current"`
 	KernelLatest   string   `json:"kernel_latest"`
@@ -59,10 +60,13 @@ type vendorServerHealthRow struct {
 	ContainersUnavailable bool `json:"containers_unavailable,omitempty"`
 
 	// HasFail2ban は攻撃の記録（fail2ban）が届いているか。BanActive はいま遮断中の数。
-	HasFail2ban bool `json:"has_fail2ban"`
-	BanActive   int  `json:"ban_active"`
+	// Fail2banFailed は、届いたが fail2ban を読めていない（遮断中 0 ではない）。
+	HasFail2ban    bool `json:"has_fail2ban"`
+	Fail2banFailed bool `json:"fail2ban_failed,omitempty"`
+	BanActive      int  `json:"ban_active"`
 
-	// BackupState はバックアップの状態（ok / stale / empty / absent）。
+	// BackupState はバックアップの状態（ok / stale / empty / failed / absent）。
+	// failed は、届いたが一覧を読めていない（ファイルが無いのではない）。
 	// BackupLatest は最新のバックアップのファイルの時刻（Agent が JST で書いた値）。
 	BackupState  string `json:"backup_state"`
 	BackupLatest string `json:"backup_latest,omitempty"`
@@ -124,7 +128,7 @@ func vendorVPSAgentsFrom(appCfg *config.AppConfig, seen []*AgentLastSeen) []vend
 			if label == "" {
 				label = agentID
 			}
-			entries = append(entries, vendorAgentRef{agentID: agentID, label: label})
+			entries = append(entries, vendorAgentRef{agentID: agentID, label: markRevoked(agentID, label)})
 		}
 	}
 	for agentID, s := range seenByID {
@@ -138,7 +142,7 @@ func vendorVPSAgentsFrom(appCfg *config.AppConfig, seen []*AgentLastSeen) []vend
 		if label == "" {
 			label = agentID
 		}
-		entries = append(entries, vendorAgentRef{agentID: agentID, label: label})
+		entries = append(entries, vendorAgentRef{agentID: agentID, label: markRevoked(agentID, label)})
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		ti := tenantIDFromAgentIDVendor(entries[i].agentID)
@@ -211,14 +215,17 @@ func buildVendorServerHealthRow(e vendorAgentRef, seen *AgentLastSeen, collector
 		}
 	}
 
+	// 収集に失敗した報告（_error）を成功の形へ読むと 0 になり、「あと 0 日」「遮断中 0」に見える。
 	if raw, ok := get("ssl"); ok {
 		var ssl struct {
 			SSLExpiry string `json:"ssl_expiry"`
 			SSLDays   int    `json:"ssl_days"`
 		}
-		if err := json.Unmarshal(raw, &ssl); err == nil {
+		if collectorObject(raw, "ssl_days") && json.Unmarshal(raw, &ssl) == nil && ssl.SSLExpiry != "" {
 			row.SSLDays = ssl.SSLDays
 			row.SSLExpiry = ssl.SSLExpiry
+		} else {
+			row.SSLFailed = true
 		}
 	} else {
 		row.SSLUnavailable = true
@@ -249,8 +256,12 @@ func buildVendorServerHealthRow(e vendorAgentRef, seen *AgentLastSeen, collector
 	}
 
 	if raw, ok := get("fail2ban"); ok {
-		row.HasFail2ban = true
-		row.BanActive = extractBanActive(raw)
+		if fail2banWasRead(raw) {
+			row.HasFail2ban = true
+			row.BanActive = extractBanActive(raw)
+		} else {
+			row.Fail2banFailed = true
+		}
 	}
 
 	if raw, ok := get("backup"); ok {
@@ -284,8 +295,8 @@ func vendorBackupState(raw json.RawMessage, now time.Time) (string, string) {
 		BackupFiles   []vendorBackupFile `json:"backup_files"`
 		NCBackupFiles []vendorBackupFile `json:"nc_backup_files"`
 	}
-	if json.Unmarshal(raw, &data) != nil {
-		return "absent", ""
+	if !collectorObject(raw) || json.Unmarshal(raw, &data) != nil {
+		return "failed", ""
 	}
 	latest := ""
 	for _, f := range append(data.BackupFiles, data.NCBackupFiles...) {

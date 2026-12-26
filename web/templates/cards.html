@@ -51,6 +51,12 @@
 				<div class="svc-row"><span class="svc-dot"></span><span class="svc-name">自動更新</span></div>
 				<span class="svc-st">{{if .AutoEnabled}}有効{{else}}無効{{end}}</span>
 			</div>
+			{{if eq .UpdateListStatus "error"}}
+			<div class="svc-box svc-warn" title="apt list --upgradable を読めなかったため、更新が残っているかは分かりません">
+				<div class="svc-row"><span class="svc-dot"></span><span class="svc-name">利用可能な更新</span></div>
+				<span class="svc-st warning">取得できませんでした</span>
+			</div>
+			{{else}}
 			<div class="svc-box">
 				<div class="svc-row">
 				{{if gt .UpdateCount 0}}
@@ -62,6 +68,7 @@
 				</div>
 				<span class="svc-st {{if gt .UpdateCount 0}}warning{{else}}ok{{end}}">{{.UpdateCount}} パッケージ</span>
 			</div>
+			{{end}}
 			<div class="svc-box" title="apt-get update が最後に成功した時刻（/var/lib/apt/periodic/update-success-stamp）">
 				<div class="svc-row"><span class="svc-dot" style="background:#4caf50;box-shadow:0 0 6px #4caf50;"></span><span class="svc-name">最終リスト更新</span></div>
 				<span class="svc-st">{{if .UpdateListLast}}{{.UpdateListLast}}{{else}}-{{end}}</span>
@@ -238,6 +245,7 @@
 		<span class="notification-rules-sep">｜</span>
 		<span class="notification-rules-help">しきい値（発報/復旧）: 左がアラート発報値、右が復旧判定値。通知判定ON: このルールを監視対象にする。</span>
 	</div>
+	{{if .NoDestination}}<p class="section-error">知らせ先がありません（{{.NoDestinationAt}} の評価の時点）: {{range $i, $label := .NoDestination}}{{if $i}}、{{end}}{{$label}}{{end}}。通知先一覧で、受け取るルールを確かめてください</p>{{end}}
 	<form method="post" class="notification-rules-form" data-alert-rules-form>
 		<input type="hidden" name="csrf_token" value="">
 		<input type="hidden" name="action" value="save_alert_rules">
@@ -662,16 +670,16 @@ h1 { color: #90caf9; font-size: 1.4rem; margin-bottom: 20px; }
 		<div class="agent-metric" style="grid-column: 1 / -1;">
 			<div class="agent-metric-head">
 				<span class="metric-label">CPU</span>
-				<span class="metric-value {{pctClass .CPUPct}}">{{printf "%.1f" .CPUPct}}%</span>
+				<span class="metric-value {{if not .CPUUnavailable}}{{pctClass .CPUPct}}{{end}}">{{if .CPUUnavailable}}—{{else}}{{printf "%.1f" .CPUPct}}%{{end}}</span>
 			</div>
-			<div class="agent-metric-bar"><div class="agent-metric-fill {{pctBarClass .CPUPct}}" style="width: {{pctWidth .CPUPct}}%;"></div></div>
+			<div class="agent-metric-bar"><div class="agent-metric-fill {{if .CPUUnavailable}}bar-neutral{{else}}{{pctBarClass .CPUPct}}{{end}}" style="width: {{if .CPUUnavailable}}0{{else}}{{pctWidth .CPUPct}}{{end}}%;"></div></div>
 		</div>
 		<div class="agent-metric" style="grid-column: 1 / -1;">
 			<div class="agent-metric-head">
 				<span class="metric-label">メモリ</span>
-				<span class="metric-value {{pctClass .MemPct}}">{{printf "%.1f" .MemPct}}%</span>
+				<span class="metric-value {{if not .MemUnavailable}}{{pctClass .MemPct}}{{end}}">{{if .MemUnavailable}}—{{else}}{{printf "%.1f" .MemPct}}%{{end}}</span>
 			</div>
-			<div class="agent-metric-bar"><div class="agent-metric-fill {{pctBarClass .MemPct}}" style="width: {{pctWidth .MemPct}}%;"></div></div>
+			<div class="agent-metric-bar"><div class="agent-metric-fill {{if .MemUnavailable}}bar-neutral{{else}}{{pctBarClass .MemPct}}{{end}}" style="width: {{if .MemUnavailable}}0{{else}}{{pctWidth .MemPct}}{{end}}%;"></div></div>
 		</div>
 		<div class="agent-metric" style="grid-column: 1 / -1;">
 			<div class="agent-metric-head">
@@ -681,10 +689,16 @@ h1 { color: #90caf9; font-size: 1.4rem; margin-bottom: 20px; }
 			<div class="agent-metric-bar"><div class="agent-metric-fill {{if .DiskPct}}{{pctBarClassStr .DiskPct}}{{else}}bar-neutral{{end}}" style="width: {{if .DiskPct}}{{pctWidthStr .DiskPct}}{{else}}0{{end}}%;"></div></div>
 		</div>
 		<span class="metric-label">BAN中</span>
-		<span class="metric-value{{if gt .BanActive 0}} warn{{end}}">{{.BanActive}} 件</span>
+		<span class="metric-value{{if gt .BanActive 0}} warn{{end}}">{{if .BanUnavailable}}—{{else}}{{.BanActive}} 件{{end}}</span>
 	</div>
 	{{else}}
-	<p class="empty" style="padding:8px 0; font-size:0.82rem;">データ取得中...</p>
+	<p class="empty" style="padding:8px 0; font-size:0.82rem;">{{if .ReceivedAt}}CPU・メモリ・ディスクを取得できていません{{else}}データ取得中...{{end}}</p>
+	{{if gt .BanActive 0}}
+	<div class="metrics">
+		<span class="metric-label">BAN中</span>
+		<span class="metric-value warn">{{.BanActive}} 件</span>
+	</div>
+	{{end}}
 	{{end}}
 	<div class="agent-card-footer">
 		<a href="{{$.MonitorBase}}/?view=server_detail&agent={{.AgentID}}">詳細を見る</a>
@@ -831,16 +845,16 @@ h1 { color: #90caf9; font-size: 1.4rem; margin-bottom: 20px; }
 			<div class="agent-metric" style="grid-column: 1 / -1;">
 				<div class="agent-metric-head">
 					<span class="metric-label">CPU</span>
-					<span class="metric-value {{pctClass .CPUPct}}">{{printf "%.1f" .CPUPct}}%</span>
+					<span class="metric-value {{if not .CPUUnavailable}}{{pctClass .CPUPct}}{{end}}">{{if .CPUUnavailable}}—{{else}}{{printf "%.1f" .CPUPct}}%{{end}}</span>
 				</div>
-				<div class="agent-metric-bar"><div class="agent-metric-fill {{pctBarClass .CPUPct}}" style="width: {{pctWidth .CPUPct}}%;"></div></div>
+				<div class="agent-metric-bar"><div class="agent-metric-fill {{if .CPUUnavailable}}bar-neutral{{else}}{{pctBarClass .CPUPct}}{{end}}" style="width: {{if .CPUUnavailable}}0{{else}}{{pctWidth .CPUPct}}{{end}}%;"></div></div>
 			</div>
 			<div class="agent-metric" style="grid-column: 1 / -1;">
 				<div class="agent-metric-head">
 					<span class="metric-label">メモリ</span>
-					<span class="metric-value {{pctClass .MemPct}}">{{printf "%.1f" .MemPct}}%</span>
+					<span class="metric-value {{if not .MemUnavailable}}{{pctClass .MemPct}}{{end}}">{{if .MemUnavailable}}—{{else}}{{printf "%.1f" .MemPct}}%{{end}}</span>
 				</div>
-				<div class="agent-metric-bar"><div class="agent-metric-fill {{pctBarClass .MemPct}}" style="width: {{pctWidth .MemPct}}%;"></div></div>
+				<div class="agent-metric-bar"><div class="agent-metric-fill {{if .MemUnavailable}}bar-neutral{{else}}{{pctBarClass .MemPct}}{{end}}" style="width: {{if .MemUnavailable}}0{{else}}{{pctWidth .MemPct}}{{end}}%;"></div></div>
 				{{if .MemTotal}}<div class="metric-sub">最大 {{.MemTotal}}</div>{{end}}
 			</div>
 			<div class="agent-metric" style="grid-column: 1 / -1;">
@@ -850,12 +864,19 @@ h1 { color: #90caf9; font-size: 1.4rem; margin-bottom: 20px; }
 				</div>
 				<div class="agent-metric-bar"><div class="agent-metric-fill {{if .DiskPct}}{{pctBarClassStr .DiskPct}}{{else}}bar-neutral{{end}}" style="width: {{if .DiskPct}}{{pctWidthStr .DiskPct}}{{else}}0{{end}}%;"></div></div>
 				{{if .DiskTotal}}<div class="metric-sub">最大 {{.DiskTotal}}</div>{{end}}
+				{{if .MetricsNote}}<div class="metric-sub">{{.MetricsNote}}</div>{{end}}
 			</div>
 			<span class="metric-label">BAN中</span>
-			<span class="metric-value{{if gt .BanActive 0}} warn{{end}}">{{.BanActive}} 件</span>
+			<span class="metric-value{{if gt .BanActive 0}} warn{{end}}">{{if .BanUnavailable}}—{{else}}{{.BanActive}} 件{{end}}</span>
 		</div>
 		{{else}}
-		<p class="empty" style="padding:8px 0; font-size:0.82rem;">データ取得中...</p>
+		<p class="empty" style="padding:8px 0; font-size:0.82rem;">{{if .ReceivedAt}}CPU・メモリ・ディスクを取得できていません{{else}}データ取得中...{{end}}</p>
+		{{if gt .BanActive 0}}
+		<div class="metrics">
+			<span class="metric-label">BAN中</span>
+			<span class="metric-value warn">{{.BanActive}} 件</span>
+		</div>
+		{{end}}
 		{{end}}
 		<div class="agent-card-footer">
 			<a href="{{$.MonitorBase}}/?view=server_detail&agent={{.AgentID}}">詳細を見る</a>

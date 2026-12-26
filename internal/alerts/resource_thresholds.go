@@ -151,6 +151,11 @@ func LoadResourceThresholds(path string) (ResourceThresholds, error) {
 		}
 		return ResourceThresholds{}, err
 	}
+	return ParseResourceThresholds(data)
+}
+
+// ParseResourceThresholds は alert_rules.json の中身から resource_thresholds 節だけを読む。
+func ParseResourceThresholds(data []byte) (ResourceThresholds, error) {
 	var file struct {
 		ResourceThresholds ResourceThresholds `json:"resource_thresholds"`
 	}

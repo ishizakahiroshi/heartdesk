@@ -3106,7 +3106,9 @@ function renderSsl(container, data) {
 	container.innerHTML = '';
 	container.classList.remove('section-loading');
 	var box1 = document.createElement('div');
-	var daysClass = data.ssl_days < 14 ? 'danger' : (data.ssl_days < 30 ? 'warning' : 'ok');
+	// 期限を読めなかったときの ssl_days は 0 で届く。残り 0 日と出さない。
+	var daysClass = data.ssl_failed ? 'warning' : (data.ssl_days < 14 ? 'danger' : (data.ssl_days < 30 ? 'warning' : 'ok'));
+	var daysText = data.ssl_failed ? '証明書を読めませんでした' : '残り ' + data.ssl_days + ' 日 (' + escapeHtml(data.ssl_expiry || '') + ')';
 	var sslDomain = (typeof SERVER_DOMAIN !== 'undefined' && SERVER_DOMAIN) ? SERVER_DOMAIN : 'localhost';
 	var btnHtml = '';
 	var opts = getCardOptions('resources');
@@ -3115,7 +3117,7 @@ function renderSsl(container, data) {
 		btnHtml = '<button id="ssl-renew-btn" class="btn-primary btn-sm">手動更新</button>';
 	}
 	box1.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">' +
-		'<div><span class="stat-value ' + daysClass + '">残り ' + data.ssl_days + ' 日 (' + escapeHtml(data.ssl_expiry || '') + ')</span>' +
+		'<div><span class="stat-value ' + daysClass + '">' + daysText + '</span>' +
 		'<span class="le-detail">' + escapeHtml(sslDomain) + '</span>' +
 		(data.ssl_renewal_date ? '<span class="le-detail">次回更新予定: ' + escapeHtml(data.ssl_renewal_date) + '</span>' : '') +
 		'</div>' +
@@ -5447,6 +5449,7 @@ window.showToast = function(msg, kind) {
 // =============================================================================
 
 // ---- Resources ----
+// 取れていない値（*_unavailable）は 0 で届く。0% ではなく「—」と出す。
 function renderResources(content, data) {
 	var memUsedMB = Math.round(data.mem_used / 1024 / 1024);
 	var memTotalMB = Math.round(data.mem_total / 1024 / 1024);
@@ -5477,14 +5480,16 @@ function renderResources(content, data) {
 	// CPU
 	html += '<div class="res-item">'
 		+ '<span class="res-label">CPU</span>'
-		+ '<span class="res-val">' + (data.cpu_pct || 0) + '%</span>'
+		+ '<span class="res-val">' + (data.cpu_unavailable ? '—' : (data.cpu_pct || 0) + '%') + '</span>'
 		+ bar(cpuBar, 90, 70)
-		+ '<span class="res-sub">Load: ' + (data.load1||0) + ' / ' + (data.load5||0) + ' / ' + (data.load15||0) + '</span>'
+		+ '<span class="res-sub">Load: ' + (data.load_unavailable ? '—' : (data.load1||0) + ' / ' + (data.load5||0) + ' / ' + (data.load15||0)) + '</span>'
 		+ '</div>';
 	// メモリ
 	html += '<div class="res-item">'
 		+ '<span class="res-label">メモリ</span>'
-		+ '<span class="res-val">' + memUsedMB + ' / ' + memTotalMB + ' MB (' + (data.mem_pct||0) + '%)</span>'
+		+ '<span class="res-val">' + (data.mem_unavailable
+			? '— / ' + (memTotalMB > 0 ? memTotalMB + ' MB' : '—')
+			: memUsedMB + ' / ' + memTotalMB + ' MB (' + (data.mem_pct||0) + '%)') + '</span>'
 		+ bar(memBar, 90, 75)
 		+ '</div>';
 	// スワップ
@@ -7732,14 +7737,14 @@ function authzOpenEditPanel(container, user, catalog, usersData) {
 	}
 
 	panelHtml += '<div class="authz-panel-section authz-authn-status">';
-	panelHtml += '<div class="authz-panel-label">認証状態（参照のみ）</div>';
+	panelHtml += '<div class="authz-panel-label">認証状態</div>';
 	var authn = user.authn_status || {};
 	panelHtml += '<div class="authz-authn-row">';
 	panelHtml += '2FA: ' + (authn.totp_enabled
 		? '<span class="result-badge badge-2fa-enabled">有効</span>'
 		: '<span class="result-badge badge-2fa-disabled">無効</span>');
 	panelHtml += '　ロック: ' + (authn.locked
-		? '<span class="result-badge badge-lock-locked">ロック中</span> <a class="btn-warning btn-sm" href="' + getAppBase() + '/admin/users" target="_blank">解除</a>'
+		? '<span class="result-badge badge-lock-locked">ロック中</span> <button type="button" class="btn-warning btn-sm authz-unlock-btn">解除</button>'
 		: '<span class="result-badge badge-lock-normal">通常</span>');
 	panelHtml += '</div>';
 	panelHtml += '</div>';
@@ -7855,6 +7860,32 @@ function authzOpenEditPanel(container, user, catalog, usersData) {
 		});
 	}
 
+	var unlockBtn = panel.querySelector('.authz-unlock-btn');
+	if (unlockBtn) {
+		unlockBtn.addEventListener('click', function() {
+			var msg = panel.querySelector('.authz-msg');
+			unlockBtn.disabled = true;
+			if (msg) msg.textContent = '解除中...';
+
+			// 応答は監査ログ画面への移動なので、中身は読まない。
+			fetch(typeof HD_ADMIN_UNLOCK_PATH !== 'undefined' ? HD_ADMIN_UNLOCK_PATH : '/admin/unlock', {
+				method: 'POST',
+				credentials: 'same-origin',
+				redirect: 'manual',
+				body: new URLSearchParams({ username: user.username })
+			})
+			.then(function(r) {
+				if (r.type !== 'opaqueredirect' && !r.ok) throw new Error('HTTP ' + r.status);
+				var secAuthz = getMonitorCardId('USER_MGMT', 'sec-user-mgmt');
+				loadSection(getMonitorCardAPI(secAuthz, 'user_mgmt'), secAuthz + '-content', renderUserMgmt);
+			})
+			.catch(function(e) {
+				if (msg) { msg.textContent = 'エラー: ' + e; msg.className = 'authz-msg authz-msg-err'; }
+				unlockBtn.disabled = false;
+			});
+		});
+	}
+
 	var resetBtn = panel.querySelector('.authz-reset-btn');
 	if (resetBtn) {
 		resetBtn.addEventListener('click', function() {
@@ -7945,7 +7976,7 @@ function authzOpenCreatePanel(container, catalog) {
 
 	panelHtml += '<div class="authz-panel-section">';
 	panelHtml += '<div class="authz-panel-label">パスワード <span class="authz-required">*</span></div>';
-	panelHtml += '<input type="password" class="filter-input authz-create-password" placeholder="パスワード" style="width:240px">';
+	panelHtml += '<input type="password" class="filter-input authz-create-password" placeholder="パスワード（8文字以上）" style="width:240px">';
 	panelHtml += '</div>';
 
 	panelHtml += '<div class="authz-panel-section">';

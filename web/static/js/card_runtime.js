@@ -73,6 +73,82 @@
 		});
 	}
 
+	// 端末の見張りのカード（外へ出た通信・家の網）の、同じ所。上に、端末ごとの様子（数えられているか・覚えて
+	// いる途中か・抜けが無いか・この 24 時間に気づいたこと）と、見る範囲の切り替えを出す。
+	//
+	// spec: cardKey / cardId / api = カードと API の名前、count(a) = 端末 1 台の、覚えている数の文、
+	//       subject = 覚えている物、silent = 覚え終わるまで知らせない物、quietNote = 長く届いていない時の添え書き、
+	//       body(data, withServer, esc) = 下の表の HTML
+	function registerWatch(rendererName, spec) {
+		function esc(s) {
+			return global.escHtml ? global.escHtml(s) : String(s == null ? '' : s);
+		}
+
+		function get(agent) {
+			var url = (typeof getAppBase === 'function' ? getAppBase() : '/monitor') + '/?api=' + spec.api;
+			if (agent) url += '&agent=' + encodeURIComponent(agent);
+			return fetch(url, { credentials: 'same-origin' }).then(function(r) {
+				if (!r.ok) throw new Error('HTTP ' + r.status);
+				return r.json();
+			});
+		}
+
+		function agentBlock(a, withServer) {
+			var ok = a.status === 'ok';
+			var html = '<p>' + (withServer ? '<b>' + esc(a.agent_label) + '</b> ' : '')
+				+ '<span class="vsh-st ' + (ok ? 'vsh-ok' : 'vsh-down') + '">' + (ok ? '数えられている' : '数えられていない' + (a.reason ? '（' + esc(a.reason) + '）' : '')) + '</span> '
+				+ spec.count(a) + ' ／ 最後に届いた時刻 ' + esc(a.received_display) + '</p>';
+			if (a.learning) {
+				html += '<p class="vcc-hint">' + (a.learn_until_display ? spec.subject + 'を覚えている途中です（' + esc(a.learn_until_display) + ' まで）。それまでは' : 'まだ 1 度も数えられていません。数えられるようになってから、' + spec.subject + 'を覚え始めます。覚え終わるまでは') + '、' + spec.silent + 'を知らせません。</p>';
+			}
+			if (a.quiet) {
+				html += '<p class="section-error">1 時間以上、届いていません。' + spec.quietNote + '</p>';
+			}
+			(a.gaps || []).forEach(function(g) { html += '<p class="section-error">' + esc(g) + '</p>'; });
+			if (a.notices && a.notices.length > 0) {
+				html += '<details class="stc-section" open><summary>この 24 時間に気づいたこと（' + a.notices.length + ' 件）</summary><ul>';
+				a.notices.forEach(function(n) { html += '<li>' + esc(n) + '</li>'; });
+				html += '</ul></details>';
+			}
+			return html;
+		}
+
+		function renderList(box, data, withServer) {
+			var html = '';
+			if (data.unreadable && data.unreadable.length > 0) {
+				html += '<p class="section-error">記録を読めなかったサーバー: ' + esc(data.unreadable.join('、')) + '</p>';
+			}
+			if (data.no_destination && data.no_destination.length > 0) {
+				html += '<p class="section-error">知らせ先がありません: ' + esc(data.no_destination.join('、')) + '（通知設定で、受け取る人を決めてください）</p>';
+			}
+			(data.agents || []).forEach(function(a) { html += agentBlock(a, withServer); });
+			box.innerHTML = html + spec.body(data, withServer, esc);
+		}
+
+		register(rendererName, {
+			cardKey: spec.cardKey,
+			fallbackId: spec.cardId,
+			apiFallback: spec.api,
+			screens: '*',
+			render: function(el, data) {
+				var agent = global.HD_AGENT_ID || '';
+				el.innerHTML = '<div class="vcc-form"><label>見る範囲 <select class="stc-scope">'
+					+ (agent ? '<option value="one">このサーバー</option>' : '')
+					+ '<option value="all">すべてのサーバー</option></select></label></div>'
+					+ '<div class="stc-list"></div>';
+				var list = el.querySelector('.stc-list');
+				renderList(list, data, !agent);
+				el.querySelector('.stc-scope').addEventListener('change', function(ev) {
+					var all = ev.target.value === 'all';
+					list.innerHTML = '<p class="section-loading">読み込み中...</p>';
+					get(all ? '' : agent)
+						.then(function(d) { renderList(list, d, all); })
+						.catch(function(err) { list.innerHTML = '<p class="section-error">読み込みに失敗しました: ' + esc(err.message) + '</p>'; });
+				});
+			}
+		});
+	}
+
 	function autoLoadAll() {
 		if (typeof loadSection !== 'function') {
 			console.error('[CardRegistry] loadSection が未定義です（shared.js の読み込み順を確認してください）');
@@ -103,6 +179,7 @@
 
 	global.CardRegistry = {
 		register: register,
+		registerWatch: registerWatch,
 		autoLoadAll: autoLoadAll,
 		list: list,
 		clear: clear

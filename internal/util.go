@@ -158,12 +158,16 @@ func ConfigDir() string {
 var weekdays = []string{"日", "月", "火", "水", "木", "金", "土"}
 
 // JST は日本標準時のロケーションを返す
-func JST() *time.Location {
+func JST() *time.Location { return jst() }
+
+// jst は 1 回だけ読む。time.LoadLocation は毎回ファイルを開くので、イベント 1 件ごとに呼ぶと、
+// 数千件の評価で 1 秒近くかかる。
+var jst = sync.OnceValue(func() *time.Location {
 	if loc, err := time.LoadLocation("Asia/Tokyo"); err == nil {
 		return loc
 	}
 	return time.FixedZone("JST", 9*60*60)
-}
+})
 
 // FormatDatetime は time を "2006-01-02(曜) 15:04:05" 形式に整形する
 func FormatDatetime(t time.Time) string {

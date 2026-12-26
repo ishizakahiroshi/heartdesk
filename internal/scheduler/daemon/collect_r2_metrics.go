@@ -57,6 +57,10 @@ func CollectR2Metrics(ctx context.Context, cfg *config.SchedulerConfig) error {
 			Buckets:   cfg.R2Buckets,
 		}
 	}
+	if r2Cfg.AccountID == "" || r2Cfg.APIToken == "" {
+		// 控えの送信は api_token が無くても動く。使用量を集めない構成で、失敗ではない。
+		return fmt.Errorf("%w: Cloudflare credentials not configured ([cloudflare_r2].account_id / api_token)", ErrNothingToDo)
+	}
 	data := r2.GetMetrics(r2Cfg)
 	if data.Error != "" {
 		return fmt.Errorf("r2 metrics fetch failed: %s", data.Error)

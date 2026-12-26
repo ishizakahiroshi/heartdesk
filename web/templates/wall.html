@@ -25,7 +25,7 @@
     <h1 id="wall-title" class="wall-title" aria-live="polite">サーバー監視</h1>
     <span id="wall-updated" class="wall-updated">--:-- 更新</span>
     <a href="{{.MonitorBase}}/?view=agents_overview" class="wall-btn wall-link-btn" title="通常の管理画面へ戻る">詳細管理</a>
-    <button type="button" id="wall-settings-btn" class="wall-btn">設定</button>
+    <button type="button" id="wall-settings-btn" class="wall-btn"{{if ne .CurrentRole "vendor_staff"}} hidden{{end}}>設定</button>
   </header>
 
   <!-- Alert banner strip (unknown SSH / offline) -->
@@ -36,6 +36,8 @@
     <section id="wall-servers" class="wall-servers" aria-label="サーバー一覧">
       <div class="wall-empty">読み込み中...</div>
     </section>
+
+    <section id="wall-file-watches" class="wall-card" aria-label="書き出しの見張り" hidden></section>
 
     <section class="wall-card" aria-labelledby="wall-today-h">
       <h2 id="wall-today-h">今日の出来事</h2>
@@ -110,10 +112,6 @@
             <input type="checkbox" name="notify_unknown_ssh">
           </label>
           <label class="wall-toggle-row">
-            <span><b>サーバーから連絡が途絶えた</b><small>しきい値以上届かない（戻ったときも 1 回）</small></span>
-            <input type="checkbox" name="notify_offline">
-          </label>
-          <label class="wall-toggle-row">
             <span><b>すべての入室</b><small>知っている端末からでも毎回</small></span>
             <input type="checkbox" name="notify_all_ssh">
           </label>
@@ -122,14 +120,14 @@
             <input type="checkbox" name="notify_sudo">
           </label>
           <label class="wall-toggle-row">
-            <span><b>負荷が高い・AI が長く動き続けている</b><small>しきい値を超えたとき</small></span>
-            <input type="checkbox" name="notify_high_load_or_long_ai">
-          </label>
-          <label class="wall-toggle-row">
             <span><b>この画面の上の帯に表示</b><small>異常のとき、画面の上に赤い帯を出す</small></span>
             <input type="checkbox" name="banner_enabled">
           </label>
         </div>
+        <p class="wall-muted">サーバーからの報告が止まったときの知らせは、ここではなく、詳細管理の「通知設定」カードで決めます（宛先の登録が要ります）。CPU・メモリ・ディスクなどを使いすぎたときの知らせは、入り切りとしきい値を同じカードで決め、下の「スマホ通知（ntfy）」へ送ります。ntfy を使わないと届きません。AI の長時間動作は、この画面の表示だけです。</p>
+        <!-- 判定して送る処理が無い 2 つの項目。画面には出さず、保存してある値をそのまま保存し直す（wall.js が名前で読む）。 -->
+        <input type="checkbox" name="notify_offline" hidden>
+        <input type="checkbox" name="notify_high_load_or_long_ai" hidden>
 
         </div>
         <div class="wall-card">

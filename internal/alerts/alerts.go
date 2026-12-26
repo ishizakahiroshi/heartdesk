@@ -85,6 +85,13 @@ type AlertState struct {
 	PendingNCUsers    map[string]time.Time `json:"pending_nc_users"`
 	DeliveredNCEvents map[string]time.Time `json:"delivered_nc_events,omitempty"`
 	EventReceipts     map[string]time.Time `json:"event_receipts,omitempty"`
+	// DigestReceipts・DigestSent・DigestWaiting: まとめて送る観測（digest.go）の、届いた印・Group ごとの
+	// この 1 時間に送った時刻・上限のために待たせているか。
+	DigestReceipts map[string]time.Time   `json:"digest_receipts,omitempty"`
+	DigestSent     map[string][]time.Time `json:"digest_sent,omitempty"`
+	DigestWaiting  map[string]bool        `json:"digest_waiting,omitempty"`
+	// DigestPaces: 1 日に送る数に上限のある知らせの、送った数と待たせている分（digest_pace.go）。
+	DigestPaces map[string]*PaceState `json:"digest_paces,omitempty"`
 	// IntegrationHTTP: integration_http_error の未送信・送信済みの控え（キーはルール ID + 対象のハッシュ）。
 	IntegrationHTTP map[string]*IntegrationHTTPItem `json:"integration_http,omitempty"`
 	// AgentSilent: agent_silent の Agent ごとの状態（キーは agent_id）。evaluateAgentSilent 専用。
@@ -172,6 +179,8 @@ func sshIPListPath(cfg *config.AppConfig) string {
 // error を返す。呼び出し側（CLI）はそれを stderr + 非ゼロ終了に変換する。
 // SMTP/recipients が未設定でも crash せず、評価とログだけ行いメール送信はスキップする。
 func Run(cfg *config.AppConfig) ([]string, error) {
+	runMu.Lock()
+	defer runMu.Unlock()
 	prepareNotifiers(cfg)
 
 	rules, err := loadAlertRules(rulesPath(cfg))
@@ -189,7 +198,11 @@ func Run(cfg *config.AppConfig) ([]string, error) {
 		return nil, fmt.Errorf("load alert state: %w", err)
 	}
 
-	var fired []string
+	// もう 1 台の中央が知らせている間は知らせない役なら、両方の中央から見える観測の知らせは送らずに控える
+	// （どのルールかは heldForPeer）。評価と状態（発報中・cooldown・送信済み）は、送ったときと同じだけ進める。
+	fired, endHold := beginPeerHold(cfg, rules, state)
+	defer endHold()
+
 	// 1. メモリ / ディスク
 	fired = append(fired, evaluateResourceAlerts(resourceLogPath(cfg), rules, state)...)
 	// 2. サービス停止（nginx / mariadb）
@@ -208,6 +221,9 @@ func Run(cfg *config.AppConfig) ([]string, error) {
 	//    security_updates_pending / reboot_required / updates_collection_failed）
 	observationEvents, eventErr := evaluateEvents(cfg, rules, state)
 	fired = append(fired, observationEvents...)
+	// 端末の設定の変化と、その記録の抜け（端末 1 台につき 1 通にまとめる）
+	digests, digestErr := evaluateDigests(cfg, rules, state)
+	fired = append(fired, digests...)
 	// 9. サーバー（Agent）からの報告が止まった・戻った（判定は heartpost の liveness）
 	fired = append(fired, evaluateAgentSilent(cfg, rules, state)...)
 
@@ -215,7 +231,11 @@ func Run(cfg *config.AppConfig) ([]string, error) {
 		// state 保存失敗は致命ではない（次回ログから再評価できる）が記録する。
 		log.Printf("alerts: save state: %v", err)
 	}
-	return fired, eventErr
+	if err := errors.Join(eventErr, digestErr); err != nil {
+		return fired, err
+	}
+	noteEvaluated(cfg, rules, state)
+	return fired, nil
 }
 
 // loadAlertRules はルールファイルを読む。
@@ -328,6 +348,18 @@ func newAlertState() *AlertState {
 func (st *AlertState) ensureMaps() {
 	if st.EventReceipts == nil {
 		st.EventReceipts = map[string]time.Time{}
+	}
+	if st.DigestReceipts == nil {
+		st.DigestReceipts = map[string]time.Time{}
+	}
+	if st.DigestSent == nil {
+		st.DigestSent = map[string][]time.Time{}
+	}
+	if st.DigestWaiting == nil {
+		st.DigestWaiting = map[string]bool{}
+	}
+	if st.DigestPaces == nil {
+		st.DigestPaces = map[string]*PaceState{}
 	}
 	if st.Active == nil {
 		st.Active = map[string]bool{}

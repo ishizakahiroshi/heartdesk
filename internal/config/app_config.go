@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -98,7 +99,10 @@ type AppConfig struct {
 		IconMonitorFavicon string                       `toml:"icon_monitor_favicon"`
 		HeaderLinks        map[string][]HeaderLinkEntry `toml:"header_links"`
 		DefaultAgent       string                       `toml:"default_agent"`
-		IPTypeLabels       map[string]IPTypeLabel       `toml:"ip_type_labels"`
+		// DefaultView は入口（/monitor/）で最初に開く画面。"home" なら ?view=home を、開ける人にだけ開く。
+		// default_agent より先に見る。空なら今までどおり。
+		DefaultView  string                 `toml:"default_view"`
+		IPTypeLabels map[string]IPTypeLabel `toml:"ip_type_labels"`
 	} `toml:"ui"`
 
 	ResourceThresholds struct {
@@ -135,6 +139,17 @@ type AppConfig struct {
 		StateFile     string `toml:"state_file"`
 		RulesFile     string `toml:"rules_file"`
 
+		// NotifyWhen は、中央を 2 台で動かすときの、この中央の役。
+		//   - "always"（既定。書かないときも同じ）: いつも知らせる
+		//   - "peer_down": [peer] の相手が知らせている間は、端末の報告から作る知らせを控える。相手が止まった・
+		//     知らせる役をしていないと分かったら、こちらが知らせる
+		// どちらでも、記録・画面・評価の状態は同じだけ進む。
+		NotifyWhen string `toml:"notify_when"`
+
+		// AgentResources は、サーバーがしきい値を超えたまま続いているときに agent_resource_high で知らせる
+		// 指標（"memory_high"・"disk_high" など）。書かなければ知らせない（画面と ntfy は変わらない）。
+		AgentResources []string `toml:"agent_resources"`
+
 		Memory struct {
 			ThresholdPct float64 `toml:"threshold_pct"`
 			RecoveryPct  float64 `toml:"recovery_pct"`
@@ -161,6 +176,19 @@ type AppConfig struct {
 			CooldownSec int `toml:"cooldown_sec"`
 		} `toml:"alerts.threat"`
 	} `toml:"alerts"`
+
+	// Peer は、同じ報告を受けているもう 1 台の中央（書かなければ、相手はいない）。
+	Peer PeerConfig `toml:"peer"`
+
+	// Line は、知らせを LINE へ送る設定。To と ChannelAccessToken は secrets.toml の [line] に書く。
+	// json:"-" は付けない。app は設定を JSON に通して写すので、付けた項目は動いている間だけ消える。
+	Line LineConfig `toml:"line"`
+
+	// Egress は、端末から外へ出た通信の覚え方。
+	Egress EgressConfig `toml:"egress"`
+
+	// LanWatch は、家の網の見張りの覚え方。
+	LanWatch LanWatchConfig `toml:"lan_watch"`
 
 	// GeoIP.DBRefreshHours（db_refresh_hours）は今の版では実行の間隔に効かない。update_geoip_db は
 	// registry の DefaultCronSchedule で毎日 4:45（JST）に固定で動く（壁時計の cron は Interval を見ない）。
@@ -242,6 +270,9 @@ type AppConfig struct {
 		RentalAlertMin int `toml:"rental_alert_min"`
 	} `toml:"agent_health"`
 
+	// WatchFiles は、報告を送る係を入れられない相手を、ファイルの新しさで見る設定（watch_files.go）。
+	WatchFiles []WatchFileConfig `toml:"watch_files"`
+
 	// Agents はエージェントごとの設定（config.toml [agent.<id>] セクション）。
 	Agents map[string]AgentConfig `toml:"agent"`
 
@@ -307,6 +338,91 @@ type AppConfig struct {
 	// 適用する agent_id → HMAC 秘密鍵マップ。secrets.toml の [aggregator_agent_keys] で管理する。
 	// 通常の [agent_keys] とは別キーで運用し、漏洩時の影響範囲を分離する。
 	AggregatorAgentKeys map[string]string `toml:"aggregator_agent_keys"`
+}
+
+// PeerConfig は config.toml [peer]。同じ報告を受けているもう 1 台の中央と、その生き死にの見方。
+type PeerConfig struct {
+	// Name は知らせの文に出す名前。
+	Name string `toml:"name"`
+	// HealthzURL は相手の /healthz/duty の URL（http か https）。空なら相手を見ない。
+	// /healthz を書くと生き死にだけが分かり、notify_when = "peer_down" でも知らせを控えない。
+	HealthzURL string `toml:"healthz_url"`
+	// FailAfter は、何回続けて失敗したら止まったとみなすか。0 以下（書かないとき）は 3。
+	FailAfter int `toml:"fail_after"`
+}
+
+// LineConfig は [line]。LINE の公式アカウント（Messaging API）から、1 人へ知らせを送る。
+type LineConfig struct {
+	// To は送り先の利用者の番号（U で始まる）。
+	To string `toml:"to"`
+	// ChannelAccessToken はチャネルアクセストークン。
+	ChannelAccessToken string `toml:"channel_access_token"`
+	// Rules は LINE へ送るルール。書かなければ、すぐ見てほしい物だけ（internal/alerts/line.go）。
+	Rules []string `toml:"rules"`
+}
+
+// EgressConfig は [egress]。端末から外へ出た通信（heartpost の egress）の相手の覚え方。
+type EgressConfig struct {
+	// LearnDays は、端末ごとに、初めて届いてから相手を覚えるだけにして、初めての相手を知らせない日数。
+	// 書かなければ 7。0 なら覚える期間なし（初めの報告から知らせる）。
+	LearnDays *int `toml:"learn_days"`
+	// WebCrawlers は、Web のページを見て回るのが仕事の利用者。外の Web へ多くつないでも知らせない。
+	WebCrawlers []WebCrawlerConfig `toml:"web_crawlers"`
+}
+
+// WebCrawlerConfig は [[egress.web_crawlers]] の 1 つ。どちらかが空なら、だれにも当たらない。
+type WebCrawlerConfig struct {
+	// AgentID は、その利用者のいるサーバー。
+	AgentID string `toml:"agent_id"`
+	// User は、端末が送ってくる利用者の名前。名前の無い利用者は "uid:63652" の形。
+	User string `toml:"user"`
+}
+
+// WebCrawler は、agentID の user が WebCrawlers に書いてあるかを返す。
+func (e EgressConfig) WebCrawler(agentID, user string) bool {
+	return agentID != "" && user != "" && slices.ContainsFunc(e.WebCrawlers, func(w WebCrawlerConfig) bool {
+		return strings.TrimSpace(w.AgentID) == agentID && strings.TrimSpace(w.User) == user
+	})
+}
+
+// LanWatchConfig は [lan_watch]。家の網（heartpost の lan_watch）の、台帳に無い機器の覚え方。
+type LanWatchConfig struct {
+	// LearnDays は、サーバーごとに、初めて数えられてから、台帳に無い機器を覚えるだけにして知らせない日数。
+	// 書かなければ 7。0 なら覚える期間なし。
+	LearnDays *int `toml:"learn_days"`
+}
+
+// DefaultEgressLearnDays・DefaultLanLearnDays は learn_days を書かないときの値。maxLearnDays は上限（10 年）。
+const (
+	DefaultEgressLearnDays = 7
+	DefaultLanLearnDays    = 7
+	maxLearnDays           = 3650
+)
+
+// Days は、覚えるだけにする日数を返す。負の数は、書かないときと同じ。
+func (e EgressConfig) Days() int { return learnDays(e.LearnDays, DefaultEgressLearnDays) }
+
+func (l LanWatchConfig) Days() int { return learnDays(l.LearnDays, DefaultLanLearnDays) }
+
+func learnDays(days *int, unset int) int {
+	if days == nil || *days < 0 {
+		return unset
+	}
+	return min(*days, maxLearnDays)
+}
+
+// defaultPeerFailAfter は [peer] fail_after を書かないときの値。
+const defaultPeerFailAfter = 3
+
+// Configured は、相手を見る設定になっているかを返す。
+func (p PeerConfig) Configured() bool { return strings.TrimSpace(p.HealthzURL) != "" }
+
+// FailLimit は、止まったとみなす続けての失敗の回数を返す。
+func (p PeerConfig) FailLimit() int {
+	if p.FailAfter > 0 {
+		return p.FailAfter
+	}
+	return defaultPeerFailAfter
 }
 
 // AuditAggregatedConfig は config.toml [audit_aggregated] の構造体表現。
@@ -449,6 +565,15 @@ type AgentConfig struct {
 	Capabilities []string `toml:"capabilities"` // カード表示制御に使う能力キー
 	// Intermittent は、電源を切るのがふだんの機械（手元の PC など）。報告が無いことを異常にせず、知らせない。
 	Intermittent bool `toml:"intermittent"`
+	// AwakeWith は、同じ機械に載っている別の Agent。どれかの報告が続けて届いているのに、この Agent の報告だけが
+	// 止まっていれば、「電源が切れている」のではないとみて知らせる（intermittent = true のときだけ）。
+	AwakeWith []string `toml:"awake_with"`
+	// NotMeasured は、わざと測っていない項目とその理由（キーは attention.Checks の名前。report は書けない）。
+	NotMeasured NotMeasured `toml:"not_measured"`
+	// ShortName は、agent_label とは別に付ける短い名前。
+	ShortName string `toml:"short_name"`
+	// SecurityPackages は、配布元の印が無くてもセキュリティ更新に数えるパッケージの名前の形（例: "php8.*"。path.Match の書き方）。
+	SecurityPackages []string `toml:"security_packages"`
 }
 
 var defaultAgentCapabilitiesByType = map[string][]string{
@@ -512,6 +637,21 @@ func (cfg *AppConfig) AgentCapabilities(agentID string) []string {
 // IsIntermittentAgent は agentID が [agent."<id>"] intermittent = true かを返す。
 func (c *AppConfig) IsIntermittentAgent(agentID string) bool {
 	return c != nil && c.Agents[agentID].Intermittent
+}
+
+// AwakeWith は、agentID の機械が起きている印にする Agent を返す。intermittent でない機械・自分自身・設定に無い
+// Agent は除く（書き間違いは AgentSettingProblems が知らせる）。
+func (c *AppConfig) AwakeWith(agentID string) []string {
+	if !c.IsIntermittentAgent(agentID) {
+		return nil
+	}
+	var out []string
+	for _, id := range c.Agents[agentID].AwakeWith {
+		if _, known := c.Agents[id]; known && id != agentID {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // IsLocalAgent は agentID が heartdesk 自身の動いているサーバー（[agent."<id>"] is_primary = true）かを返す。
@@ -861,6 +1001,8 @@ func (ac *AppConfig) ToSchedulerConfig() *SchedulerConfig {
 		// 設定値を反映する。未代入だと常に 0 となり、daemon.go の purge 有効化分岐に入らず
 		// ジョブが無効化される。
 		VendorPurgeIntervalHours: ac.Scheduler.VendorPurgeIntervalHours,
+		PeerCheck:                ac.Peer.Configured(),
+		NoAuditAggregated:        !ac.AuditAggregated.Enabled,
 		TenantID:                 ac.TenantID,
 	}
 	if ac.Scheduler.BaseDir != "" {

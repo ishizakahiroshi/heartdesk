@@ -137,6 +137,17 @@ func (h *Handler) dispatchAction(w http.ResponseWriter, r *http.Request, api str
 		return
 	}
 
+	// フォームは、操作に入る前にここで読み切る。r.FormValue は本文を読めなかったエラーを捨てて URL の値を
+	// 返すので、本文を待つ間にセッションが切れた要求（middleware の sessionBody）が通ってしまう。
+	// 組み込む側の操作の multipart は、大きさの上限を自分で決めるので、ここでは読まない。
+	if _, ext := endpointByName(extensionRegistry.Actions, api); !ext || !isMultipartForm(r) {
+		if err := parseActionForm(r); err != nil {
+			writeActionError(aw, "入力を最後まで読めませんでした", http.StatusBadRequest)
+			logActionAudit(r, event, user, role, aw.statusCode, aw.body.String())
+			return
+		}
+	}
+
 	aw.Header().Set("Content-Type", "application/json; charset=utf-8")
 	if jobID, ok := scheduler.ResolveOnDemandJobID(api); ok {
 		h.actionRunSchedulerJob(aw, r, api, jobID)

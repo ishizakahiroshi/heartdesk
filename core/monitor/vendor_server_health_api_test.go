@@ -162,6 +162,32 @@ func TestBuildVendorServerHealthRowAbsent(t *testing.T) {
 	}
 }
 
+// 収集に失敗した項目を「あと 0 日」「遮断中 0」「ファイルが無い」に見せない。
+func TestBuildVendorServerHealthRowFailedCollectors(t *testing.T) {
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.Local)
+	seen := &AgentLastSeen{AgentID: "t1-vps-zeta", ReceivedAt: now.Add(-time.Minute).Format(time.RFC3339)}
+	for name, ssl := range map[string]string{
+		"certificate not read": `{"ssl_expiry":"","ssl_days":0,"le_status":"不明"}`,
+		"days missing":         `{"ssl_expiry":"2027-01-29(金) 10:00:00"}`,
+		"collector failed":     `{"_error":"synthetic failure"}`,
+	} {
+		row := buildVendorServerHealthRow(vendorAgentRef{agentID: "t1-vps-zeta", label: "host-6"}, seen, vshCollectors(map[string]string{
+			"ssl":      ssl,
+			"fail2ban": `{"_error":"synthetic failure"}`,
+			"backup":   `{"_error":"synthetic failure"}`,
+		}), now)
+		if !row.SSLFailed || row.SSLUnavailable {
+			t.Errorf("%s: ssl failed=%v unavailable=%v days=%d", name, row.SSLFailed, row.SSLUnavailable, row.SSLDays)
+		}
+		if !row.Fail2banFailed || row.HasFail2ban {
+			t.Errorf("%s: fail2ban failed=%v has=%v", name, row.Fail2banFailed, row.HasFail2ban)
+		}
+		if row.BackupState != "failed" {
+			t.Errorf("%s: backup state = %q, want failed", name, row.BackupState)
+		}
+	}
+}
+
 // 受け取り時刻が読めない報告は新しいとみなさない。
 func TestBuildVendorServerHealthRowUnreadableReceivedAt(t *testing.T) {
 	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.Local)
@@ -280,5 +306,19 @@ func TestVendorVPSAgentsFromEitherSideAlone(t *testing.T) {
 	seen := []*AgentLastSeen{{AgentID: "beta-vps-two", AgentType: "vps"}}
 	if got := vshAgentIDs(vendorVPSAgentsFrom(nil, seen)); !slices.Equal(got, []string{"beta-vps-two=beta-vps-two"}) {
 		t.Fatalf("reports only: got %v", got)
+	}
+}
+
+// 遮断が 0 件の報告は active を省いて届く。jail の一覧があれば「いま遮断中 0」、無ければ「分からない」。
+func TestBuildVendorServerHealthRowNoBans(t *testing.T) {
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.Local)
+	for raw, read := range map[string]bool{
+		`{"new_events":0,"jails":[{"name":"sshd","ban_count":0}]}`: true,
+		`{"new_events":0,"jsonl_path":"x"}`:                        false,
+	} {
+		row := buildVendorServerHealthRow(vendorAgentRef{agentID: "t1-vps-eta", label: "host-7"}, nil, vshCollectors(map[string]string{"fail2ban": raw}), now)
+		if row.HasFail2ban != read || row.Fail2banFailed == read || row.BanActive != 0 {
+			t.Errorf("%s: has=%v failed=%v active=%d", raw, row.HasFail2ban, row.Fail2banFailed, row.BanActive)
+		}
 	}
 }

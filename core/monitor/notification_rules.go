@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,12 +46,25 @@ var alertRulesMu sync.RWMutex
 // AlertRuleDefOrder はルール定義の表示順
 var AlertRuleDefOrder = []string{
 	"agent_silent",
+	"peer_monitor_down",
+	"access_changed",
+	"state_changed_unattended",
+	"state_gap",
+	"egress_new_peer",
+	"egress_volume",
+	"egress_scan",
+	"egress_gap",
+	"lan_sweep",
+	"lan_knock",
+	"lan_new_device",
+	"lan_gap",
 	"inventory_changed",
 	"inventory_stale",
 	"inventory_collection_failed",
 	"security_updates_pending",
 	"reboot_required",
 	"updates_collection_failed",
+	"agent_resource_high",
 	"cpu_high",
 	"memory_high",
 	"disk_high",
@@ -86,12 +100,73 @@ var AlertRuleDefs = map[string]AlertRuleDef{
 		Label: "報告が止まった", Desc: "サーバー（Agent）からの報告が止まった。止まったときに 1 回、戻ったときに 1 回。待つ時間は設定ファイルの [agent_health]（書いていなければ 15 分）",
 		DefaultEnabled: true, DefaultNotifyRecovery: true,
 	},
+	// 判定は internal/alerts/peer.go。相手を設定していなければ、何も起きない。
+	"peer_monitor_down": {
+		Label: "もう 1 台の中央が止まった", Desc: "同じ報告を受けているもう 1 台の中央が応答しない。止まったときに 1 回、戻ったときに 1 回。設定ファイルに [peer] を書いたときだけ",
+		DefaultEnabled: true, DefaultNotifyRecovery: true,
+	},
+	// 端末が送る設定の写し（host_state・access_state）を前と比べた結果（core/monitor/state_events.go）。
+	// 写しを送っていないサーバーでは、何も起きない。
+	"access_changed": {
+		Label: "鍵・入れる人の変化", Desc: "鍵・入れる人・管理者の権限・SSH の決まり・遠隔操作が変わった。だれかが入っていた時の変化も知らせ、その時に入っていた人を添える。サーバー 1 台につき、評価 1 回で 1 通",
+		DefaultEnabled: true,
+	},
+	"state_changed_unattended": {
+		Label: "だれもいない時の変化", Desc: "登録した端末からだれも入っておらず、自動更新も動いていない時間（だれがいたか分からない時を含む）に、受け口・定時の仕事・決まりのファイルなどが変わった",
+		DefaultEnabled: true,
+	},
+	"state_gap": {
+		Label: "変化の記録の抜け", Desc: "設定の写しが 30 分以上取れていない・端末で見る係が止まっている・端末が報告を捨てた・変化が多すぎて記録や評価をしきれない",
+		DefaultEnabled: true,
+	},
+	// 端末が送る、外へ出た通信（egress）から分かること（core/monitor/egress_events.go）。
+	// egress を送っていないサーバーでは、何も起きない。
+	"egress_new_peer": {
+		Label: "初めての相手への通信", Desc: "サーバーから、まだ覚えていない相手へ通信が出た。初めの 7 日（設定ファイルの [egress] learn_days）は相手を覚えるだけで、覚え終わったときに 1 回知らせる。「いつもより多い通信」と合わせて、1 台につき 12 時間に 1 通、全部で 1 日 2 通まで（残りは次の 1 通に入れる）",
+		DefaultEnabled: true,
+	},
+	"egress_volume": {
+		Label: "いつもより多い通信", Desc: "1 時間に外へ出た量が、その相手のこれまでの最大の 5 倍と 50 MB の大きい方を超えた。相手を覚えている間は知らせない",
+		DefaultEnabled: true,
+	},
+	"egress_scan": {
+		Label: "ほかの機械を調べて回る動き", Desc: "1 分に新しい相手が 40 組を超えた（外の 500 台までの、名前引き・Web・時刻合わせの番号だけなら「初めての相手」のほうで知らせる）。または 10 分のうちに、1 人の利用者で家や会社の網の中の新しい相手が 20 台を超えた。「記録の抜け」と合わせて、全部で 1 日 3 通、1 台では 2 通、片方の種類だけでは 2 通まで",
+		DefaultEnabled: true,
+	},
+	"egress_gap": {
+		Label: "外へ出た通信の記録の抜け", Desc: "数える表が消えていた・書き換えられていた・数が消されていた、いっぱいになって相手を分けられなかった、30 分以上数えられていない、通信の報告だけが 60 分来ない、端末か中央が記録を残しきれない",
+		DefaultEnabled: true,
+	},
+	// 家の網につながっているサーバーが送る、ほかの機器の動き（lan_watch。core/monitor/lan_events.go）。
+	// lan_watch を送っていないサーバーでは、何も起きない。
+	"lan_sweep": {
+		Label: "家の網を調べて回る動き", Desc: "家の網の機器 1 台が、15 分か 1 日のうちに、多くの番地を探した。ほかの見張りの「調べて回る動き」「記録の抜け」と合わせて、全部で 1 日 3 通まで",
+		DefaultEnabled: true,
+	},
+	"lan_knock": {
+		Label: "使っていない入り口をたたいた機器", Desc: "家の網の機器 1 台が、サーバーのだれも待ち受けていない番号へつなごうとした。遠隔操作やファイル共有など乗っ取りに使われやすい番号か、3 つ以上の番号の時だけ。ほかは画面に出す",
+		DefaultEnabled: true,
+	},
+	"lan_new_device": {
+		Label: "台帳に無い機器", Desc: "家の網に、台帳に無い機器がつながった。初めの 7 日（設定ファイルの [lan_watch] learn_days）は覚えるだけで、覚え終わったときに 1 回知らせる。「初めての相手への通信」と合わせて、全部で 1 日 2 通まで",
+		DefaultEnabled: true,
+	},
+	"lan_gap": {
+		Label: "家の網の見張りの抜け", Desc: "数える表が消えていた・書き換えられていた、いっぱいになった、30 分以上数えられていない、家の網の報告だけが 60 分来ない、端末か中央が記録を残しきれない",
+		DefaultEnabled: true,
+	},
 	"inventory_changed":           {Label: "構成変更", Desc: "前回成功時からの構成差分。収集失敗は削除とみなさない"},
 	"inventory_stale":             {Label: "構成情報の鮮度切れ", Desc: "構成情報の採取から2時間超"},
 	"inventory_collection_failed": {Label: "構成情報の取得失敗・一部未確認", Desc: "権限不足や取得エラーを通知"},
 	"security_updates_pending":    {Label: "セキュリティ更新の取り残し", Desc: "Ubuntu のセキュリティ更新（*-security）が入っていない。残っている更新が変わったときに 1 回"},
 	"reboot_required":             {Label: "再起動待ち（新しいカーネル）", Desc: "動いているカーネルが入っている最新と違う。新しいカーネルごとに 1 回"},
 	"updates_collection_failed":   {Label: "更新の一覧の取得失敗", Desc: "Agent が apt の更新の一覧を読めなかった。0 件とは扱わない。同じ理由なら 1 日 1 回"},
+	// 判定は下の memory_high などと同じ（しきい値・続いた時間・再発報も）。ここは LINE とメールへ送るかどうかだけ。
+	// 設定ファイルに書いていなければ、画面にも出さない（core/monitor/resource_events.go）。
+	"agent_resource_high": {
+		Label: "サーバーのメモリ・ディスクの逼迫", Desc: "設定ファイルの [alerts] agent_resources に書いた指標が、下の「メモリ高騰」「ディスク逼迫」などのしきい値を超えたまま続いている。全部のサーバーを 1 通にまとめる。「ほかの機械を調べて回る動き」などと合わせて、全部で 1 日 3 通、この種類と「抜け」の知らせだけでは 2 通まで。戻ったことは知らせない",
+		DefaultEnabled: true,
+	},
 	"cpu_high": {
 		Label: "CPU高騰", Desc: "ホストCPU使用率（ローカル+各サーバー）", HasThreshold: true, HasRecovery: true, HasSustain: true,
 		DefaultThreshold: 85, DefaultCooldownSec: 21600,
@@ -199,13 +274,12 @@ func LoadAlertRules(cfg *config.AppConfig) AlertRulesFile {
 	alertRulesMu.RLock()
 	defer alertRulesMu.RUnlock()
 
-	raw, err := os.ReadFile(alertRulesPath(cfg))
-	if err != nil {
-		return withDefaultEnabledRules(AlertRulesFile{
-			Rules:      map[string]AlertRuleConfig{},
-			Recipients: []AlertRecipient{},
-		})
-	}
+	raw, _ := os.ReadFile(alertRulesPath(cfg)) // 読めなければ、何も書いていないのと同じ
+	return parseAlertRules(raw)
+}
+
+// parseAlertRules は alert_rules.json の中身を読む。読めなければ、何も書いていないのと同じに扱う。
+func parseAlertRules(raw []byte) AlertRulesFile {
 	var f AlertRulesFile
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return withDefaultEnabledRules(AlertRulesFile{
@@ -223,31 +297,32 @@ func LoadAlertRules(cfg *config.AppConfig) AlertRulesFile {
 }
 
 // defaultAlertRuleConfig は、保存されていないルールの初期値を返す。
-// 資源しきい値の指標は、判定側（internal/alerts）と同じく、保存されていなくても有効。
 func defaultAlertRuleConfig(ruleID string, def AlertRuleDef) AlertRuleConfig {
-	c := AlertRuleConfig{
+	cfg := AlertRuleConfig{
 		Threshold:      def.DefaultThreshold,
 		CooldownSec:    def.DefaultCooldownSec,
 		Enabled:        def.DefaultEnabled,
 		NotifyRecovery: def.DefaultNotifyRecovery,
 	}
+	// 資源しきい値の指標は未保存でも有効（判定側も同じ扱い）。
 	if _, isResource := alerts.ResourceMetricDefByID(ruleID); isResource {
-		c.SustainSec = 900
-		c.Enabled = true
-		c.NotifyRecovery = true
+		cfg.SustainSec = 900
+		cfg.Enabled = true
+		cfg.NotifyRecovery = true
 	}
-	return c
+	return cfg
 }
 
 // withDefaultEnabledRules は、保存されていないルールのうち初めから有効なものを f.Rules に足す。
-// 画面でそのまま保存しても無効にならないようにする。保存されているルール（無効にしたものを含む）は変えない。
+// 画面でそのまま保存しても無効にならないようにするため。保存されているルール（無効にした
+// ものを含む）は変えない。
 func withDefaultEnabledRules(f AlertRulesFile) AlertRulesFile {
 	for ruleID, def := range AlertRuleDefs {
 		if _, saved := f.Rules[ruleID]; saved {
 			continue
 		}
-		if c := defaultAlertRuleConfig(ruleID, def); c.Enabled {
-			f.Rules[ruleID] = c
+		if cfg := defaultAlertRuleConfig(ruleID, def); cfg.Enabled {
+			f.Rules[ruleID] = cfg
 		}
 	}
 	return f
@@ -305,6 +380,7 @@ func SaveAlertRules(cfg *config.AppConfig, payload map[string]map[string]string)
 	for id, r := range f.Rules {
 		newRules[id] = r
 	}
+	hideResources := len(alerts.AgentResourceMetrics(cfg)) == 0
 	for _, ruleID := range AlertRuleDefOrder {
 		def := AlertRuleDefs[ruleID]
 		vals, sent := payload[ruleID]
@@ -315,6 +391,9 @@ func SaveAlertRules(cfg *config.AppConfig, payload map[string]map[string]string)
 			// エラーにせず、保存済みの値を残す。保存済みでなければ既定値にする
 			// （初めから有効なルールは有効のまま。それ以外は無効）。
 			if !saved {
+				if hideResources && ruleID == alerts.RuleAgentResourceHigh {
+					continue // 画面に出していないルールは、書き足さない
+				}
 				cfg = defaultAlertRuleConfig(ruleID, def)
 			}
 			newRules[ruleID] = cfg
@@ -551,11 +630,26 @@ func GetNotificationRulesCardData(cfg *config.AppConfig) NotificationRulesCardDa
 			enabled++
 		}
 	}
-	return NotificationRulesCardData{
-		DefOrder:     AlertRuleDefOrder,
+	// 端末の見張りのルールは、送る端末が 1 台も無い間は出さない（起きないので、画面を変えない）。
+	order := slices.DeleteFunc(slices.Clone(AlertRuleDefOrder), func(id string) bool {
+		return (slices.Contains(EgressAlertRuleIDs, id) && !alerts.EgressRecorded()) || (slices.Contains(LanAlertRuleIDs, id) && !alerts.LanRecorded())
+	})
+	data := NotificationRulesCardData{
+		DefOrder:     order,
 		Defs:         AlertRuleDefs,
 		Rules:        f.Rules,
 		Recipients:   f.Recipients,
 		EnabledCount: enabled,
 	}
+	missing, at := alerts.NoDestination()
+	for _, id := range missing {
+		if f.Rules[id].Enabled {
+			data.NoDestination = append(data.NoDestination, alerts.RuleLabel(id))
+		}
+	}
+	data.NoDestinationAt = heartdesk.FormatDatetime(at.In(heartdesk.JST()))
+	if len(alerts.AgentResourceMetrics(cfg)) == 0 {
+		data.DefOrder = slices.DeleteFunc(slices.Clone(data.DefOrder), func(id string) bool { return id == alerts.RuleAgentResourceHigh })
+	}
+	return data
 }

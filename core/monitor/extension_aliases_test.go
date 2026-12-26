@@ -50,17 +50,17 @@ func TestBuiltinEndpointAliasesRepeatTargetAuthorization(t *testing.T) {
 	}
 	root := t.TempDir()
 	heartdesk.ConfigureEnvironment(map[string]string{"HEARTDESK_BASE_DIR": root, "HEARTDESK_CONFIG_DIR": root, "HEARTDESK_USERS_TOML": filepath.Join(root, "users.toml")})
-	if err := authz.ConfigureCardAliases(map[string]string{"legacy-card": navmeta.CardSecLoginHistory}); err != nil {
+	if err := authz.ConfigureCardAliases(map[string]string{"legacy-card": navmeta.CardSecGeoipCache}); err != nil {
 		t.Fatal(err)
 	}
 	ext := Extensions{
 		APIs: []Endpoint{
-			{Name: "legacy_history", CardID: navmeta.CardSecServices, AliasFor: "login_history"},
+			{Name: "legacy_history", CardID: navmeta.CardSecServices, AliasFor: "geoip_cache"},
 			{Name: "legacy_users", CardID: navmeta.CardSecServices, AliasFor: "user_mgmt"},
-			{Name: "legacy_extra_gate", CardID: navmeta.CardSecServices, AliasFor: "login_history", AllActions: []string{"example_gate"}},
+			{Name: "legacy_extra_gate", CardID: navmeta.CardSecServices, AliasFor: "geoip_cache", AllActions: []string{"example_gate"}},
 		},
 		Exports: []Endpoint{
-			{Name: "LEGACY_history", CardID: navmeta.CardSecServices, AliasFor: "login_history"},
+			{Name: "LEGACY_history", CardID: navmeta.CardSecServices, AliasFor: "geoip_cache"},
 			{Name: "legacy_all", CardID: navmeta.CardSecServices, AliasFor: "all"},
 		},
 	}
@@ -72,9 +72,9 @@ func TestBuiltinEndpointAliasesRepeatTargetAuthorization(t *testing.T) {
 		t.Fatal("caller endpoint slices mutated")
 	}
 	apiCalls, exportCalls, privilegedCalls := 0, 0, 0
-	monitorSimpleAPIByName["login_history"] = func() interface{} { apiCalls++; return map[string]bool{"synthetic": true} }
+	monitorSimpleAPIByName["geoip_cache"] = func() interface{} { apiCalls++; return map[string]bool{"synthetic": true} }
 	vendorOnlySimpleAPIByName["user_mgmt"] = func() interface{} { privilegedCalls++; return map[string]bool{"synthetic": true} }
-	exportHandlers["login_history"] = func(w http.ResponseWriter, _ string) { exportCalls++; _, _ = w.Write([]byte("synthetic export")) }
+	exportHandlers["geoip_cache"] = func(w http.ResponseWriter, _ string) { exportCalls++; _, _ = w.Write([]byte("synthetic export")) }
 	exportHandlers["all"] = func(w http.ResponseWriter, _ string) { privilegedCalls++; _, _ = w.Write([]byte("synthetic all")) }
 	for _, role := range []string{"vendor_staff", "tenant_user"} {
 		if err := auth.DefaultStore().AddUser(role, role, role, "synthetic-password"); err != nil {
@@ -106,7 +106,7 @@ func TestBuiltinEndpointAliasesRepeatTargetAuthorization(t *testing.T) {
 		if w := request(query, nil, true); w.Code != 200 {
 			t.Fatalf("allowed alias %s: %d %s", query, w.Code, w.Body.String())
 		}
-		for _, hidden := range []string{"legacy-card", navmeta.CardSecLoginHistory, navmeta.CardSecServices} {
+		for _, hidden := range []string{"legacy-card", navmeta.CardSecGeoipCache, navmeta.CardSecServices} {
 			if w := request(query, map[string]string{hidden: "hidden"}, true); w.Code != 403 {
 				t.Fatalf("alias %s bypassed hidden %s: %d", query, hidden, w.Code)
 			}

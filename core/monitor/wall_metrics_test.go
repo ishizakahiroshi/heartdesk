@@ -264,19 +264,19 @@ func TestBuildTemp24hSkipsReportsWithoutThermal(t *testing.T) {
 		{ts: base.Add(time.Hour), sys: decode(systemCollectorFullFixture)},
 		{ts: base.Add(2 * time.Hour), sys: decode(systemCollectorOldFixture)},
 	}
-	pts := buildTemp24h(reports)
+	pts := buildTemp24h(reports, base.Add(3*time.Hour))
 	if len(pts) != 1 {
 		t.Fatalf("temp_24h points = %d, want 1 (missing thermal must not fake zero)", len(pts))
 	}
-	if pts[0].Value != 77.0 {
-		t.Errorf("temp value = %v, want 77", pts[0].Value)
+	if pts[0].Value != 77.0 || pts[0].MinutesAgo != 120 {
+		t.Errorf("temp point = %+v, want 77 measured 120 minutes ago", pts[0])
 	}
-	if got := buildTemp24h(nil); len(got) != 0 {
+	if got := buildTemp24h(nil, base); len(got) != 0 {
 		t.Errorf("empty reports temp_24h = %v, want empty", got)
 	}
 	// Zone-only thermal (no cpu_package_temp_c) still contributes.
 	zoneOnly := decode(`{"thermal": {"zones": [{"type": "x86_pkg_temp", "temp_c": 66.6}]}}`)
-	pts = buildTemp24h([]graphReport{{ts: base, sys: zoneOnly}})
+	pts = buildTemp24h([]graphReport{{ts: base, sys: zoneOnly}}, base)
 	if len(pts) != 1 || pts[0].Value != 66.6 {
 		t.Errorf("zone fallback temp_24h = %+v, want one 66.6 point", pts)
 	}

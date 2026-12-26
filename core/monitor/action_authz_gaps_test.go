@@ -337,12 +337,9 @@ func TestActionAuthzGaps(t *testing.T) {
 		cfg := &config.AppConfig{}
 		cfg.Cards.DefaultMode = "full"
 		h := NewHandler(template.New(""), routing.Current(), config.SystemInfoData{}, cfg)
-		get := func(t *testing.T, s *auth.Session) map[string]string {
+		get := func(t *testing.T, s auth.Session) map[string]string {
 			t.Helper()
-			req := httptest.NewRequest(http.MethodGet, "http://example.com/monitor/?api=agent_memo", nil)
-			if s != nil {
-				req = withSession(req, *s)
-			}
+			req := withSession(httptest.NewRequest(http.MethodGet, "http://example.com/monitor/?api=agent_memo", nil), s)
 			w := httptest.NewRecorder()
 			h.dispatchAPI(w, req, "agent_memo")
 			if w.Code != http.StatusOK {
@@ -355,15 +352,17 @@ func TestActionAuthzGaps(t *testing.T) {
 			return out
 		}
 		tenantUser := newSession(t, "memo-reader", "tenant_user", "alpha")
-		if got := get(t, &tenantUser); len(got) != 1 || got["alpha-vps-a"] != "memo a" {
+		if got := get(t, tenantUser); len(got) != 1 || got["alpha-vps-a"] != "memo a" {
 			t.Fatalf("tenant user memo list = %v, want only alpha-vps-a", got)
 		}
 		vendor := newSession(t, "memo-vendor", "vendor_staff", "alpha")
-		if got := get(t, &vendor); len(got) != 2 {
+		if got := get(t, vendor); len(got) != 2 {
 			t.Fatalf("vendor memo list = %v, want both", got)
 		}
-		if got := get(t, nil); len(got) != 0 {
-			t.Fatalf("memo list without session = %v, want empty", got)
+		w := httptest.NewRecorder()
+		h.dispatchAPI(w, httptest.NewRequest(http.MethodGet, "http://example.com/monitor/?api=agent_memo", nil), "agent_memo")
+		if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), "memo a") {
+			t.Fatalf("memo list without session: status %d (%s), want 401", w.Code, w.Body.String())
 		}
 	})
 }

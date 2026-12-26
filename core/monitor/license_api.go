@@ -100,6 +100,11 @@ func LicenseVerifyHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
+	if isAgentRevoked(req.AgentID) {
+		log.Printf("WARN: license_api: verify refused, agent revoked agent=%s", req.AgentID)
+		http.Error(w, `{"error":"agent revoked"}`, http.StatusForbidden)
+		return
+	}
 
 	// ed25519 鍵が設定済みならJWT、未設定なら後方互換HMACトークンを発行
 	token, kid, expiresAt, err := issueLicenseJWT(req.AgentID, cfg)
@@ -206,6 +211,10 @@ func handleJWTHeartbeat(w http.ResponseWriter, r *http.Request, agentID, jwtToke
 		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
+	if isAgentRevoked(agentID) {
+		refuseRevokedHeartbeat(w, agentID)
+		return
+	}
 
 	newToken, kid, expiresAt, err := issueLicenseJWT(agentID, cfg)
 	if err != nil {
@@ -229,6 +238,13 @@ func handleJWTHeartbeat(w http.ResponseWriter, r *http.Request, agentID, jwtToke
 	})
 }
 
+// refuseRevokedHeartbeat は失効した Agent の更新を断る。トークンを確かめたあとに呼ぶ
+// （確かめる前に断ると、トークンを持たない相手に、失効しているかどうかが分かる）。
+func refuseRevokedHeartbeat(w http.ResponseWriter, agentID string) {
+	log.Printf("WARN: license_api: heartbeat refused, agent revoked agent=%s", agentID)
+	http.Error(w, `{"error":"agent revoked"}`, http.StatusForbidden)
+}
+
 func handleLegacyHeartbeat(w http.ResponseWriter, agentID, token string) {
 	legacyTokensMu.Lock()
 	entry, ok := legacyTokens[agentID]
@@ -243,6 +259,11 @@ func handleLegacyHeartbeat(w http.ResponseWriter, agentID, token string) {
 		legacyTokensMu.Unlock()
 		log.Printf("WARN: license_api: heartbeat expired token agent=%s", agentID)
 		http.Error(w, `{"error":"token expired"}`, http.StatusUnauthorized)
+		return
+	}
+	if isAgentRevoked(agentID) {
+		legacyTokensMu.Unlock()
+		refuseRevokedHeartbeat(w, agentID)
 		return
 	}
 	entry.ExpiresAt = time.Now().Add(licenseTokenTTL)

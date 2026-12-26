@@ -1,0 +1,459 @@
+/* 新しい画面（?view=home とその続きのページ）の見た目。shared.css とは一緒に読み込まない。
+
+   前半は色・文字・余白・角丸。ここが値の正本で、後半の部品は、色も寸法も、ここの名前で書く。
+   うしろの数字は、文字と背景の差（白 = 21 が最大。文字は 4.5 以上）を計算した値。 */
+:root {
+  color-scheme: light;
+
+  /* ---- 面 ---- */
+  --frame: #dbe4f4;        /* 外枠（上の帯・左の案内の地） */
+  --sheet: #ffffff;        /* 中身をのせる白い面 */
+  --pick: #b4cbf5;         /* いま見ている案内・選んでいる切り替え。状態には使わない */
+  --hover: #e7effd;        /* 指やマウスをのせた所 */
+  --veil: rgb(20 33 58 / .45); /* 確認の窓の後ろ */
+
+  /* ---- 文字 ---- */
+  --ink: #14213a;          /* 本文と見出し。白 16.0・外枠 12.6・act-1 10.9 */
+  --ink-sub: #42506b;      /* 添え書き。白 8.1・外枠 6.3・act-1 5.5・pick 4.9 */
+  --ink-turn: #ffffff;     /* 濃い面の上の文字 */
+
+  /* ---- 押せる物 ---- */
+  --main: #1a52ad;         /* 塗りのボタン・押せる言葉。白 7.4・外枠 5.7・act-1 5.0 */
+  --main-strong: #123f88;  /* のせたとき。白 10.0 */
+
+  /* ---- 線 ---- */
+  --line: #bcc7da;         /* 表と区切りの細い線 */
+  --line-strong: #6c7d9c;  /* 入力欄など、枠で形が決まる物。白との差 4.2 */
+
+  /* ---- 状態 1: 止まっている（赤は、ここにだけ使う） ---- */
+  --stop: #b3261e;         /* 札の面。白い文字 6.5 */
+  --stop-face: #fbdcd9;    /* 行と表のマスの面。本文 12.5 */
+  --stop-line: #d4736c;    /* 面の縁。白との差 3.3 */
+  --stop-ink: #8c1d18;     /* 面の上の赤い文字。7.1 */
+
+  /* ---- 状態 2: 手を打つ（青の濃淡。濃いほど急ぐ。行と表で同じ 3 段を使う） ---- */
+  --act-1: #c3d6f9;        /* 今日中 */
+  --act-2: #d9e5fc;        /* 今夜・数日のうち */
+  --act-3: #e7effd;        /* それより先 */
+  --act-line: #7391cd;     /* 面の縁。弱い液晶でも行の境が見えるように足す。白との差 3.1 */
+  --act-tag-1: #143a7b;    /* 札の面（今日中）。白い文字 10.9 */
+  --act-tag-2: #3f639f;    /* 札の面（今夜・数日のうち）。白い文字 6.0 */
+
+  /* ---- 状態 3: 分からない（正常に数えない） ---- */
+  --unk-face: #eceef2;     /* 灰色の面。本文 13.8・添え書き 7.0 */
+  --unk-line: #6f7989;     /* 破線の縁。白との差 4.4 */
+  --unk-ink: #3c4655;      /* 面の上の文字。8.2 */
+
+  /* 状態 4: 正常には、色を作らない（白い面に文字だけ）。状態に数えない「対象外」にも作らない */
+
+  /* ---- 書体（OS にある物だけ。外から読み込まない） ---- */
+  --font: 'Segoe UI', 'Yu Gothic UI', 'Hiragino Sans', 'Meiryo', sans-serif;
+  --text-h1: 28px;         /* 画面の見出し */
+  --text-h2: 18px;         /* 1 件の見出し・区切りの見出し */
+  --text-body: 16px;       /* 本文 */
+  --text-sub: 14px;        /* 添え書き・ボタン・表 */
+  --text-min: 13px;        /* 札・案内。これより小さくしない */
+  --bold: 700;             /* 見出し */
+  --mid: 600;              /* ボタン・札・選んでいる案内 */
+  --plain: 400;
+  --lead-tight: 1.4;       /* 見出し・ボタン */
+  --lead: 1.65;            /* 本文 */
+
+  /* ---- 余白（4 の倍数） ---- */
+  --s-0: 2px;
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-16: 64px;
+
+  /* ---- 角丸。札は角ばらせ、ボタンは丸める（見間違えないため） ---- */
+  --r-tag: 3px;
+  --r-row: 6px;            /* 並んだ行の内側 */
+  --r-box: 12px;           /* 囲み・入力欄 */
+  --r-group: 16px;         /* 行のまとまりの外側 */
+  --r-sheet: 20px;         /* 白い面 */
+  --r-pill: 999px;         /* ボタン・案内 */
+
+  /* ---- 線の太さとアイコン ---- */
+  --hair: 1px;
+  --ring: 2px;             /* 選んでいる枠・キーボードで選んだ枠 */
+  --icon: 22px;
+  --icon-s: 18px;
+  --stroke: 1.6;           /* アイコンの線。塗らない */
+
+  /* ---- 決まった大きさ ---- */
+  --tap: 40px;             /* 押す所の高さの下限（スマホは 44px）。これより低くする例外は作らない */
+  --bar-h: 64px;           /* 上の帯 */
+  --nav-w: 96px;           /* 左の案内 */
+  --nav-pill-w: 56px;
+  --nav-pill-h: 32px;
+  --page-max: 1248px;      /* 中身の幅の上限 */
+  --page-pad: 40px;        /* 白い面の左右 */
+  --row-pad: 20px;         /* 行の中の左右 */
+  --col-when: 144px;       /* 行の左「いつまでに」 */
+  --col-do: 232px;         /* 行の右「どうする」 */
+  --col-side: 440px;       /* 詳細の右の列 */
+  --col-name: 216px;       /* 表の左「サーバー」 */
+  --cell-h: 76px;          /* 表のマスの高さ */
+  --search-w: 440px;
+  --menu-w: 340px;
+  --dialog-w: 520px;
+  --meter-h: 10px;
+  --read: 46em;            /* 文の 1 行の長さの上限 */
+  --shadow: 0 1px 3px rgb(20 33 58 / .22), 0 8px 24px rgb(20 33 58 / .16); /* 上に重なる物だけ */
+}
+
+/* 画面の幅の境目は 1080px と 640px の 2 つだけ（変数にできないので、直に書くのは @media だけ） */
+@media (max-width: 1080px) {
+  :root {
+    --page-pad: 24px;
+    --col-when: 132px;
+    --col-name: 184px;
+    --search-w: 300px;
+  }
+}
+@media (max-width: 640px) {
+  :root {
+    --text-h1: 23px;
+    --text-h2: 17px;
+    --bar-h: 56px;
+    --page-pad: 12px;
+    --row-pad: 16px;
+    --tap: 44px;
+    --nav-pill-w: 48px;
+    --nav-pill-h: 28px;
+  }
+}
+
+/* ここから部品。色と寸法は、直に書かず上の名前で書く（@media の 1080px と 640px だけ例外）。 */
+
+/* ===== 土台 ===== */
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { background: var(--frame); -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--bar-h) + var(--s-3)); } /* キーボードで移った先が、上の帯に隠れないように */
+body {
+  margin: 0; background: var(--frame); color: var(--ink);
+  font: var(--plain) var(--text-body)/var(--lead) var(--font);
+  word-break: auto-phrase; overflow-wrap: anywhere;
+}
+h1, h2, h3, p, ul, dl, dd, figure { margin: 0; padding: 0; }
+ul { list-style: none; }
+h1 { font-size: var(--text-h1); line-height: var(--lead-tight); font-weight: var(--bold); text-wrap: pretty; }
+h2 { font-size: var(--text-h2); line-height: var(--lead-tight); font-weight: var(--bold); text-wrap: pretty; }
+p { text-wrap: pretty; }
+a { color: var(--main); text-underline-offset: .25em; }
+a:hover { color: var(--main-strong); }
+button, input { font: inherit; color: inherit; letter-spacing: inherit; }
+/* キーボードで選んだ枠。部品の「選んだ印」に outline を使うと、ここが負けて枠が消える。選んだ印は box-shadow で描く */
+:focus-visible { outline: var(--ring) solid var(--main); outline-offset: var(--ring); }
+.nb { white-space: nowrap; }                 /* 日付や数字を途中で割らない */
+.icon { width: var(--icon); height: var(--icon); flex: none; fill: none; stroke: currentColor; stroke-width: var(--stroke); stroke-linecap: round; stroke-linejoin: round; }
+.icon--s { width: var(--icon-s); height: var(--icon-s); }
+.sprite { position: absolute; width: 0; height: 0; }
+
+/* ===== 骨組み: 上の帯・左の案内・白い面 ===== */
+.app { min-height: 100vh; display: grid; grid-template-columns: var(--nav-w) minmax(0, 1fr); grid-template-rows: var(--bar-h) 1fr; }
+
+.bar { grid-column: 1 / -1; position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: var(--s-4); height: var(--bar-h); padding: 0 var(--s-6) 0 var(--s-5); background: var(--frame); font-size: var(--text-sub); white-space: nowrap; }
+.bar__name { min-height: var(--tap); display: inline-flex; align-items: center; color: var(--ink); font-size: var(--text-body); font-weight: var(--bold); text-decoration: none; }
+.bar__who { display: flex; align-items: center; gap: var(--s-1); color: var(--ink-sub); }
+.bar__menu { margin-left: auto; flex: none; }
+.bar .menu, .bar__user { min-width: 0; }
+.bar .menu > summary { max-width: 100%; }
+.bar__user { overflow: hidden; text-overflow: ellipsis; }   /* 長い名前は「…」で縮む */
+
+.nav { position: sticky; top: var(--bar-h); align-self: start; padding: var(--s-3) 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.nav a, .nav summary { display: flex; flex-direction: column; align-items: center; gap: var(--s-0); color: var(--ink-sub); font-size: var(--text-min); line-height: var(--lead-tight); text-decoration: none; cursor: pointer; }
+.nav__icon { display: grid; place-items: center; width: var(--nav-pill-w); height: var(--nav-pill-h); border-radius: var(--r-pill); }
+.nav a:hover .nav__icon, .nav summary:hover .nav__icon { background: var(--hover); }
+.nav [aria-current] { color: var(--ink); font-weight: var(--bold); }
+.nav [aria-current] .nav__icon { background: var(--pick); }
+.nav__more:has([aria-current]) > summary { color: var(--ink); font-weight: var(--bold); }   /* 中のページを見ているとき */
+.nav__more:has([aria-current]) > summary .nav__icon { background: var(--pick); }
+.nav__more { display: none; }                /* スマホの下の帯だけに出る「その他」 */
+
+.sheet { margin: 0 var(--s-4) var(--s-4) 0; padding: 0 var(--page-pad) var(--s-6); background: var(--sheet); border-radius: var(--r-sheet); min-width: 0; }
+.sheet > * { max-width: var(--page-max); margin-inline: auto; }
+
+/* 区切り + 見出し。行のまとまりの下に、2 つ目のまとまり（サーバーごとの表など）を続けるとき */
+.part { margin-top: var(--s-10); }
+.part > h2 { margin-bottom: var(--s-2); }
+
+/* 画面の見出し。「最後に確かめた時刻」（.checked）は、どの画面でも必ずここに出す */
+.head { padding: var(--s-8) 0 var(--s-5); }
+.head--row { padding-inline: var(--row-pad); display: grid; grid-template-columns: var(--col-when) minmax(0, 1fr); column-gap: var(--s-6); }
+.head__day { padding-top: var(--s-2); color: var(--ink-sub); font-size: var(--text-sub); }
+.checked { margin-top: var(--s-1); color: var(--ink-sub); font-size: var(--text-sub); }
+.head__lead { margin-top: var(--s-1); max-width: var(--read); }
+.head--calm { padding-top: var(--s-16); }     /* 手を打つことが無い日 */
+
+.foot { margin-top: var(--s-6); display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-4); color: var(--ink-sub); font-size: var(--text-min); }
+.foot a { min-height: var(--tap); display: inline-flex; align-items: center; }
+.foot--row { padding-inline: var(--row-pad); }   /* 行と左をそろえる画面だけ */
+
+/* ===== ボタン: 丸い。塗り（--main）は画面に 1 つ ===== */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-1); min-height: var(--tap); padding: var(--s-1) var(--s-5); border: var(--hair) solid var(--main); border-radius: var(--r-pill); background: var(--sheet); color: var(--main); font-size: var(--text-sub); font-weight: var(--mid); line-height: var(--lead-tight); text-align: center; text-decoration: none; cursor: pointer; }
+.btn:hover { background: var(--hover); color: var(--main-strong); border-color: var(--main-strong); }
+.btn--main { background: var(--main); color: var(--ink-turn); font-weight: var(--bold); }
+.btn--main:hover { background: var(--main-strong); color: var(--ink-turn); }
+.btn--text { border-color: transparent; background: none; text-decoration: underline; text-decoration-thickness: var(--hair); text-underline-offset: .3em; }
+.btn--text:hover { border-color: transparent; }
+.btn--round { flex: none; width: var(--tap); padding: 0; border-color: transparent; background: none; }
+.btn:is(:disabled, [aria-disabled=true]) { border-color: var(--line); background: var(--unk-face); color: var(--ink-sub); cursor: not-allowed; }
+.btn-note { color: var(--ink-sub); font-size: var(--text-min); line-height: var(--lead-tight); text-align: center; } /* 「押しても、まだ変わりません」 */
+
+/* ===== 札: 角ばった、低い、押せない物。ボタンと形を分ける ===== */
+.tag { display: inline-flex; align-items: center; gap: var(--s-1); padding: var(--s-0) var(--s-2); border: var(--hair) solid transparent; border-radius: var(--r-tag); font-size: var(--text-min); font-weight: var(--mid); line-height: var(--lead); white-space: nowrap; cursor: default; }
+.tag--stop { background: var(--stop); color: var(--ink-turn); }
+.tag--1 { background: var(--act-tag-1); color: var(--ink-turn); }
+.tag--2 { background: var(--act-tag-2); color: var(--ink-turn); }
+.tag--3 { border-color: var(--act-line); background: var(--sheet); color: var(--act-tag-1); }
+.tag--unk { border: var(--hair) dashed var(--unk-line); background: var(--unk-face); color: var(--unk-ink); }
+.tag--ok { padding-inline: 0; color: var(--ink-sub); }   /* 正常は、色も枠も付けない */
+
+/* ===== 1 件の行: 左 = いつまでに / 中 = 何が / 右 = どうする ===== */
+.list { display: grid; gap: var(--s-1); }
+.item { display: grid; grid-template-columns: var(--col-when) minmax(0, 1fr) var(--col-do); column-gap: var(--s-6); align-items: start; padding: var(--s-4) var(--row-pad); border: var(--hair) solid var(--act-line); border-radius: var(--r-row); background: var(--act-3); }
+.item:first-child { border-top-left-radius: var(--r-group); border-top-right-radius: var(--r-group); }
+.item:last-child { border-bottom-left-radius: var(--r-group); border-bottom-right-radius: var(--r-group); }
+.item--1 { background: var(--act-1); }
+.item--2 { background: var(--act-2); }
+.item--stop { background: var(--stop-face); border-color: var(--stop-line); }
+.item__when { padding-top: var(--s-0); }
+.item--asked { box-shadow: 0 0 0 var(--ring) var(--main); }   /* 知らせから開いた件。状態の色とは混ぜない */
+.item__what h2:focus { outline: none; }                       /* 知らせから開いたときに移すだけ。枠は .item--asked が出す */
+.item__each { margin-top: var(--s-2); display: grid; gap: var(--s-2); max-width: var(--read); }
+.item__each .is-asked { box-shadow: 0 0 0 var(--s-1) var(--sheet); background: var(--sheet); border-radius: var(--r-tag); }
+.item__what p { margin-top: var(--s-1); max-width: var(--read); }
+.item__count { margin-left: var(--s-2); color: var(--ink-sub); font-size: var(--text-sub); font-weight: var(--plain); white-space: nowrap; }
+.item__do { display: flex; flex-direction: column; align-items: stretch; gap: var(--s-1); }
+.item__do--either { gap: var(--s-2); }        /* 二択（許可する / 止める）: 同じ枠のボタンを 2 つ。塗りは使わない */
+
+/* 10 件を超えた日: 説明を畳んで 1 行にする。説明は、見出しの右の印で開く */
+.list--tight .item { align-items: center; padding-block: var(--s-2); }
+.list--tight .item__when { padding-top: 0; }
+.list--tight .item__title { display: flex; align-items: center; gap: var(--s-1); }
+.btn--round[aria-expanded=true] .icon { transform: rotate(180deg); }
+.list--tight .item__what p { margin: 0 0 var(--s-1); }
+
+/* ===== 手を打たなくてよい物のまとめ。分からない と 正常 を、別の行に分ける ===== */
+.sum { margin-top: var(--s-5); display: grid; gap: var(--s-2); }
+.sum__row { display: grid; grid-template-columns: var(--col-when) minmax(0, 1fr) var(--col-do); column-gap: var(--s-6); align-items: center; padding: var(--s-1) var(--row-pad); }
+.sum__row p { max-width: var(--read); }
+.sum__row .btn { justify-self: center; }
+.sum__more > summary { min-height: var(--tap); padding: 0 var(--row-pad); display: inline-flex; align-items: center; color: var(--main); font-size: var(--text-sub); text-decoration: underline; text-underline-offset: .3em; cursor: pointer; }
+
+/* ===== 知らせの帯。見張りが古いときは、見出しより上に置く ===== */
+.notice { display: flex; align-items: center; gap: var(--s-4); margin-bottom: var(--s-5); padding: var(--s-4) var(--row-pad); border: var(--hair) solid var(--line-strong); border-radius: var(--r-group); }
+.notices:not(:empty) { padding-top: var(--s-5); display: grid; gap: var(--s-2); }
+.notices .notice { margin-bottom: 0; }
+.notice__text { flex: 1 1 auto; min-width: 0; }
+.notice__text strong { display: block; font-size: var(--text-h2); line-height: var(--lead-tight); }
+.notice .btn { flex: none; }
+.notice__do { flex: none; display: grid; gap: var(--s-1); }  /* ボタン + 「押しても、まだ変わりません」 */
+.notice--unk { border: var(--ring) dashed var(--unk-line); background: var(--unk-face); }
+
+/* ===== 表: サーバー × 見る所。マスを丸ごと押せる =====
+   止まっている .is-stop / 手を打つ .is-act（今日中は .is-act--1、今夜・数日は .is-act--2 を足す）/ 分からない .is-unk /
+   対象外 .is-off / 正常は class なし。対象外は色も面も付けないので、言葉と理由を必ず書く */
+.key { margin-bottom: var(--s-3); display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-6); color: var(--ink-sub); font-size: var(--text-sub); }
+.key li { display: flex; align-items: center; gap: var(--s-2); }
+.key i { width: var(--s-4); height: var(--s-4); border: var(--hair) solid var(--line); border-radius: var(--r-tag); }
+.key i + i { margin-left: calc(-1 * var(--s-1)); }
+.key .is-act { border-color: var(--act-line); background: var(--act-3); }
+.key .is-act--2 { background: var(--act-2); }
+.key .is-act--1 { background: var(--act-1); }
+.key .is-unk { border: var(--hair) dashed var(--unk-line); background: var(--unk-face); }
+.key .is-stop { border-color: var(--stop-line); background: var(--stop-face); }
+
+.board { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: var(--text-sub); line-height: var(--lead-tight); font-variant-numeric: tabular-nums; }
+.board th, .board td { padding: 0; text-align: left; vertical-align: top; font-weight: var(--plain); border-bottom: var(--hair) solid var(--line); }
+.board thead th { padding: var(--s-2) calc(var(--s-3) + var(--s-0) + var(--hair)); border-bottom-color: var(--line-strong); }
+.board thead th:first-child { width: var(--col-name); }
+.board thead b { display: block; font-weight: var(--bold); }
+.board thead span { color: var(--ink-sub); font-size: var(--text-min); }
+.board a { display: flex; flex-direction: column; justify-content: center; gap: var(--s-0); min-height: var(--cell-h); margin: var(--s-0); padding: var(--s-2) var(--s-3); border: var(--hair) solid transparent; border-radius: var(--r-row); color: var(--ink-sub); text-decoration: none; }
+.board a:hover { border-color: var(--line-strong); }   /* 面は変えない（薄い青は「手を打つ」に見える） */
+.board a b { font-weight: var(--plain); }
+.board a span { font-size: var(--text-min); }
+.board .name a { color: var(--ink); }
+.board .name b { color: var(--main); font-size: var(--text-body); font-weight: var(--bold); }
+.board .name span { color: var(--ink-sub); }
+.board .is-act a { border-color: var(--act-line); background: var(--act-3); color: var(--ink); }
+.board .is-act--2 a { background: var(--act-2); }
+.board .is-act--1 a { background: var(--act-1); }
+.board .is-act b { font-weight: var(--bold); }
+.board .is-stop a { border-color: var(--stop-line); background: var(--stop-face); color: var(--stop-ink); }
+.board .is-stop b { font-weight: var(--bold); }
+.board .is-unk a { border: var(--hair) dashed var(--unk-line); background: var(--unk-face); color: var(--unk-ink); }
+.board .is-unk b { font-weight: var(--mid); }
+.board .is-act a:hover, .board .is-stop a:hover, .board .is-unk a:hover { border-color: var(--ink); }
+/* 値を見比べる表（残り日数など）: 値を上に大きく、「正常」を下に */
+.board--value td b { font-size: var(--text-body); }
+.board--value td:not([class]) b { color: var(--ink); }
+.board .is-off b { font-size: var(--text-sub); }
+
+/* ===== 詳細: 上に比べ、下は 左 = 見通し / 右 = 選ぶ ===== */
+.tabs { padding-top: var(--s-5); display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-6); font-size: var(--text-sub); }
+.tabs a { min-height: var(--tap); display: inline-flex; align-items: center; border-bottom: var(--ring) solid transparent; color: var(--ink-sub); text-decoration: none; }
+.tabs a:hover { border-color: var(--line); color: var(--ink); }
+.tabs [aria-current] { border-color: var(--main); color: var(--ink); font-weight: var(--bold); }
+.tabs + .head { padding-top: var(--s-4); }
+
+.cos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
+.co { padding: var(--s-3) var(--s-4); border: var(--hair) solid var(--line); border-radius: var(--r-box); background: var(--sheet); text-align: left; font-size: var(--text-sub); cursor: pointer; }
+.co:hover { background: var(--hover); }
+.co[aria-pressed=true] { box-shadow: inset 0 0 0 var(--ring) var(--main); }
+.co__top, .co__num { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--s-2); }
+.co__name { font-size: var(--text-body); font-weight: var(--bold); }
+.co__calm, .co__num { color: var(--ink-sub); }
+.meter { display: block; height: var(--meter-h); margin: var(--s-2) 0; border-radius: var(--r-tag); background: var(--line); overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--main); border-right: var(--ring) solid var(--sheet); }
+
+.duo { margin-top: var(--s-5); display: grid; grid-template-columns: minmax(0, 1fr) var(--col-side); column-gap: var(--s-8); align-items: start; }
+.duo__side { padding: var(--s-4) var(--s-5) var(--s-5); border: var(--hair) solid var(--line); border-radius: var(--r-group); display: grid; gap: var(--s-3); }
+.cap { color: var(--ink-sub); font-size: var(--text-sub); }
+
+.chart { position: relative; margin-top: var(--s-2); }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.chart text { fill: var(--ink-sub); stroke: var(--sheet); stroke-width: var(--s-1); paint-order: stroke; stroke-linejoin: round; font: var(--text-min) var(--font); font-variant-numeric: tabular-nums; }
+.chart .c-key { fill: var(--ink); font-weight: var(--bold); }
+.chart .c-grid { stroke: var(--line); stroke-width: var(--hair); opacity: .6; }
+.chart .c-day { stroke: var(--line-strong); stroke-width: var(--hair); }
+.chart .c-limit { stroke: var(--ink); stroke-width: var(--hair); }
+.chart .c-past, .chart .c-next { fill: none; stroke: var(--main); stroke-width: var(--ring); stroke-linecap: round; stroke-linejoin: round; }
+.chart .c-next { stroke-dasharray: var(--s-0) var(--s-2); }
+.chart .c-dot { fill: var(--main); stroke: var(--sheet); stroke-width: var(--ring); }
+.chart__tip { position: absolute; padding: var(--s-1) var(--s-2); border-radius: var(--r-row); background: var(--ink); color: var(--ink-turn); font-size: var(--text-min); line-height: var(--lead-tight); white-space: nowrap; pointer-events: none; }
+
+/* 切り替え（2〜3 個）と、数字を比べて 1 つ選ぶ */
+.seg { padding: var(--s-1); display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: var(--hair) solid var(--line-strong); border-radius: var(--r-pill); }
+.seg button { min-height: var(--tap); padding: 0 var(--s-2); border: 0; border-radius: var(--r-pill); background: none; font-size: var(--text-sub); cursor: pointer; }
+.seg button:hover { background: var(--hover); }
+.seg [aria-pressed=true] { background: var(--pick); font-weight: var(--bold); }
+.picks { margin: 0; padding: 0; border: 0; min-width: 0; font-size: var(--text-sub); font-variant-numeric: tabular-nums; }
+.picks__head, .picks label { display: grid; grid-template-columns: var(--icon) repeat(3, minmax(0, 1fr)); column-gap: var(--s-2); align-items: center; padding: 0 var(--s-3); }
+.picks__head { color: var(--ink-sub); font-size: var(--text-min); }
+.picks label { min-height: calc(var(--tap) + var(--s-2)); padding-block: var(--s-1); border: var(--hair) solid transparent; border-top-color: var(--line); line-height: var(--lead-tight); cursor: pointer; }
+.picks label:hover { background: var(--hover); }
+.picks label:has(input:checked) { border-color: transparent; border-radius: var(--r-row); box-shadow: inset 0 0 0 var(--ring) var(--main); }
+.picks input { width: var(--icon-s); height: var(--icon-s); margin: 0; accent-color: var(--main); }
+.picks b { font-size: var(--text-body); font-weight: var(--bold); }
+.picks small { display: block; color: var(--ink); font-size: var(--text-min); font-weight: var(--mid); }
+
+/* ===== 入力欄: 名前を上、直し方を下に、いつも文字で出す ===== */
+.field { display: grid; gap: var(--s-1); font-size: var(--text-sub); }
+.field label { font-weight: var(--mid); }
+.field input, .search input { width: 100%; min-height: var(--tap); padding: 0 var(--s-3); border: var(--hair) solid var(--line-strong); border-radius: var(--r-box); background: var(--sheet); font-size: var(--text-body); }
+.field input:focus, .search input:focus { outline: var(--ring) solid var(--main); outline-offset: calc(-1 * var(--hair)); }
+.field [aria-invalid=true] { border: var(--ring) solid var(--ink); }
+.field__help { color: var(--ink-sub); font-size: var(--text-min); }
+.field__error { font-weight: var(--mid); }     /* 赤は使わない（赤は「止まっている」だけ）。太字と言葉で直し方を書く */
+.search { position: relative; flex: 0 1 var(--search-w); margin-left: var(--s-2); }
+.search .icon { position: absolute; left: var(--s-3); top: calc((var(--tap) - var(--icon-s)) / 2); color: var(--ink-sub); pointer-events: none; }
+.search input { padding-left: var(--s-10); border-radius: var(--r-pill); font-size: var(--text-sub); }
+.search input::placeholder { color: var(--ink-sub); opacity: 1; }
+
+/* ===== 作業の一覧（ふだんは閉じている。止まる作業は入れない） ===== */
+.menu { position: relative; }
+.menu > summary { list-style: none; }
+.menu > summary::-webkit-details-marker, .nav__more > summary::-webkit-details-marker { display: none; }
+.menu__panel { position: absolute; right: 0; top: calc(100% + var(--s-2)); z-index: 5; width: min(var(--menu-w), calc(100vw - var(--s-8))); padding: var(--s-2); border-radius: var(--r-group); background: var(--sheet); box-shadow: var(--shadow); white-space: normal; }
+.menu__panel li :is(a, button) { width: 100%; border: 0; background: none; text-align: left; cursor: pointer; min-height: var(--tap); padding: var(--s-1) var(--s-3); display: flex; align-items: center; gap: var(--s-3); border-radius: var(--r-box); color: var(--ink); text-decoration: none; }
+.menu__panel li :is(a, button):hover { background: var(--hover); }
+.menu__panel .icon { color: var(--ink-sub); }
+.menu__note { margin-top: var(--s-2); padding: var(--s-3) var(--s-3) var(--s-2); border-top: var(--hair) solid var(--line); color: var(--ink-sub); font-size: var(--text-min); }
+
+/* ===== 確認の窓: 何が・だれに・戻せるか。実行するボタンは、ここで初めて出す ===== */
+.confirm { width: min(var(--dialog-w), calc(100vw - var(--s-8))); padding: var(--s-6); border: 0; border-radius: var(--r-sheet); background: var(--sheet); color: var(--ink); box-shadow: var(--shadow); }
+.confirm:focus-visible { outline: none; }
+.confirm::backdrop { background: var(--veil); }
+.confirm__do { margin-top: var(--s-5); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-2); }
+.facts { margin-top: var(--s-4); border-top: var(--hair) solid var(--line); }
+.facts div { display: grid; grid-template-columns: var(--col-when) minmax(0, 1fr); gap: var(--s-3); padding: var(--s-2) 0; border-bottom: var(--hair) solid var(--line); }
+.facts dt { color: var(--ink-sub); font-size: var(--text-sub); }
+
+/* ===== 幅 1080 まで: 「どうする」を下へ、詳細は縦に ===== */
+@media (max-width: 1080px) {
+  .item, .sum__row { grid-template-columns: var(--col-when) minmax(0, 1fr); }
+  .item__do, .sum__row .btn { grid-column: 2; }
+  .item__do { margin-top: var(--s-3); flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-5); }
+  .item__do--either { display: grid; grid-template-columns: repeat(2, minmax(0, var(--col-do))); gap: var(--s-1) var(--s-3); }
+  .item__do--either .btn-note { grid-column: 1 / -1; text-align: left; }
+  .item__do .btn--text { padding-inline: 0; }
+  .sum__row .btn { justify-self: start; padding-inline: 0; }
+  .list--tight .item { grid-template-columns: var(--col-when) minmax(0, 1fr) auto; }
+  .list--tight .item__do { grid-column: 3; margin-top: 0; }
+  .duo { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-5); }
+  .duo__side > .btn { justify-self: start; min-width: var(--col-do); }
+  .duo__side > .btn-note { text-align: left; }
+}
+
+/* ===== 幅 640 まで（スマホ）: 案内は下の帯に 5 つ。左右の列は縦に積む ===== */
+@media (max-width: 640px) {
+  html { scroll-padding-bottom: calc(var(--s-16) + var(--s-4)); }
+  .app { display: block; padding-bottom: calc(var(--s-16) + var(--s-2)); }
+  .bar { padding: 0 var(--s-4); gap: var(--s-2); }
+  .bar .search { display: none; }            /* 探すは「その他」の中 */
+  .bar .btn { padding-inline: var(--s-4); }
+
+  .nav { position: fixed; inset: auto 0 0; top: auto; z-index: 4; padding: var(--s-2) var(--s-1); flex-direction: row; gap: 0; border-top: var(--hair) solid var(--line); background: var(--frame); }
+  .nav > * { flex: 1 1 0; min-width: 0; }
+  .nav > .nav__wide { display: none; }
+  .nav__more { display: block; }
+  .nav__more > summary { list-style: none; }
+  .nav__panel { position: absolute; right: var(--s-2); bottom: calc(100% + var(--s-2)); width: min(var(--menu-w), calc(100vw - var(--s-4))); padding: var(--s-2); border-radius: var(--r-group); background: var(--sheet); box-shadow: var(--shadow); }
+  .nav .nav__panel a { min-height: var(--tap); padding: 0 var(--s-3); flex-direction: row; gap: var(--s-3); color: var(--ink); font-size: var(--text-body); }
+
+  .sheet { margin: 0; border-radius: var(--r-sheet) var(--r-sheet) 0 0; min-height: calc(100vh - var(--bar-h) - var(--s-16)); }
+  .head, .head--row { display: block; padding: var(--s-4) var(--s-2) var(--s-4); }
+  .head--calm { padding-top: var(--s-10); }
+  .head__day { padding: 0; }
+  .part > h2, .key, .foot, .duo > :first-child > :is(h2, .cap) { padding-inline: var(--s-2); }   /* 画面の見出しと左をそろえる */
+
+  .item, .sum__row { display: block; }
+  .item__what { margin-top: var(--s-2); }
+  .sum__row p + p { margin-top: var(--s-0); }
+  .btn-note { text-align: left; }
+  .item__do--either .btn { padding-inline: var(--s-2); }
+  .list--tight .item { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--s-1); }
+  .list--tight .item__what { grid-area: 1 / 1 / 2 / 3; margin: 0; }
+  .list--tight .item__when, .list--tight .item__do { grid-row: 2; grid-column: auto; }
+  .list--tight .item__title h2 { flex: 1 1 auto; }
+  .list--tight .btn--round { margin-right: calc(-1 * var(--s-3)); }
+
+  .notice { flex-wrap: wrap; align-items: flex-start; gap: var(--s-3); }
+  .notice__text { flex-basis: calc(100% - var(--icon) - var(--s-3)); }
+  .notice__do { flex: 1 1 100%; }
+
+  /* 表は、サーバーごとのまとまりにする。色の付くマスを先に横いっぱい、正常と対象外は 2 つずつ
+     （奇数なら、最後の 1 つを横いっぱい）。見る所の名前は data-label で出す */
+  .board, .board tbody, .board th, .board td { display: block; }
+  .board thead { display: none; }
+  .board tr { padding-bottom: var(--s-4); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-1); }
+  .board th, .board td { border-bottom: 0; order: 3; }
+  .board .name, .board :is(.is-stop, .is-act, .is-unk), .board td:nth-child(odd of td:not(.is-stop, .is-act, .is-unk)):nth-last-child(1 of td:not(.is-stop, .is-act, .is-unk)) { grid-column: 1 / -1; }
+  .board .name { order: 0; border-bottom: var(--hair) solid var(--line-strong); }
+  .board .is-stop, .board .is-act { order: 1; }
+  .board .is-unk { order: 2; }
+  .board a { min-height: var(--tap); flex-direction: row; flex-wrap: wrap; align-items: baseline; align-content: center; justify-content: flex-start; gap: 0 var(--s-2); margin: 0; padding: var(--s-1) var(--s-3); }
+  .board td a::before { content: attr(data-label); flex: 1 0 100%; color: var(--ink); }
+  .board :is(.is-stop, .is-act, .is-unk) a::before, .board td:nth-child(odd of td:not(.is-stop, .is-act, .is-unk)):nth-last-child(1 of td:not(.is-stop, .is-act, .is-unk)) a::before { flex: 0 0 7em; }
+
+  .tabs { padding-top: var(--s-4); padding-inline: var(--s-2); gap: var(--s-1) var(--s-5); }
+  .cos { gap: var(--s-1); }
+  .co { padding: var(--s-2); }
+  .co__top, .co__num { display: grid; justify-items: start; }
+  .co .tag { padding-inline: var(--s-1); }
+  .duo__side { padding: var(--s-4) var(--s-3); }
+  .duo__side > .btn { justify-self: stretch; }
+  .picks__head, .picks label { padding-inline: var(--s-2); }
+  .confirm { padding: var(--s-5); }
+  .confirm__do .btn { flex: 1 1 100%; }
+  .facts div { grid-template-columns: minmax(0, 6em) minmax(0, 1fr); }
+}

@@ -104,13 +104,7 @@ func (s *UserStore) Authenticate(username, password string) (User, error) {
 	// users.toml を無停止で移行する。失敗してもログイン自体は成功扱いとする。
 	if needsPasswordRehash(u.PasswordHash) {
 		if newHash, err := HashPassword(password); err == nil {
-			if mErr := s.mutate(func(users map[string]User) error {
-				if cur, ok := users[username]; ok {
-					cur.PasswordHash = newHash
-					users[username] = cur
-				}
-				return nil
-			}); mErr != nil {
+			if mErr := DefaultSessionManager().upgradePasswordHash(s, username, u.PasswordHash, newHash); mErr != nil {
 				log.Printf("auth: password rehash persist failed user=%s: %v", username, mErr)
 			} else {
 				u.PasswordHash = newHash
@@ -267,7 +261,8 @@ func (s *UserStore) ResetAccessScreens(username string) error {
 		if !ok {
 			return errUserNotFound
 		}
-		u.AccessScreens = nil
+		// 空は「全画面不可」なので、既定値を明示して書く。
+		u.AccessScreens = DefaultAccessScreens(u.Role)
 		users[key] = u
 		return nil
 	})
@@ -325,18 +320,32 @@ func (s *UserStore) UpdateName(username, name string) error {
 
 // UpdatePassword はユーザーパスワードを更新する。
 func (s *UserStore) UpdatePassword(username, password string) error {
-	key := strings.TrimSpace(strings.ToLower(username))
-	if key == "" || strings.TrimSpace(password) == "" {
-		return errInvalidCredential
-	}
-	hash, err := HashPassword(password)
+	hash, err := hashNewPassword(username, password)
 	if err != nil {
 		return err
 	}
+	return s.replacePasswordHash(username, hash, func(string) bool { return true })
+}
+
+// hashNewPassword は、利用者のパスワードとして保存するハッシュを作る。
+func hashNewPassword(username, password string) (string, error) {
+	if strings.TrimSpace(username) == "" || strings.TrimSpace(password) == "" {
+		return "", errInvalidCredential
+	}
+	return HashPassword(password)
+}
+
+// replacePasswordHash は、users.toml にいま入っているハッシュを ok が認めたときだけ、hash に置き換える。
+func (s *UserStore) replacePasswordHash(username, hash string, ok func(current string) bool) error {
+	key := strings.TrimSpace(strings.ToLower(username))
 	return s.mutate(func(users map[string]User) error {
-		u, ok := users[key]
-		if !ok {
+		u, exists := users[key]
+		if !exists {
 			return errUserNotFound
+		}
+		if !ok(u.PasswordHash) {
+			s.loadedAt = time.Time{} // 読み置きが古いと分かったので捨てる（mutate が s.mu を持っている）
+			return errPasswordReplaced
 		}
 		u.PasswordHash = hash
 		users[key] = u
@@ -494,7 +503,20 @@ func (s *UserStore) ValidateAll() error {
 	}
 	// tenants.toml を使う構成では、テナントの利用者に所属テナント（tenant_id）が要る。
 	// ログインのテナントを宛先の Host ではなく、この登録で決めるため。
-	return validateUserTenants(users, loginTenants())
+	if err := validateUserTenants(users, loginTenants()); err != nil {
+		return err
+	}
+	// 確かめた一覧を持っておく。最初に引く前にファイルが壊れても、「だれも一覧に無い」と見ない
+	// （読み置きの期限は付けないので、次に引くときはファイルから読む）。
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.users) == 0 {
+		s.users = make(map[string]User, len(users))
+		for _, u := range users {
+			s.users[u.Username] = u
+		}
+	}
+	return nil
 }
 
 func (s *UserStore) loadUsers() map[string]User {
@@ -535,8 +557,15 @@ func (s *UserStore) loadUsers() map[string]User {
 			// ホットパスから到達するため fatal にしない。
 			// 該当行をスキップし、可能ならキャッシュ済みユーザーを温存する。
 			log.Printf("auth: users.toml の行をスキップ user=%q err=%v", userKey, err)
-			if cached, ok := s.users[userKey]; ok {
-				next[userKey] = cached
+			kept, ok := s.users[userKey]
+			if row.Disabled {
+				// 止める指定は、同じ行のほかの誤りで無かったことにしない。行ごと無いものとして扱うと、
+				// 一覧に無い人を通す信頼済みプロキシの経路では、止めたはずの人が入れる。
+				kept.ID, kept.Username, kept.Disabled = userKey, userKey, true
+				ok = true
+			}
+			if ok {
+				next[userKey] = kept
 			}
 			continue
 		}
@@ -709,9 +738,18 @@ func sanitizeScreens(src []string) []string {
 // bcryptCost は bcrypt のコストパラメータ（GPU 総当たり耐性のため 12 以上）。
 const bcryptCost = 12
 
+// maxPasswordBytes は bcrypt が受け付ける長さの上限。超えるパスワードはハッシュにできない。
+const maxPasswordBytes = 72
+
+// PasswordTooLongMessage は、長すぎるパスワードを断るときの文言。
+const PasswordTooLongMessage = "新しいパスワードが長すぎます。72バイト以内（半角英数字なら72文字、日本語なら24文字まで）で入力してください"
+
+// PasswordTooLong はパスワードが保存できる長さを超えているかを返す。
+func PasswordTooLong(password string) bool { return len(password) > maxPasswordBytes }
+
 // HashPassword は users.toml 用のパスワードハッシュを生成する。
 // bcrypt（cost=bcryptCost）を使い、方式プレフィックス `bcrypt$` を付与する。
-// 注: bcrypt は 72 バイト超を切り捨てるが、管理者パスワード用途では問題ない。
+// maxPasswordBytes を超えるパスワードはエラーになる（切り捨てない）。
 func HashPassword(password string) (string, error) {
 	h, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
 	if err != nil {

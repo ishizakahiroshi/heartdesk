@@ -379,8 +379,8 @@ type UpdatesData struct {
 	HeldPackages   []string       `json:"held_packages"`
 	Unavailable    bool           `json:"unavailable,omitempty"`
 
-	// UpdateListStatus は Agent が apt list --upgradable を読めたかどうか（"ok" / "error"）。
-	// 古い Agent は送らないので空。"error" のとき UpdateCount の 0 は「取れなかった」。
+	// UpdateListStatus は apt list --upgradable を読めたかどうか（"ok" / "error"）。
+	// Agent の報告にも、Monitor 本体がその場で読んだ値（IsLocal）にも入る。古い Agent は送らないので空。"error" のとき UpdateCount の 0 は「取れなかった」。
 	UpdateListStatus string `json:"update_list_status,omitempty"`
 	// UpdateListError は "error" のときの短い理由（not_found / timeout / failed）。
 	UpdateListError string `json:"update_list_error,omitempty"`
@@ -529,6 +529,9 @@ type NotificationRulesCardData struct {
 	Recipients   []AlertRecipient
 	EnabledCount int
 	CSRFToken    string
+	// NoDestination は、有効なのに知らせ先が 1 つも無いルールの名前（NoDestinationAt の評価の時点）。
+	NoDestination   []string
+	NoDestinationAt string
 }
 
 // --- CronStatus ---
@@ -584,6 +587,8 @@ type SSLData struct {
 	LeLastDate     string `json:"le_last_date"`
 	RenewAllowed   bool   `json:"renew_allowed"`
 	Unavailable    bool   `json:"unavailable,omitempty"`
+	// SSLFailed は証明書の期限を読めなかったこと。true のとき SSLDays の 0 は「残り 0 日」ではない。
+	SSLFailed bool `json:"ssl_failed,omitempty"`
 }
 
 // --- Resources ---
@@ -622,6 +627,10 @@ type ResourcesData struct {
 	IsMaint     bool    `json:"is_maint"`
 	UpdatedAt   string  `json:"updated_at"`
 	Unavailable bool    `json:"unavailable,omitempty"`
+	// 次の 3 つが true のとき、CPUPct・MemPct・Load1〜15 の 0 は測った値ではなく「取れていない」。
+	CPUUnavailable  bool `json:"cpu_unavailable,omitempty"`
+	MemUnavailable  bool `json:"mem_unavailable,omitempty"`
+	LoadUnavailable bool `json:"load_unavailable,omitempty"`
 }
 
 // --- Fail2ban ---

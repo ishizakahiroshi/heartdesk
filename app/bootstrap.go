@@ -10,7 +10,9 @@ import (
 	"strings"
 
 	"github.com/ishizakahiroshi/heartdesk/core/monitor"
+	"github.com/ishizakahiroshi/heartdesk/internal/alerts"
 	"github.com/ishizakahiroshi/heartdesk/internal/auth"
+	"github.com/ishizakahiroshi/heartdesk/internal/authz"
 	"github.com/ishizakahiroshi/heartdesk/internal/config"
 	"github.com/ishizakahiroshi/heartdesk/internal/middleware"
 	"github.com/ishizakahiroshi/heartdesk/internal/navmeta"
@@ -30,6 +32,12 @@ func bootstrap(opts Options, cfg *Config) (runtime *Runtime, err error) {
 	}()
 	envTenantID := opts.TenantID
 
+	// tenants.toml が在るのに読めない・壊れているまま動くと「テナント無しの構成」と同じ扱いになり、
+	// テナントの境界と、テナント単位の禁止が外れるため、起動を止める（無いのは正常）。
+	// users.toml の検証も tenants.toml を見るので、先に確かめる。
+	if err := routing.ValidateTenantsFile(); err != nil {
+		return nil, err
+	}
 	// users.toml の起動時検証（fail-fast）。旧スキーマのフィールドや無効な role を
 	// 1 件でも検出したら、ここで分かりやすいエラーを出して起動を止める。
 	// 実行時（ログイン等）は不正な行を黙ってスキップするだけなので、起動時に一度だけ呼ぶ。
@@ -40,6 +48,11 @@ func bootstrap(opts Options, cfg *Config) (runtime *Runtime, err error) {
 	// totp.toml も起動時に確かめる。在るのに読めない・壊れているまま動くと、
 	// 2FA を有効にした利用者がパスワードだけで入れてしまうため、起動を止める（無いのは正常）。
 	if err := auth.ValidateTOTPFile(); err != nil {
+		return nil, err
+	}
+	// 権限の設定（actions_*.toml / cards_*.toml）も同じ。壊れたまま動くと、
+	// 全利用者の「禁止」と「非表示」が外れるため、起動を止める（無いのは正常）。
+	if err := authz.ValidatePolicyFiles(); err != nil {
 		return nil, err
 	}
 
@@ -245,6 +258,9 @@ func bootstrap(opts Options, cfg *Config) (runtime *Runtime, err error) {
 	// 死活確認（認証なし・最小の JSON のみ）。セッション認証のミドルウェアを通さず、
 	// ルート直下に置く（/api/ や /monitor/ の配下にしない）。
 	mux.HandleFunc("/healthz", monitor.HealthzHandler)
+	// この中央が知らせる役をしているか（認証なし。もう 1 台の中央が見る）。
+	alerts.StartInstance()
+	mux.HandleFunc("/healthz/duty", monitor.DutyHandler)
 
 	mux.HandleFunc("/api/agent/report", monitor.AgentReportHandler)
 

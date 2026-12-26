@@ -3,14 +3,18 @@ package monitor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/ishizakahiroshi/heartdesk/internal"
+	"github.com/ishizakahiroshi/heartdesk/internal/attention"
+	"github.com/ishizakahiroshi/heartdesk/internal/command"
 	"github.com/ishizakahiroshi/heartdesk/internal/scheduler/ondemand"
 )
 
@@ -30,17 +34,8 @@ func GetUpdatesData(agentID ...string) UpdatesData {
 		updateAuto = `APT::Periodic::Unattended-Upgrade "0";`
 	}
 
-	// アップグレード可能パッケージ一覧（ヘッダ行を除く）
-	listRaw := heartdesk.Run("apt list --upgradable 2>/dev/null | tail -n +2")
-	var updateList []string
-	if listRaw != "" {
-		for _, line := range strings.Split(listRaw, "\n") {
-			line = strings.TrimSpace(line)
-			if line != "" {
-				updateList = append(updateList, line)
-			}
-		}
-	}
+	// アップグレード可能パッケージ一覧
+	updateList, listStatus, listError := localUpgradableList()
 
 	// unattended-upgrades ログ末尾 30行
 	updateLog := heartdesk.Run("tail -30 /var/log/unattended-upgrades/unattended-upgrades.log 2>/dev/null")
@@ -90,9 +85,56 @@ func GetUpdatesData(agentID ...string) UpdatesData {
 		HeldCount:      len(heldPackages),
 		HeldPackages:   heldPackages,
 		IsLocal:        true,
+
+		UpdateListStatus: listStatus,
+		UpdateListError:  listError,
 	}
 	d.withSecurity()
 	return d
+}
+
+// aptListTimeout は apt list --upgradable の上限時間（heartdesk.Run と同じ。テストで短くする）。
+var aptListTimeout = 10 * time.Second
+
+// aptListRunner は apt list の実行役（テストで差し替える）。heartdesk.Run は失敗を空文字にするので、
+// 読めなかったことを「更新なし」と見分けられない。
+var aptListRunner command.Runner = command.ExecRunner{}
+
+// localUpgradableList は、この機械で更新できるパッケージの行と、読めたかどうかを返す。
+// 戻り値は (行, "ok"|"error", 理由)。印と理由は、Agent が報告に入れる物と同じ（heartpost の updates）。
+func localUpgradableList() ([]string, string, string) {
+	ctx, cancel := context.WithTimeout(context.Background(), aptListTimeout)
+	defer cancel()
+	raw, err := aptListRunner.Run(ctx, command.Spec{
+		Name:    "apt_list_upgradable",
+		Command: "bash",
+		// パイプでつながない。つなぐと、apt が失敗しても後ろのコマンドの成功で終わる。
+		// exec で bash を apt に置き換える。置き換えないと、上限時間で止まるのは bash だけで、
+		// 固まった apt が出力を握ったまま残り、それが終わるまで画面が開かない。
+		Args:    []string{"-c", "exec apt list --upgradable 2>/dev/null"},
+		Timeout: aptListTimeout,
+	})
+	if err != nil {
+		var exit *exec.ExitError
+		switch {
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			return nil, "error", "timeout"
+		case errors.Is(err, exec.ErrNotFound), errors.As(err, &exit) && exit.ExitCode() == 127:
+			return nil, "error", "not_found"
+		default:
+			return nil, "error", "failed"
+		}
+	}
+	// 「名前/配布元 …」の行だけを数える。見出しと、混ざって届く bash の警告（ロケールなど）を除く。
+	// 名前の形は細かく見ない。見慣れない名前の更新を落とすと、「更新なし」に見える。
+	var list []string
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if name, _, ok := strings.Cut(line, "/"); ok && name != "" && !strings.ContainsAny(name, " \t:") {
+			list = append(list, line)
+		}
+	}
+	return list, "ok", ""
 }
 
 // withSecurity は UpdateList から、配布元が *-security の更新を数えて詰める。
@@ -107,30 +149,8 @@ func (d *UpdatesData) withSecurity() {
 	d.SecurityCount = len(d.SecurityList)
 }
 
-// securityUpdates は apt list --upgradable の行のうち、セキュリティの修正を返す。
-// 行の形は「名前/配布元[,配布元…] 版 アーキテクチャ [upgradable from: 旧版]」で、
-// 配布元のどれかが "-security" で終われば、Ubuntu がセキュリティの修正として配った更新
-// （noble-security・ESM の noble-infra-security / noble-apps-security を含む）。
-func securityUpdates(lines []string) []string {
-	var out []string
-	for _, line := range lines {
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		slash := strings.Index(fields[0], "/")
-		if slash < 0 {
-			continue
-		}
-		for _, suite := range strings.Split(fields[0][slash+1:], ",") {
-			if strings.HasSuffix(suite, "-security") {
-				out = append(out, line)
-				break
-			}
-		}
-	}
-	return out
-}
+// securityUpdates は apt list --upgradable の行のうち、セキュリティの修正を返す（attention.SecurityUpdates）。
+func securityUpdates(lines []string) []string { return attention.SecurityUpdates(lines) }
 
 // updatesDataFromAgentReport は agentID の最新レポートから updates collector を取り出して
 // UpdatesData に詰め直す。受信なし / FreeBSD等で updates が含まれない場合は Unavailable=true。
@@ -161,17 +181,14 @@ func updatesDataFromRaw(raw json.RawMessage) (UpdatesData, bool) {
 
 // latestUpdatesFromHistory は、保存された報告の記録から agentID の最新の updates を返す。
 // 通知の評価は scheduler（Monitor とは別のプロセス）で動き、Monitor の手元の最新値
-// （GetAgentLatestCollector）を持たないので、構成情報の通知と同じく記録を読む。
+// （GetAgentLatestCollector）を持たないので、保存した値と記録を読む。
 // 戻り値: (データ, 見つかったか, 記録を読めなかったか)。
 func latestUpdatesFromHistory(agentID string) (UpdatesData, bool, error) {
-	rows, _, err := collectorHistory(agentID, "updates", 1)
+	raw, found, err := latestCollectorForAlerts(agentID, "updates", updatesEventsNow())
 	if err != nil {
 		return UpdatesData{}, false, err
 	}
-	for _, raw := range rows {
-		if !collectorObject(raw, "update_count") {
-			continue
-		}
+	if found && collectorObject(raw, "update_count") {
 		if d, ok := updatesDataFromRaw(raw); ok {
 			return d, true, nil
 		}

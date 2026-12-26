@@ -112,7 +112,7 @@ func getFail2banFromAgent(agentID string) (Fail2banData, bool) {
 	_ = json.Unmarshal(raw, &snap)
 
 	d := Fail2banData{
-		UpdatedAt:    reportReceivedAt(agentID),
+		UpdatedAt:    collectorReceivedAt(agentID, "fail2ban"),
 		JailTooltips: getJailTooltips(),
 		ManualBans:   []ManualBanEntry{},
 	}

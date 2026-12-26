@@ -5,11 +5,14 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
+	"log"
 	"net"
 	"net/http"
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -54,7 +57,7 @@ func isLoopbackRemoteAddr(remoteAddr string) bool {
 // TrustedProxyPrefix returns the validated path prefix (e.g. "/watch") when
 // the request comes from a verified loopback trusted proxy, or "" otherwise.
 func TrustedProxyPrefix(r *http.Request) string {
-	if _, ok := trustedProxySession(r); !ok {
+	if _, ok := verifiedProxyKey(r); !ok {
 		return ""
 	}
 	prefix := strings.TrimSpace(r.Header.Get(HeaderProxyPathPrefix))
@@ -64,19 +67,25 @@ func TrustedProxyPrefix(r *http.Request) string {
 	return prefix
 }
 
-// trustedProxySession authenticates a request coming from a loopback reverse
-// proxy that proves possession of the shared secret in HEARTDESK_TRUSTED_PROXY_KEY_FILE.
+// verifiedProxyKey returns the shared secret in HEARTDESK_TRUSTED_PROXY_KEY_FILE when the
+// request comes from a loopback reverse proxy that proves possession of it.
 // Disabled completely unless HEARTDESK_TRUSTED_PROXY_KEY_FILE is configured.
-func trustedProxySession(r *http.Request) (Session, bool) {
+func verifiedProxyKey(r *http.Request) ([]byte, bool) {
 	key, ok := loadTrustedProxyKey()
-	if !ok {
-		return Session{}, false
-	}
-	if !isLoopbackRemoteAddr(r.RemoteAddr) {
-		return Session{}, false
+	if !ok || !isLoopbackRemoteAddr(r.RemoteAddr) {
+		return nil, false
 	}
 	presented := strings.TrimSpace(r.Header.Get(HeaderProxyKey))
 	if len(presented) == 0 || subtle.ConstantTimeCompare([]byte(presented), key) != 1 {
+		return nil, false
+	}
+	return key, true
+}
+
+// trustedProxySession authenticates the user named by a verified loopback trusted proxy.
+func trustedProxySession(r *http.Request) (Session, bool) {
+	key, ok := verifiedProxyKey(r)
+	if !ok {
 		return Session{}, false
 	}
 	user := strings.TrimSpace(r.Header.Get(HeaderProxyUser))
@@ -86,6 +95,11 @@ func trustedProxySession(r *http.Request) (Session, bool) {
 	role := NormalizeRole(strings.TrimSpace(r.Header.Get(HeaderProxyRole)))
 	if role == "" {
 		role = string(RoleTenantUser)
+	}
+	tenantID, err := proxyUserTenant(user, role)
+	if err != nil {
+		logProxyRefusal(user, err)
+		return Session{}, false
 	}
 	// Deterministic CSRF token bound to proxy key + user so double-submit CSRF
 	// works across proxied requests without needing server-side session storage.
@@ -103,5 +117,52 @@ func trustedProxySession(r *http.Request) (Session, bool) {
 		CSRFToken:     csrf,
 		CreatedAt:     now,
 		ExpiresAt:     now.Add(time.Hour),
+		TenantID:      tenantID,
 	}, true
+}
+
+// proxyUserTenant checks the user named by the proxy against users.toml and
+// returns the tenant of the session, or an error when the user is refused:
+//
+//   - A listed user who is disabled is refused.
+//   - With tenants.toml, the tenant of a tenant user is the tenant_id in users.toml,
+//     as in a normal login. A tenant user who is not listed is refused, because nothing
+//     says whose servers may be shown.
+//   - Everybody else who is not listed is accepted, as the users may be managed in the
+//     proxy alone.
+//
+// The role and the screen are still decided by the proxy.
+func proxyUserTenant(user, role string) (string, error) {
+	listed, ok := sessionUserLookup(user)
+	if ok && listed.Disabled {
+		return "", errors.New("the user is disabled in users.toml")
+	}
+	if len(loginTenants()) == 0 || !isTenantRole(role) {
+		return "", nil
+	}
+	if !ok {
+		return "", errors.New("tenants.toml is in use and the user is not in users.toml")
+	}
+	return strings.TrimSpace(listed.TenantID), nil
+}
+
+var (
+	proxyRefusalMu   sync.Mutex
+	proxyRefusalLast = map[string]time.Time{}
+)
+
+// logProxyRefusal logs why a user was refused, once a minute per user: every request
+// of an open screen is refused again.
+func logProxyRefusal(user string, reason error) {
+	proxyRefusalMu.Lock()
+	defer proxyRefusalMu.Unlock()
+	now := time.Now()
+	if now.Sub(proxyRefusalLast[user]) < time.Minute {
+		return
+	}
+	if len(proxyRefusalLast) >= 1000 {
+		clear(proxyRefusalLast)
+	}
+	proxyRefusalLast[user] = now
+	log.Printf("auth: refused the trusted proxy's user %q: %v", user, reason)
 }

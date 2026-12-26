@@ -38,7 +38,7 @@ func UpdateGeoIPDB(ctx context.Context, cfg *config.SchedulerConfig) error {
 		dbPath = strings.TrimSpace(cfg.GeoIPDBPath)
 	}
 	if dbPath == "" {
-		return fmt.Errorf("GeoIP DB path not configured ([paths].geoip_db)")
+		return fmt.Errorf("%w: GeoIP DB path not configured ([paths].geoip_db)", ErrNothingToDo)
 	}
 
 	token := ""
@@ -46,7 +46,7 @@ func UpdateGeoIPDB(ctx context.Context, cfg *config.SchedulerConfig) error {
 		token = strings.TrimSpace(cfg.GeoIPToken)
 	}
 	if token == "" {
-		return fmt.Errorf("IPinfo token not configured ([geoip].token)")
+		return fmt.Errorf("%w: IPinfo token not configured ([geoip].token)", ErrNothingToDo)
 	}
 
 	downloadURL := ""

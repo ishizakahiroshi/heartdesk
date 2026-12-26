@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -104,62 +103,19 @@ func configDir() string {
 // --- キャッシュ付き読み込み（session 生成時に使う想定） ---
 
 var (
-	cardsCacheMu         sync.RWMutex
-	cardsTenantsCache    *CardsTenantsFile
-	cardsUserCache       *CardsUserFile
-	cardsTenantsLoadedAt time.Time
-	cardsUserLoadedAt    time.Time
+	cardsTenantsCache = policyCache[CardsTenantsFile]{name: "cards_tenants.toml", load: LoadCardsTenants}
+	cardsUserCache    = policyCache[CardsUserFile]{name: "cards_user.toml", load: LoadCardsUser}
 )
 
 // CardsTenants はキャッシュ済みの cards_tenants.toml を返す。
-// 初回アクセス時に読み込み、cardsCacheTTL 経過後に再読み込みする。読み込み失敗時も空の値を返す。
-func CardsTenants() CardsTenantsFile {
-	cardsCacheMu.RLock()
-	if cardsTenantsCache != nil && time.Since(cardsTenantsLoadedAt) < cardsCacheTTL {
-		out := *cardsTenantsCache
-		cardsCacheMu.RUnlock()
-		return out
-	}
-	cardsCacheMu.RUnlock()
-
-	cardsCacheMu.Lock()
-	defer cardsCacheMu.Unlock()
-	if cardsTenantsCache != nil && time.Since(cardsTenantsLoadedAt) < cardsCacheTTL {
-		return *cardsTenantsCache
-	}
-	doc, _ := LoadCardsTenants()
-	cardsTenantsCache = &doc
-	cardsTenantsLoadedAt = time.Now()
-	return doc
-}
+// 初回アクセス時に読み込み、cardsCacheTTL 経過後に再読み込みする。
+func CardsTenants() CardsTenantsFile { return cardsTenantsCache.get() }
 
 // CardsUser はキャッシュ済みの cards_user.toml を返す。
-func CardsUser() CardsUserFile {
-	cardsCacheMu.RLock()
-	if cardsUserCache != nil && time.Since(cardsUserLoadedAt) < cardsCacheTTL {
-		out := *cardsUserCache
-		cardsCacheMu.RUnlock()
-		return out
-	}
-	cardsCacheMu.RUnlock()
-
-	cardsCacheMu.Lock()
-	defer cardsCacheMu.Unlock()
-	if cardsUserCache != nil && time.Since(cardsUserLoadedAt) < cardsCacheTTL {
-		return *cardsUserCache
-	}
-	doc, _ := LoadCardsUser()
-	cardsUserCache = &doc
-	cardsUserLoadedAt = time.Now()
-	return doc
-}
+func CardsUser() CardsUserFile { return cardsUserCache.get() }
 
 // ResetCardsCache はキャッシュを破棄する（テスト用）。
 func ResetCardsCache() {
-	cardsCacheMu.Lock()
-	defer cardsCacheMu.Unlock()
-	cardsTenantsCache = nil
-	cardsUserCache = nil
-	cardsTenantsLoadedAt = time.Time{}
-	cardsUserLoadedAt = time.Time{}
+	cardsTenantsCache.reset()
+	cardsUserCache.reset()
 }

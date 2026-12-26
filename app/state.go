@@ -62,12 +62,28 @@ func (r *Runtime) initializeState() error {
 			log.Printf("INFO: migrated %d license ledger entries from JSON to SQLite", n)
 		}
 	}
+	if err := monitor.RestoreRevokedAgents(); err != nil {
+		return err
+	}
 	// Restore existing report state and revocations before accepting requests.
 	// Keep the existing store configuration and JSONL fallback during embedding.
 	monitor.RestoreAgentLastSeen()
 	monitor.RestoreLicenseRevokeStore()
 	monitor.RestoreLegacyTokenStore()
 	monitor.InitAgentMemoStore()
+
+	// 起動した時刻と、前の回が動いていた時刻（?api=attention が、起動の直後と前から黙っている台を見分ける）。
+	keepAlive := monitor.StartMonitorWatch()
+	monitor.StartAttentionTrack(cfg)
+	r.workers.Add(2)
+	go func() {
+		defer r.workers.Done()
+		monitor.ReadPastDiskUse(r.ctx)
+	}()
+	go func() {
+		defer r.workers.Done()
+		keepAlive(r.ctx)
+	}()
 
 	return nil
 }

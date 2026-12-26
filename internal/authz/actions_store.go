@@ -3,8 +3,6 @@ package authz
 import (
 	"os"
 	"path/filepath"
-	"sync"
-	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -78,61 +76,18 @@ func LoadActionsUser() (ActionsUserFile, error) {
 // --- キャッシュ付き読み込み（API 呼び出し判定時に使う想定） ---
 
 var (
-	actionsCacheMu         sync.RWMutex
-	actionsTenantsCache    *ActionsTenantsFile
-	actionsUserCache       *ActionsUserFile
-	actionsTenantsLoadedAt time.Time
-	actionsUserLoadedAt    time.Time
+	actionsTenantsCache = policyCache[ActionsTenantsFile]{name: "actions_tenants.toml", load: LoadActionsTenants}
+	actionsUserCache    = policyCache[ActionsUserFile]{name: "actions_user.toml", load: LoadActionsUser}
 )
 
 // ActionsTenants はキャッシュ済みの actions_tenants.toml を返す（cardsCacheTTL で失効）。
-func ActionsTenants() ActionsTenantsFile {
-	actionsCacheMu.RLock()
-	if actionsTenantsCache != nil && time.Since(actionsTenantsLoadedAt) < cardsCacheTTL {
-		out := *actionsTenantsCache
-		actionsCacheMu.RUnlock()
-		return out
-	}
-	actionsCacheMu.RUnlock()
-
-	actionsCacheMu.Lock()
-	defer actionsCacheMu.Unlock()
-	if actionsTenantsCache != nil && time.Since(actionsTenantsLoadedAt) < cardsCacheTTL {
-		return *actionsTenantsCache
-	}
-	doc, _ := LoadActionsTenants()
-	actionsTenantsCache = &doc
-	actionsTenantsLoadedAt = time.Now()
-	return doc
-}
+func ActionsTenants() ActionsTenantsFile { return actionsTenantsCache.get() }
 
 // ActionsUser はキャッシュ済みの actions_user.toml を返す（cardsCacheTTL で失効）。
-func ActionsUser() ActionsUserFile {
-	actionsCacheMu.RLock()
-	if actionsUserCache != nil && time.Since(actionsUserLoadedAt) < cardsCacheTTL {
-		out := *actionsUserCache
-		actionsCacheMu.RUnlock()
-		return out
-	}
-	actionsCacheMu.RUnlock()
-
-	actionsCacheMu.Lock()
-	defer actionsCacheMu.Unlock()
-	if actionsUserCache != nil && time.Since(actionsUserLoadedAt) < cardsCacheTTL {
-		return *actionsUserCache
-	}
-	doc, _ := LoadActionsUser()
-	actionsUserCache = &doc
-	actionsUserLoadedAt = time.Now()
-	return doc
-}
+func ActionsUser() ActionsUserFile { return actionsUserCache.get() }
 
 // ResetActionsCache はキャッシュを破棄する（テスト用）。
 func ResetActionsCache() {
-	actionsCacheMu.Lock()
-	defer actionsCacheMu.Unlock()
-	actionsTenantsCache = nil
-	actionsUserCache = nil
-	actionsTenantsLoadedAt = time.Time{}
-	actionsUserLoadedAt = time.Time{}
+	actionsTenantsCache.reset()
+	actionsUserCache.reset()
 }

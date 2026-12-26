@@ -103,6 +103,7 @@ func GetAuthzCatalog() authzCatalogResponse {
 	}
 	screens := []authzScreenEntry{
 		{ID: string(auth.ScreenMonitor)},
+		{ID: string(auth.ScreenVendor)},
 	}
 
 	cardIDMap := navmeta.MonitorCardIDs()
@@ -280,7 +281,7 @@ func GetAuthzPolicyUsers() authzUsersResponse {
 			Policy:        policy,
 			AuthnStatus: authzAuthnStatus{
 				TOTPEnabled: totp.IsEnabled(u.Username),
-				Locked:      lockout.IsLocked(u.Username, "", now),
+				Locked:      lockout.IsUserLocked(u.Username, now),
 			},
 		})
 	}
@@ -316,6 +317,15 @@ func CreateUser(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "パスワードが指定されていません", http.StatusBadRequest)
 		return
 	}
+	// 本人が変えるとき（actionUpdatePassword）と同じ決まり。
+	if len(req.Password) < 8 {
+		writeActionError(w, "パスワードは8文字以上で入力してください", http.StatusBadRequest)
+		return
+	}
+	if auth.PasswordTooLong(req.Password) {
+		writeActionError(w, auth.PasswordTooLongMessage, http.StatusBadRequest)
+		return
+	}
 	newRole := auth.NormalizeRole(req.Role)
 	if newRole == "" {
 		writeActionError(w, "無効なロール値です: "+req.Role, http.StatusBadRequest)
@@ -330,6 +340,8 @@ func CreateUser(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "ユーザー作成に失敗しました: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// 同じ名前の前の利用者の 2FA とロックを、新しい利用者に引き継がない。
+	forgetUserSignInState(username)
 	if len(req.AccessScreens) > 0 {
 		if err := store.UpdateAccessScreens(username, req.AccessScreens); err != nil {
 			writeActionError(w, "アクセス画面設定の更新に失敗しました: "+err.Error(), http.StatusInternalServerError)
@@ -337,6 +349,12 @@ func CreateUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeActionOK(w, username+" を作成しました")
+}
+
+// forgetUserSignInState は、利用者の一覧の外に残る 2FA の鍵とロックの記録を消す。
+func forgetUserSignInState(username string) {
+	auth.DefaultTOTPManager().Reset(username)
+	auth.DefaultLockoutManager().Unlock(username)
 }
 
 type authzSaveRequest struct {
@@ -461,6 +479,7 @@ func DeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "ユーザー削除に失敗しました: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	forgetUserSignInState(username)
 	// user 層の TOML エントリも連動削除（ファイル未存在や未登録ユーザーは no-op）
 	if err := authz.DeleteUserEntries(username); err != nil {
 		writeActionError(w, "user ポリシーファイルの削除に失敗しました: "+err.Error(), http.StatusInternalServerError)

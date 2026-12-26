@@ -438,7 +438,7 @@ func getCronStatusFromReport(agentID string) CronStatusData {
 	entries := parseCronLines(raw, "agent_crontab")
 	seen := make(map[string]int)
 	jobs := make([]CronJob, 0, len(entries))
-	lastAt := reportReceivedAt(agentID)
+	lastAt := collectorReceivedAt(agentID, "cron")
 	if lastAt == "" {
 		lastAt = "未取得"
 	}

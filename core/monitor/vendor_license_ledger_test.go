@@ -173,9 +173,7 @@ func TestVendorLicenseIssueRejectsEmptyKeyWithoutLedgerWrite(t *testing.T) {
 func TestVendorLicenseIssueRejectsMalformedAgentID(t *testing.T) {
 	f := &fakeLedgerStore{}
 	installFakeLedger(t, f)
-	cfg := &config.AppConfig{}
-	cfg.VendorLicense.LicenseKey = "synthetic-vendor-secret"
-	h := &Handler{appCfg: cfg}
+	h := &Handler{appCfg: &config.AppConfig{}}
 	for _, id := range []string{"alpha-host 1", "Alpha-host-1", "alpha-../x", "alpha-host/1"} {
 		rec := httptest.NewRecorder()
 		h.actionVendorLicenseIssue(rec, vendorStaffForm(t, url.Values{"agent_id": {id}}))
@@ -187,13 +185,12 @@ func TestVendorLicenseIssueRejectsMalformedAgentID(t *testing.T) {
 		t.Fatalf("ledger entries = %d, want 0", n)
 	}
 
+	// 正しい形なら形の検査を通り、vendorSecret が無いという別の理由で止まる。
+	// 発行できて台帳に残ることは、app の TestConsoleIssuedLicenseKeyIsAcceptedFromTheAgent で確かめる。
 	rec := httptest.NewRecorder()
 	h.actionVendorLicenseIssue(rec, vendorStaffForm(t, url.Values{"agent_id": {"alpha-host-1"}}))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("valid agent_id: status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
-	}
-	if n := f.count(); n != 1 {
-		t.Fatalf("ledger entries = %d, want 1", n)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("valid agent_id: status = %d, want 503 (body %q)", rec.Code, rec.Body.String())
 	}
 }
 

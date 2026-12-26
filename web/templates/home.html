@@ -1,0 +1,69 @@
+{{define "home"}}<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{if .PageTitle}}{{.PageTitle}}{{else}}今日{{end}} | {{.AppName}}</title>
+{{if .FaviconPath}}<link rel="icon" href="{{.FaviconPath}}">{{end}}
+<link rel="stylesheet" href="{{.StaticBase}}/css/home.css?v={{.AssetVersion}}">
+</head>
+<body data-monitor-base="{{.MonitorBase}}" data-old-screen="{{.OldScreen}}" data-rules="{{.Rules}}" data-rule-label="{{.RuleLabel}}">
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-day" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M8 3.5v4M16 3.5v4M4 10.5h16M9 15.2l2.1 2 4-4"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="6.5" rx="2"/><rect x="4" y="13" width="16" height="6.5" rx="2"/><path d="M7.5 7.75h2M7.5 16.25h2M15 7.75h1.5M15 16.25h1.5"/></symbol>
+  <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9.3" cy="8.5" r="3.4"/><path d="M3.2 19.2c.6-3.400 3-5.200 6.100-5.200s5.500 1.800 6.100 5.200M15.600 5.400a3.400 3.400 0 0 1 0 6.200M17.600 14.400c1.700.7 2.800 2.400 3.200 4.800"/></symbol>
+  <symbol id="i-space" viewBox="0 0 24 24"><ellipse cx="12" cy="6.300" rx="7" ry="2.700"/><path d="M5 6.300v11.400c0 1.500 3.100 2.700 7 2.700s7-1.200 7-2.700V6.300M5 12c0 1.500 3.100 2.700 7 2.700s7-1.200 7-2.700"/></symbol>
+  <symbol id="i-guard" viewBox="0 0 24 24"><path d="M12 3.600l7 2.700v5.200c0 4.300-2.900 7.400-7 8.900-4.100-1.500-7-4.600-7-8.900V6.300zM9 12l2.200 2.200 4-4.100"/></symbol>
+  <symbol id="i-log" viewBox="0 0 24 24"><path d="M6.500 3.800h8l3.500 3.600v10.800a2 2 0 0 1-2 2H6.500a2 2 0 0 1-2-2V5.800a2 2 0 0 1 2-2zM8 10h6.500M8 13.200h6.500M8 16.400h4"/></symbol>
+  <symbol id="i-set" viewBox="0 0 24 24"><path d="M4 7.500h8.200M16.800 7.500H20M4 16.500h3.200M11.800 16.500H20"/><circle cx="14.500" cy="7.500" r="2.300"/><circle cx="9.500" cy="16.500" r="2.300"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></symbol>
+  <symbol id="i-who" viewBox="0 0 24 24"><circle cx="12" cy="8.3" r="3.8"/><path d="M4.8 20c.7-3.7 3.6-5.6 7.2-5.6s6.5 1.9 7.2 5.6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M6.5 9.5l5.5 5.5 5.5-5.5"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6.3 10.2a5.7 5.7 0 0 1 11.4 0c0 4.3 1.8 5.9 1.8 5.9H4.5s1.8-1.6 1.8-5.9zM10 19.3a2.2 2.2 0 0 0 4 0"/></symbol>
+  <symbol id="i-unk" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2"/><path d="M9.7 9.7a2.4 2.4 0 1 1 3.5 2.2c-.8.4-1.2.9-1.2 1.8M12 16.3v.1"/></symbol>
+</svg>
+<div class="app">
+  <header class="bar">
+    <a class="bar__name" href="{{.MonitorBase}}/?view=home">{{.AppName}}</a>
+    <a class="btn btn--text bar__menu" href="{{.OldScreen}}">今までの画面</a>
+    <details class="menu">
+      <summary class="btn btn--text"><svg class="icon icon--s" aria-hidden="true"><use href="#i-who"/></svg><span class="bar__user">{{.CurrentUser}}</span></summary>
+      <div class="menu__panel">
+        <ul><li><form method="post" action="{{.LogoutPath}}">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button type="submit">ログアウト</button>
+        </form></li></ul>
+      </div>
+    </details>
+  </header>
+  <nav class="nav" aria-label="ページ">
+    {{range .Nav}}<a href="{{.Href}}"{{if .Wide}} class="nav__wide"{{end}}{{if .Current}} aria-current="page"{{end}}><span class="nav__icon"><svg class="icon" aria-hidden="true"><use href="#i-{{.Icon}}"/></svg></span>{{.Label}}</a>
+    {{end}}{{if .More}}<details class="nav__more">
+      <summary><span class="nav__icon"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></span>その他</summary>
+      <div class="nav__panel">
+        {{range .Nav}}{{if .Wide}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}><svg class="icon" aria-hidden="true"><use href="#i-{{.Icon}}"/></svg>{{.Label}}</a>
+        {{end}}{{end}}
+      </div>
+    </details>{{end}}
+  </nav>
+  {{if .PageTitle}}<main class="sheet">{{if .Page}}{{.Page}}{{else}}
+    <header class="head"><h1>「{{.PageTitle}}」のページを作れませんでした</h1><p class="checked">いまの状態は分かりません。しばらくしてから、もう一度開いてください。</p></header>
+  {{end}}</main>{{else}}<main class="sheet">
+    <div class="notices" id="notices"></div>
+    <header class="head head--row" id="head">
+      <p class="head__day" id="day"></p>
+      <div>
+        <h1 id="headline" aria-live="polite">確かめています</h1>
+        <p class="checked" id="checked"></p>
+      </div>
+    </header>
+    <noscript><p>この画面は JavaScript で状態を読みます。使えないときは、<a href="{{.OldScreen}}">今までの画面</a>を見てください。</p></noscript>
+    <div class="list" id="items" hidden></div>
+    <div class="sum" id="sum"></div>
+    <p class="foot foot--row" id="foot"></p>
+  </main>{{end}}
+</div>
+<script src="{{.StaticBase}}/js/home.js?v={{.AssetVersion}}"></script>
+</body>
+</html>
+{{end}}

@@ -124,6 +124,25 @@ func latestValid(lines []string) map[string]float64 {
 	return out
 }
 
+// LocalResource は、見張りの本体が自分で測った値の知らせの条件。Saved は、画面で保存した決まりがあるか。
+type LocalResource struct {
+	ResolvedThreshold
+	Recovery float64 // 0 でなければ、これを下回るまで発報中を保つ
+	Saved    bool
+}
+
+// LocalResource は、見張りの本体が自分で測った値の知らせ（evaluateResourceAlerts）が使う条件を返す。
+// ?api=attention が、見張りの本体の台の線を同じ物にするのにも使う。
+func (rules AlertRules) LocalResource(def ResourceMetricDef) LocalResource {
+	rule, saved := rules.Rules[def.ID]
+	r := LocalResource{ResolvedThreshold: rules.ResourceThresholds.Resolve(LocalServerID, def, rule.Threshold), Saved: saved}
+	if saved {
+		r.Enabled = r.Enabled && rule.Enabled
+		r.SustainSec, r.CooldownSec, r.NotifyRecovery, r.Recovery = rule.SustainSec, rule.CooldownSec, rule.NotifyRecovery, rule.Recovery
+	}
+	return r
+}
+
 // evaluateResourceAlerts は resource CSV のうち前回より後ろの行を読み、
 // ResourceMetricDefs の全指標をしきい値で評価する。閾値超過が sustain 秒続いたら発報し、
 // 復帰時は notify_recovery に従い復帰通知する。
@@ -149,21 +168,14 @@ func evaluateResourceAlerts(logPath string, rules AlertRules, state *AlertState)
 		if !ok {
 			continue
 		}
-		rule, saved := rules.Rules[def.ID]
-		if saved && !rule.Enabled {
-			continue
-		}
-		resolved := rules.ResourceThresholds.Resolve(LocalServerID, def, rule.Threshold)
+		resolved := rules.LocalResource(def)
 		if !resolved.Enabled {
 			continue
 		}
 		sustain, cooldown, notifyRecovery := resolved.SustainSec, resolved.CooldownSec, resolved.NotifyRecovery
-		if saved {
-			sustain, cooldown, notifyRecovery = rule.SustainSec, rule.CooldownSec, rule.NotifyRecovery
-		}
 		key := def.ID
 		active := value >= resolved.Threshold
-		if state.Active[key] && rule.Recovery > 0 && value >= rule.Recovery {
+		if state.Active[key] && resolved.Recovery > 0 && value >= resolved.Recovery {
 			// 復旧値が設定されている間は、しきい値を下回っても復旧値未満まで発報中を保つ。
 			active = true
 		}

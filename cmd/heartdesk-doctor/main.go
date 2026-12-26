@@ -37,6 +37,16 @@ func main() {
 		fmt.Fprintf(os.Stderr, "cards.meta validation failed: %v\n", err)
 		os.Exit(1)
 	}
+	if problems := cfg.AgentSettingProblems(); len(problems) > 0 {
+		for _, p := range problems {
+			fmt.Fprintf(os.Stderr, "agent settings: %s\n", p)
+		}
+		os.Exit(1)
+	}
+	if err := cfg.CheckWatchFiles(); err != nil {
+		fmt.Fprintf(os.Stderr, "watch files: %v\n", err)
+		os.Exit(1)
+	}
 	wd, _ := os.Getwd()
 	templatesDir := filepath.Join(wd, "web", "templates")
 	cardsJSDir := filepath.Join(wd, "web", "static", "js", "cards")

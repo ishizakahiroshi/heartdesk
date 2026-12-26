@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/ishizakahiroshi/heartdesk/internal"
+	"github.com/ishizakahiroshi/heartdesk/internal/attention"
 	"github.com/ishizakahiroshi/heartdesk/internal/audit"
 	"github.com/ishizakahiroshi/heartdesk/internal/auditdb"
 	"github.com/ishizakahiroshi/heartdesk/internal/auth"
@@ -278,6 +279,7 @@ func AgentReportHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := checkAgentIP(agentID, realIP(r), cfg); err != nil {
 		log.Printf("WARN: agent_report: IP not allowed agent=%s: %v", agentID, err)
+		noteAgentRefused(cfg, agentID, attention.RefusedAddress)
 		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
 		return
 	}
@@ -289,6 +291,7 @@ func AgentReportHandler(w http.ResponseWriter, r *http.Request) {
 	if rh := agentRemoteAddrHost(r); rh != "" && !auth.IsTrustedProxy(rh) {
 		if err := checkAgentIP(agentID, rh, cfg); err != nil {
 			log.Printf("WARN: agent_report: RemoteAddr not allowed agent=%s remote=%s: %v", agentID, rh, err)
+			noteAgentRefused(cfg, agentID, attention.RefusedAddress)
 			http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
 			return
 		}
@@ -298,6 +301,7 @@ func AgentReportHandler(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
+		noteAgentRefused(cfg, agentID, attention.RefusedBody)
 		http.Error(w, `{"error":"body read error"}`, http.StatusBadRequest)
 		return
 	}
@@ -305,7 +309,14 @@ func AgentReportHandler(w http.ResponseWriter, r *http.Request) {
 	// HMAC 検証
 	if err := verifyAgentHMAC(r.Header, bodyBytes, agentID, cfg); err != nil {
 		log.Printf("ERROR: agent_report: HMAC verify failed agent=%s: %v", agentID, err)
+		noteAgentUnverified(cfg, agentID, r.Header, bodyBytes)
 		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
+	// 失効した Agent は、どの鍵で署名していても受け付けない。
+	if isAgentRevoked(agentID) {
+		log.Printf("WARN: agent_report: refused, agent revoked agent=%s", agentID)
+		http.Error(w, `{"error":"agent revoked"}`, http.StatusForbidden)
 		return
 	}
 
@@ -315,22 +326,26 @@ func AgentReportHandler(w http.ResponseWriter, r *http.Request) {
 		jwtToken := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
 		if err := verifyAgentReportJWT(jwtToken, agentID, tenantID, cfg); err != nil {
 			log.Printf("ERROR: agent_report: JWT verify failed agent=%s: %v", agentID, err)
+			noteAgentRefused(cfg, agentID, attention.RefusedLicense)
 			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 			return
 		}
 	} else if agentReportStrict(cfg) {
 		log.Printf("WARN: agent_report: strict license rejected agent=%s: missing bearer token", agentID)
+		noteAgentRefused(cfg, agentID, attention.RefusedLicense)
 		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
 
 	var report AgentReport
 	if err := json.Unmarshal(bodyBytes, &report); err != nil {
+		noteAgentRefused(cfg, agentID, attention.RefusedBody)
 		http.Error(w, `{"error":"invalid json"}`, http.StatusBadRequest)
 		return
 	}
 
 	if report.AgentID != agentID {
+		noteAgentRefused(cfg, agentID, attention.RefusedBody)
 		http.Error(w, `{"error":"agent_id mismatch"}`, http.StatusBadRequest)
 		return
 	}
@@ -352,9 +367,14 @@ func AgentReportHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// 丸ごとの控え（報告の記録と、最後の値）には、家の網の出来事を入れない。
+	kept := record
+	kept.Collectors = withoutLanEvents(record.Collectors)
+
 	if _, _, reports, ok := currentAgentReportStores(); ok {
-		if err := saveAgentReportSQLite(r.Context(), tenantID, record); err != nil {
+		if err := saveAgentReportSQLite(r.Context(), tenantID, kept); err != nil {
 			log.Printf("ERROR: agent_report: sqlite save error agent=%s: %v", agentID, err)
+			noteAgentSaveFailed(cfg, agentID)
 			http.Error(w, `{"error":"save failed"}`, http.StatusInternalServerError)
 			return
 		}
@@ -370,8 +390,9 @@ func AgentReportHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else {
-		if err := saveAgentReport(record, cfg.AgentReport.RetentionMonths); err != nil {
+		if err := saveAgentReport(kept, cfg.AgentReport.RetentionMonths); err != nil {
 			log.Printf("ERROR: agent_report: save error agent=%s: %v", agentID, err)
+			noteAgentSaveFailed(cfg, agentID)
 			http.Error(w, `{"error":"save failed"}`, http.StatusInternalServerError)
 			return
 		}
@@ -379,11 +400,38 @@ func AgentReportHandler(w http.ResponseWriter, r *http.Request) {
 
 	// 正本保存成功時点で last_seen を更新する。
 	// event/audit 等の副次処理失敗で 500 になっても UI 上オフラインにならないようにする。
-	updateAgentLastSeen(record, cfg)
+	updateAgentLastSeen(kept, cfg)
+	noteAgentAccepted(agentID)
+	// 悪い状態がいつから続いているかも、値と同じ所で進める。下の保存の失敗で飛ばすと、いっぱいのディスクが
+	// いつまでも「線を超えたばかり」のままになる。
+	trackAttentionOnReport(cfg, record)
 
 	if err := saveAgentEventStreams(record); err != nil {
 		log.Printf("ERROR: agent_report: event save error agent=%s: %v", agentID, err)
 		http.Error(w, `{"error":"event save failed"}`, http.StatusInternalServerError)
+		return
+	}
+
+	// 設定の写し（host_state / access_state）を前と比べ、変化を記録する。入室の記録を先に保存してから
+	// 比べる（同じ報告の入室も、だれが入っていたかの判定に使う）。
+	// 失敗したら 500 を返し、Agent の送り直しで取り込む（同じ変化は 2 行にならない）。
+	if err := saveAgentState(record); err != nil {
+		log.Printf("ERROR: agent_report: state save error agent=%s: %v", agentID, err)
+		http.Error(w, `{"error":"state save failed"}`, http.StatusInternalServerError)
+		return
+	}
+
+	// 外へ出た通信（egress）の相手を覚え、初めての相手などを残す。失敗したときの扱いは、設定の写しと同じ
+	// （同じ出来事は id で 1 回だけ数える）。
+	if err := saveAgentEgress(cfg, record); err != nil {
+		log.Printf("ERROR: agent_report: egress save error agent=%s: %v", agentID, err)
+		http.Error(w, `{"error":"egress save failed"}`, http.StatusInternalServerError)
+		return
+	}
+	// 家の網の見張り（lan_watch）も同じ。
+	if err := saveAgentLan(cfg, record); err != nil {
+		log.Printf("ERROR: agent_report: lan_watch save error agent=%s: %v", agentID, err)
+		http.Error(w, `{"error":"lan_watch save failed"}`, http.StatusInternalServerError)
 		return
 	}
 
@@ -396,7 +444,10 @@ func AgentReportHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	EvaluateWallAlertsOnReport(cfg, record)
+	// 監視ボードの知らせは、決めるところまでをここで行い、送るのは裏で行う（送り先の遅さで報告を待たせない）。
+	if queueWallAlertsOnReport(cfg, record) {
+		kickWallFlush()
+	}
 	AfterAgentReportSaved(cfg, report)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_, _ = w.Write([]byte(`{"ok":true}`))
@@ -465,29 +516,15 @@ func verifyAgentHMAC(header http.Header, body []byte, agentID string, cfg *confi
 		return fmt.Errorf("invalid timestamp")
 	}
 
-	skew := cfg.AgentReport.TimestampSkewSec
-	if skew <= 0 {
-		skew = 120
-	}
 	diff := time.Now().Unix() - ts
 	if diff < 0 {
 		diff = -diff
 	}
-	if diff > int64(skew) {
+	if diff > agentTimestampSkewSec(cfg) {
 		return fmt.Errorf("timestamp out of range: diff=%ds", diff)
 	}
 
-	var candidates []string
-	if cfg.AgentKeys != nil {
-		if k := cfg.AgentKeys[agentID]; k != "" {
-			candidates = append(candidates, k)
-		}
-	}
-	if cfg.AggregatorAgentKeys != nil {
-		if k := cfg.AggregatorAgentKeys[agentID]; k != "" {
-			candidates = append(candidates, k)
-		}
-	}
+	candidates := agentKeyCandidates(cfg, agentID)
 	if len(candidates) == 0 {
 		return fmt.Errorf("unknown agent_id: %s", agentID)
 	}
@@ -713,12 +750,38 @@ func cleanOldAgentReports(dir, agentID string, retentionMonths int, now time.Tim
 }
 
 func updateAgentLastSeen(record agentReportRecord, cfg *config.AppConfig) {
-	updateAgentLastSeenFields(record.AgentID, record.AgentLabel, record.AgentType, record.ReceivedAt, record.Collectors)
+	agentLastSeenMu.Lock()
+	setAgentLastSeenLocked(record.AgentID, record.AgentLabel, record.AgentType, record.ReceivedAt)
+	mergeLatestCollectorsLocked(record.AgentID, record.Collectors, newCollectorStamp(record.ReceivedAt, record.ReportedAt))
+	agentLastSeenMu.Unlock()
+	// 再起動のあとと、報告を受けないプロセス（スケジューラ）のために、ファイルにも持つ。
+	// 報告そのものは保存済みなので、ここで失敗しても報告は受け付ける。
+	if err := saveAgentLatest(record); err != nil {
+		log.Printf("WARN: agent_latest: save failed agent=%s: %v", record.AgentID, err)
+	}
 }
 
 func updateAgentLastSeenFields(agentID, agentLabel, agentType, receivedAt string, collectors map[string]json.RawMessage) {
 	agentLastSeenMu.Lock()
 	defer agentLastSeenMu.Unlock()
+	setAgentLastSeenLocked(agentID, agentLabel, agentType, receivedAt)
+	// Agent は系統別（resource/security/log/infra）に独立してレポートを送るため、
+	// 1 レポートには一部の collector しか含まれない。キー単位でマージして保持する。
+	mergeLatestCollectorsLocked(agentID, collectors, newCollectorStamp(receivedAt, ""))
+}
+
+// at は、最後の報告からの経過分を now で数えて入れた写しを返す。経過分は時間とともに変わるので、
+// 保存した値（受け取ったときの 0）を読ませない。時刻が読めないときは、そのまま返す。
+func (s AgentLastSeen) at(now time.Time) AgentLastSeen {
+	if t, err := time.Parse(time.RFC3339, s.ReceivedAt); err == nil {
+		s.MinutesAgo = int(now.Sub(t).Minutes())
+	}
+	return s
+}
+
+// setAgentLastSeenLocked は最後に報告を受け取った時刻を進める（agentLastSeenMu を持って呼ぶ）。
+// どの collector の報告でも、あとから届いた古い報告でも、受け取ったことは生存の証拠になる。
+func setAgentLastSeenLocked(agentID, agentLabel, agentType, receivedAt string) {
 	if agentType == "" {
 		// 種類の無い報告で、以前に受けた種類を消さない。
 		if prev := agentLastSeen[agentID]; prev != nil {
@@ -730,18 +793,6 @@ func updateAgentLastSeenFields(agentID, agentLabel, agentType, receivedAt string
 		AgentLabel: agentLabel,
 		AgentType:  agentType,
 		ReceivedAt: receivedAt,
-	}
-	if len(collectors) > 0 {
-		// Agent は系統別（resource/security/log/infra）に独立してレポートを送るため、
-		// 1 レポートには一部の collector しか含まれない。キー単位でマージして保持する。
-		existing := agentLatestCollectors[agentID]
-		if existing == nil {
-			existing = make(map[string]json.RawMessage, len(collectors))
-		}
-		for k, v := range collectors {
-			existing[k] = v
-		}
-		agentLatestCollectors[agentID] = existing
 	}
 }
 
@@ -761,12 +812,13 @@ func GetAgentLatestCollector(agentID, collectorName string) (json.RawMessage, bo
 	return raw, true
 }
 
-// RestoreAgentLastSeen は起動時に agent_reports/*.jsonl の最終行を読み込んで agentLastSeen を復元する
+// RestoreAgentLastSeen は起動時に agent_reports/*.jsonl の最終行を読み込んで agentLastSeen を復元する。
+// 記録の末尾だけでは届かない collector（1 日 1 回など）は、Agent ごとのファイルから足す。
 func RestoreAgentLastSeen() {
-	if restoreAgentLastSeenFromSQLite(context.Background()) {
-		return
+	if !restoreAgentLastSeenFromSQLite(context.Background()) {
+		restoreAgentLastSeenFromJSONL()
 	}
-	restoreAgentLastSeenFromJSONL()
+	restoreAgentLatest()
 }
 
 // restoreSQLiteMergeLimit は起動 restore 時に agent ごとにマージする直近レポート件数。
@@ -792,7 +844,6 @@ func restoreAgentLastSeenFromSQLite(ctx context.Context) bool {
 			continue
 		}
 		receivedAt := agent.LastReceivedAt.In(heartdesk.JST()).Format(time.RFC3339)
-		collectors := map[string]json.RawMessage{}
 		// 直近 N 件を古い→新しい順にマージ（JSONL restore と同思想）。
 		reports, err := reportStore.ListRawReports(ctx, agent.TenantID, agent.AgentID, time.Unix(0, 0), to, restoreSQLiteMergeLimit)
 		if err != nil {
@@ -808,16 +859,16 @@ func restoreAgentLastSeenFromSQLite(ctx context.Context) bool {
 				if err := json.Unmarshal([]byte(raw.CollectorsJSON), &cols); err != nil {
 					continue
 				}
-				for k, v := range cols {
-					collectors[k] = v
-				}
+				agentLastSeenMu.Lock()
+				mergeLatestCollectorsLocked(agent.AgentID, cols, collectorStamp{ReceivedAt: raw.ReceivedAt, ReportedAt: raw.ReportedAt})
+				agentLastSeenMu.Unlock()
 			}
 			// 最新行の ReceivedAt を採用
 			if !reports[0].ReceivedAt.IsZero() {
 				receivedAt = reports[0].ReceivedAt.In(heartdesk.JST()).Format(time.RFC3339)
 			}
 		}
-		updateAgentLastSeenFields(agent.AgentID, agent.AgentLabel, agent.AgentType, receivedAt, collectors)
+		updateAgentLastSeenFields(agent.AgentID, agent.AgentLabel, agent.AgentType, receivedAt, nil)
 	}
 	return true
 }
@@ -837,7 +888,7 @@ func restoreAgentLastSeenFromJSONL() {
 		}
 		// 古い→新しい順に処理して最新値を上書きする
 		var latestRec *agentReportRecord
-		mergedCols := make(map[string]json.RawMessage)
+		var recs []agentReportRecord
 		for _, line := range lines {
 			if len(line) == 0 {
 				continue
@@ -852,9 +903,7 @@ func restoreAgentLastSeenFromJSONL() {
 			if latestRec == nil || rec.ReceivedAt > latestRec.ReceivedAt {
 				latestRec = &rec
 			}
-			for k, v := range rec.Collectors {
-				mergedCols[k] = v
-			}
+			recs = append(recs, rec)
 		}
 		if latestRec == nil {
 			continue
@@ -869,15 +918,8 @@ func restoreAgentLastSeenFromJSONL() {
 				ReceivedAt: latestRec.ReceivedAt,
 			}
 		}
-		if len(mergedCols) > 0 {
-			existing := agentLatestCollectors[latestRec.AgentID]
-			if existing == nil {
-				existing = make(map[string]json.RawMessage, len(mergedCols))
-			}
-			for k, v := range mergedCols {
-				existing[k] = v
-			}
-			agentLatestCollectors[latestRec.AgentID] = existing
+		for _, rec := range recs {
+			mergeLatestCollectorsLocked(rec.AgentID, rec.Collectors, newCollectorStamp(rec.ReceivedAt, rec.ReportedAt))
 		}
 		agentLastSeenMu.Unlock()
 	}
@@ -1029,13 +1071,9 @@ func GetAgentStatusForConfig(cfg *config.AppConfig) []AgentLastSeen {
 			if _, ok := seenIDs[agentID]; ok {
 				continue
 			}
-			label := agentCfg.AgentLabel
-			if label == "" {
-				label = agentID
-			}
 			result = append(result, AgentLastSeen{
 				AgentID:           agentID,
-				AgentLabel:        label,
+				AgentLabel:        resolveAgentDisplayLabel(cfg, agentID, agentID),
 				AgentType:         agentCfg.AgentType,
 				ReceivedAt:        "",
 				ReceivedAtDisplay: "",
@@ -1073,15 +1111,37 @@ func alertThresholdMin(agentType string, cfg *config.AppConfig) int {
 	}
 }
 
+// resolveAgentDisplayLabel は画面と知らせに出す名前を返す。失効した Agent には、報告が来ない理由が
+// 分かるように「失効中」と付ける。
 func resolveAgentDisplayLabel(cfg *config.AppConfig, agentID, fallback string) string {
-	if cfg != nil && cfg.Agents != nil {
-		if agentCfg, ok := cfg.Agents[agentID]; ok {
-			if label := strings.TrimSpace(agentCfg.AgentLabel); label != "" {
-				return label
-			}
+	return markRevoked(agentID, configuredAgentLabel(cfg, agentID, fallback))
+}
+
+// configuredAgentLabel は設定の名前を返す（無ければ fallback）。「失効中」は付けない。
+func configuredAgentLabel(cfg *config.AppConfig, agentID, fallback string) string {
+	if cfg != nil {
+		if configured := strings.TrimSpace(cfg.Agents[agentID].AgentLabel); configured != "" {
+			return configured
 		}
 	}
 	return fallback
+}
+
+// agentNoticeLabel は知らせの文に入れる名前を、limit 文字までに縮めて返す。「失効中」は、名前が長くても
+// 切れないように、縮めたあとに付ける。
+func agentNoticeLabel(cfg *config.AppConfig, agentID string, limit int) string {
+	return markRevoked(agentID, cleanStateText(configuredAgentLabel(cfg, agentID, agentID), limit))
+}
+
+// markRevoked は、失効した Agent の名前に「（失効中）」と付ける。まだ付けていない名前を渡す。
+func markRevoked(agentID, label string) string {
+	if !isAgentRevoked(agentID) {
+		return label
+	}
+	if label == "" {
+		label = agentID
+	}
+	return label + "（失効中）"
 }
 
 // AgentOverviewItem は全サーバー概要画面の1 Agent カードデータ
@@ -1100,17 +1160,27 @@ type AgentOverviewItem struct {
 	DiskPct    string  `json:"disk_pct"` // "38%" 形式。取得不可時は ""
 	DiskTotal  string  `json:"disk_total"`
 	BanActive  int     `json:"ban_active"`
-	HasData    bool    `json:"has_data"` // false = 受信実績なし
+	// BanUnavailable が true のとき、BanActive の 0 は「遮断なし」ではなく「届いていない」。
+	BanUnavailable bool `json:"ban_unavailable,omitempty"`
+	HasData        bool `json:"has_data"` // false = 受信実績なし、または CPU・メモリ・ディスクのどれも取れていない
+	// CPUUnavailable・MemUnavailable が true のとき、CPUPct・MemPct の 0 は測った値ではなく「取れていない」。
+	CPUUnavailable bool `json:"cpu_unavailable,omitempty"`
+	MemUnavailable bool `json:"mem_unavailable,omitempty"`
+	// MetricsNote は、CPU・メモリ・ディスクの値が最後の報告より古いときだけ入る「いつの値か」の一言。
+	MetricsNote string `json:"metrics_note,omitempty"`
 }
 
 type agentOverviewMetrics struct {
-	CPUPct    float64
-	MemPct    float64
-	MemTotal  string
-	DiskPct   string
-	DiskTotal string
-	BanActive int
-	HasData   bool
+	CPUPct         float64
+	MemPct         float64
+	MemTotal       string
+	DiskPct        string
+	DiskTotal      string
+	BanActive      int
+	BanUnavailable bool
+	HasData        bool
+	CPUUnavailable bool
+	MemUnavailable bool
 }
 
 // GetAgentLastSeenByID は指定 agent_id の AgentLastSeen を返す。見つからない場合は nil。
@@ -1121,7 +1191,7 @@ func GetAgentLastSeenByID(agentID string) *AgentLastSeen {
 	if !ok {
 		return nil
 	}
-	cp := *seen
+	cp := seen.at(time.Now())
 	return &cp
 }
 
@@ -1243,7 +1313,10 @@ func getAgentOverviewForConfig(cfg *config.AppConfig, role, tenantID string) []A
 			item.DiskPct = metrics.DiskPct
 			item.DiskTotal = metrics.DiskTotal
 			item.BanActive = metrics.BanActive
-		} else if rec := loadLatestAgentRecord(seen.AgentID); rec != nil {
+			item.BanUnavailable = metrics.BanUnavailable
+			item.CPUUnavailable = metrics.CPUUnavailable
+			item.MemUnavailable = metrics.MemUnavailable
+		} else if rec, _ := loadMergedAgentRecord(seen.AgentID); rec != nil {
 			metrics := extractAgentOverviewMetrics(rec)
 			item.HasData = metrics.HasData
 			item.CPUPct = metrics.CPUPct
@@ -1252,7 +1325,12 @@ func getAgentOverviewForConfig(cfg *config.AppConfig, role, tenantID string) []A
 			item.DiskPct = metrics.DiskPct
 			item.DiskTotal = metrics.DiskTotal
 			item.BanActive = metrics.BanActive
+			item.BanUnavailable = metrics.BanUnavailable
+			item.CPUUnavailable = metrics.CPUUnavailable
+			item.MemUnavailable = metrics.MemUnavailable
 		}
+
+		item.MetricsNote = overviewMetricsNote(seen.AgentID, now)
 
 		result = append(result, item)
 	}
@@ -1272,13 +1350,9 @@ func getAgentOverviewForConfig(cfg *config.AppConfig, role, tenantID string) []A
 					continue
 				}
 			}
-			label := agentCfg.AgentLabel
-			if label == "" {
-				label = agentID
-			}
 			result = append(result, AgentOverviewItem{
 				AgentID:    agentID,
-				AgentLabel: label,
+				AgentLabel: resolveAgentDisplayLabel(cfg, agentID, agentID),
 				AgentType:  agentCfg.AgentType,
 				AgentIP:    agentCfg.AgentIP,
 				IsPrimary:  agentCfg.IsPrimary,
@@ -1331,56 +1405,54 @@ func extractAgentOverviewMetrics(rec *agentReportRecord) agentOverviewMetrics {
 	}
 
 	out := agentOverviewMetrics{
-		BanActive: extractBanActive(rec.Collectors["fail2ban"]),
+		BanActive:      extractBanActive(rec.Collectors["fail2ban"]),
+		BanUnavailable: !fail2banWasRead(rec.Collectors["fail2ban"]),
 	}
+	// 取れた物だけを値にし、残りは「取れていない」と印を付ける（0% と見分けるため）。
+	var cpuPct, memPct *float64
 
-	// 現行 VPS agent は system collector に CPU/Memory/Disk を内包する。
 	if raw := rec.Collectors["system"]; raw != nil {
+		// 現行 VPS agent は system collector に CPU/Memory/Disk を内包する。
 		if sys, ok := decodeSystemCollectorResult(raw); ok {
-			out.CPUPct = sys.CPU.UsagePercent
-			out.MemPct = sys.Memory.UsagePercent
+			cpuPct, memPct = sys.CPU.UsagePercent, sys.Memory.UsagePercent
 			if sys.Memory.TotalKB > 0 {
 				out.MemTotal = humanBytesReport(sys.Memory.TotalKB * 1024)
 			}
 			out.DiskPct = rootDiskPercent(sys.Disk)
 			out.DiskTotal = rootDiskTotal(sys.Disk)
-			out.HasData = true
-			return out
+		} else if collectorObject(raw) {
+			// 旧レポート形式との後方互換。失敗の報告（_error）と null は、ここでも読まない。
+			cpuPct = extractFloatPtr(raw, "cpu_pct")
+			memPct = extractFloatPtr(raw, "mem_pct")
+			out.DiskPct = extractString(raw, "disk_pct")
 		}
-
-		// 旧レポート形式との後方互換
-		out.CPUPct = extractFloat(raw, "cpu_pct")
-		out.MemPct = extractFloat(raw, "mem_pct")
-		out.DiskPct = extractString(raw, "disk_pct")
-		out.HasData = true
-		return out
+	} else {
+		// rental agent は collector が cpu / memory / disk に分かれている。
+		if raw := rec.Collectors["cpu"]; collectorObject(raw) {
+			cpuPct = extractFloatPtr(raw, "usage_percent")
+		}
+		if raw := rec.Collectors["memory"]; collectorObject(raw) {
+			// 現行 rental memory collector は総量のみで使用率は未送信。
+			memPct = extractFloatPtr(raw, "usage_percent")
+			if total := extractInt64(raw, "phys_mem_bytes"); total > 0 {
+				out.MemTotal = humanBytesReport(total)
+			}
+		}
+		if raw := rec.Collectors["disk"]; raw != nil {
+			out.DiskPct = extractRentalRootDiskPercent(raw)
+			out.DiskTotal = extractRentalRootDiskTotal(raw)
+		}
 	}
 
-	// rental agent は collector が cpu / memory / disk に分かれている。
-	if raw := rec.Collectors["cpu"]; raw != nil {
-		out.CPUPct = extractFloat(raw, "usage_percent")
-		out.HasData = true
+	if cpuPct != nil {
+		out.CPUPct = *cpuPct
 	}
-	if raw := rec.Collectors["memory"]; raw != nil {
-		// 現行 rental memory collector は総量のみで使用率は未送信。
-		if v := extractFloat(raw, "usage_percent"); v > 0 {
-			out.MemPct = v
-		}
-		if total := extractInt64(raw, "phys_mem_bytes"); total > 0 {
-			out.MemTotal = humanBytesReport(total)
-		}
-		out.HasData = true
+	if memPct != nil {
+		out.MemPct = *memPct
 	}
-	if raw := rec.Collectors["disk"]; raw != nil {
-		if pct := extractRentalRootDiskPercent(raw); pct != "" {
-			out.DiskPct = pct
-		}
-		if total := extractRentalRootDiskTotal(raw); total != "" {
-			out.DiskTotal = total
-		}
-		out.HasData = true
-	}
-
+	out.CPUUnavailable = cpuPct == nil
+	out.MemUnavailable = memPct == nil
+	out.HasData = cpuPct != nil || memPct != nil || out.MemTotal != "" || out.DiskPct != ""
 	return out
 }
 
@@ -1487,9 +1559,13 @@ func extractField[T any](raw json.RawMessage, key string) (T, bool) {
 	return t, true
 }
 
-func extractFloat(raw json.RawMessage, key string) float64 {
-	f, _ := extractField[float64](raw, key)
-	return f
+// extractFloatPtr は key の数値を返す。欄が無い・数値でないときは nil（0 と見分けるため）。
+func extractFloatPtr(raw json.RawMessage, key string) *float64 {
+	f, ok := extractField[float64](raw, key)
+	if !ok {
+		return nil
+	}
+	return &f
 }
 
 func extractString(raw json.RawMessage, key string) string {
@@ -1502,6 +1578,12 @@ func extractInt64(raw json.RawMessage, key string) int64 {
 	return int64(f)
 }
 
+// fail2banWasRead は、fail2ban の状態を読めた報告かを返す。遮断が 0 件のとき Agent は active を
+// 省くので、jail の一覧があれば読めている。どちらも無いのは、fail2ban を呼べなかった報告。
+func fail2banWasRead(raw json.RawMessage) bool {
+	return collectorObject(raw, "active") || collectorObject(raw, "jails")
+}
+
 func extractBanActive(raw json.RawMessage) int {
 	// fail2ban collector の active フィールド（GetFail2ban の Fail2banData.Active 相当）
 	f, _ := extractField[float64](raw, "active")
@@ -1509,11 +1591,15 @@ func extractBanActive(raw json.RawMessage) int {
 }
 
 // loadCollectorRaw は指定 agentID の collectorKey の RawMessage を返す。
-// メモリ上のマージ済み collectors を優先し、無ければディスク最新 1 件へフォールバック。
+// collector ごとの一番新しい値（メモリ、無ければ Agent ごとのファイル）を優先し、
+// 無ければディスク最新 1 件へフォールバック。
 // レポートが存在しない・コレクターが含まれない場合は nil を返す。
 func loadCollectorRaw(agentID, collectorKey string) json.RawMessage {
 	if raw, ok := GetAgentLatestCollector(agentID, collectorKey); ok && len(raw) > 0 {
 		return raw
+	}
+	if values, _ := agentLatestSnapshot(agentID); len(values[collectorKey]) > 0 {
+		return values[collectorKey]
 	}
 	rec := loadLatestAgentRecord(agentID)
 	if rec == nil {
@@ -1541,110 +1627,11 @@ func reportReceivedAt(agentID string) string {
 	return heartdesk.FormatDatetime(t.In(heartdesk.JST()))
 }
 
-// systemCollectorResult は system collector の JSON 構造
-type systemCollectorResult struct {
-	CPU struct {
-		UsagePercent float64 `json:"usage_percent"`
-	} `json:"cpu"`
-	Memory struct {
-		TotalKB      int64   `json:"total_kb"`
-		AvailableKB  int64   `json:"available_kb"`
-		UsedKB       int64   `json:"used_kb"`
-		UsagePercent float64 `json:"usage_percent"`
-	} `json:"memory"`
-	Disk []struct {
-		MountPoint   string  `json:"mount_point"`
-		TotalKB      int64   `json:"total_kb"`
-		UsedKB       int64   `json:"used_kb"`
-		AvailableKB  int64   `json:"available_kb"`
-		UsagePercent float64 `json:"usage_percent"`
-	} `json:"disk"`
-	Load struct {
-		Load1  float64 `json:"load1"`
-		Load5  float64 `json:"load5"`
-		Load15 float64 `json:"load15"`
-	} `json:"load"`
-	Uptime struct {
-		UptimeSeconds int64 `json:"uptime_seconds"`
-	} `json:"uptime"`
-	Swap struct {
-		TotalKB      int64   `json:"total_kb"`
-		FreeKB       int64   `json:"free_kb"`
-		UsedKB       int64   `json:"used_kb"`
-		UsagePercent float64 `json:"usage_percent"`
-		SwapInPages  int64   `json:"swap_in_pages"`
-		SwapOutPages int64   `json:"swap_out_pages"`
-	} `json:"swap"`
-	CPUTimes struct {
-		UserPct    float64 `json:"user_pct"`
-		NicePct    float64 `json:"nice_pct"`
-		SystemPct  float64 `json:"system_pct"`
-		IdlePct    float64 `json:"idle_pct"`
-		IowaitPct  float64 `json:"iowait_pct"`
-		IrqPct     float64 `json:"irq_pct"`
-		SoftirqPct float64 `json:"softirq_pct"`
-		StealPct   float64 `json:"steal_pct"`
-	} `json:"cpu_times"`
-	DiskIO []struct {
-		Device       string `json:"device"`
-		ReadIOs      int64  `json:"read_ios"`
-		ReadSectors  int64  `json:"read_sectors"`
-		ReadBytes    int64  `json:"read_bytes"`
-		WriteIOs     int64  `json:"write_ios"`
-		WriteSectors int64  `json:"write_sectors"`
-		WriteBytes   int64  `json:"write_bytes"`
-		InFlight     int64  `json:"in_flight"`
-		IOMs         int64  `json:"io_ms"`
-		WeightedIOMs int64  `json:"weighted_io_ms"`
-	} `json:"disk_io"`
-	OpenFiles struct {
-		Allocated int64 `json:"allocated"`
-		Unused    int64 `json:"unused"`
-		Max       int64 `json:"max"`
-		Used      int64 `json:"used"`
-	} `json:"open_files"`
-	NetworkErrors []struct {
-		Interface string `json:"interface"`
-		RxErrors  int64  `json:"rx_errors"`
-		RxDropped int64  `json:"rx_dropped"`
-		TxErrors  int64  `json:"tx_errors"`
-		TxDropped int64  `json:"tx_dropped"`
-	} `json:"network_errors"`
-	NetworkIO []struct {
-		Interface string `json:"interface"`
-		RxBytes   int64  `json:"rx_bytes"`
-		TxBytes   int64  `json:"tx_bytes"`
-	} `json:"network_io"`
-	Host struct {
-		Hostname      string `json:"hostname"`
-		OSName        string `json:"os_name"`
-		OSVersion     string `json:"os_version"`
-		OSPrettyName  string `json:"os_pretty_name"`
-		KernelVersion string `json:"kernel_version"`
-		CPUModel      string `json:"cpu_model"`
-		CPUCores      int    `json:"cpu_cores"`
-		RAMTotalKB    int64  `json:"ram_total_kb"`
-	} `json:"host"`
-	// Thermal and Battery are optional sections newer agents may send.
-	// Pointers keep "absent" (old agent / no sensor) distinct from zero.
-	Thermal *struct {
-		CPUPackageTempC *float64 `json:"cpu_package_temp_c"`
-		Zones           []struct {
-			Type  string  `json:"type"`
-			TempC float64 `json:"temp_c"`
-		} `json:"zones"`
-	} `json:"thermal"`
-	Battery *struct {
-		Present         bool     `json:"present"`
-		Status          string   `json:"status"`
-		CapacityPercent *float64 `json:"capacity_percent"`
-		CycleCount      *int64   `json:"cycle_count"`
-		HealthPercent   *float64 `json:"health_percent"`
-	} `json:"battery"`
-}
+// systemCollectorResult は system collector の値。読み方は、サーバーの判定（internal/attention）と同じ物を使う。
+type systemCollectorResult = attention.SystemReport
 
 type rentalCPUCollectorResult struct {
-	UsagePercent float64 `json:"usage_percent"`
+	UsagePercent *float64 `json:"usage_percent"`
 }
 
 type rentalMemoryCollectorResult struct {
@@ -1652,9 +1639,9 @@ type rentalMemoryCollectorResult struct {
 }
 
 type rentalLoadavgCollectorResult struct {
-	Load1  float64 `json:"load1"`
-	Load5  float64 `json:"load5"`
-	Load15 float64 `json:"load15"`
+	Load1  *float64 `json:"load1"`
+	Load5  *float64 `json:"load5"`
+	Load15 *float64 `json:"load15"`
 }
 
 type rentalHostCollectorResult struct {
@@ -1704,15 +1691,9 @@ type cloudflareOperationsInfo struct {
 	Month  string `json:"month"`
 }
 
+// decodeSystemCollectorResult は system collector の値を読む（attention.ReadSystem）。
 func decodeSystemCollectorResult(raw json.RawMessage) (systemCollectorResult, bool) {
-	var sys systemCollectorResult
-	if raw == nil {
-		return sys, false
-	}
-	if err := json.Unmarshal(raw, &sys); err != nil {
-		return sys, false
-	}
-	return sys, true
+	return attention.ReadSystem(raw)
 }
 
 func rootDiskPercent(disks []struct {
@@ -1791,29 +1772,31 @@ func resourcesFromReport(agentID string) (ResourcesData, bool) {
 	if d, ok := resourcesFromSystemReport(agentID); ok {
 		return d, true
 	}
-	return resourcesFromRentalCollectors(agentID)
+	if d, ok := resourcesFromRentalCollectors(agentID); ok {
+		return d, true
+	}
+	// 報告はあるが、値を 1 つも読めない。「このサーバーでは取得できません」にせず、「—」で出す。
+	for _, name := range []string{"system", "cpu", "memory", "loadavg"} {
+		if loadCollectorRaw(agentID, name) != nil {
+			d := ResourcesData{UpdatedAt: collectorReceivedAt(agentID, name)}
+			d.setUsage(nil, nil, nil, nil, nil)
+			return d, true
+		}
+	}
+	return ResourcesData{}, false
 }
 
 func resourcesFromSystemReport(agentID string) (ResourcesData, bool) {
-	raw := loadCollectorRaw(agentID, "system")
-	if raw == nil {
-		return ResourcesData{}, false
-	}
-	var sys systemCollectorResult
-	if err := json.Unmarshal(raw, &sys); err != nil {
+	sys, ok := decodeSystemCollectorResult(loadCollectorRaw(agentID, "system"))
+	if !ok {
 		return ResourcesData{}, false
 	}
 
 	d := ResourcesData{
-		UpdatedAt: reportReceivedAt(agentID),
-		CPUPct:    sys.CPU.UsagePercent,
-		Load1:     sys.Load.Load1,
-		Load5:     sys.Load.Load5,
-		Load15:    sys.Load.Load15,
+		UpdatedAt: collectorReceivedAt(agentID, "system"),
 		MemTotal:  sys.Memory.TotalKB * 1024,
 		MemUsed:   sys.Memory.UsedKB * 1024,
 		MemAvail:  sys.Memory.AvailableKB * 1024,
-		MemPct:    sys.Memory.UsagePercent,
 		SwapTotal: sys.Swap.TotalKB * 1024,
 		SwapFree:  sys.Swap.FreeKB * 1024,
 		CPUModel:  sys.Host.CPUModel,
@@ -1853,30 +1836,48 @@ func resourcesFromSystemReport(agentID string) (ResourcesData, bool) {
 		}
 	}
 
+	d.setUsage(sys.CPU.UsagePercent, sys.Memory.UsagePercent, sys.Load.Load1, sys.Load.Load5, sys.Load.Load15)
 	return d, true
 }
 
+// setUsage は、報告にあった使用率と負荷を入れる。無い（nil）物は 0 のまま「取れていない」と印を付ける。
+func (d *ResourcesData) setUsage(cpu, mem, load1, load5, load15 *float64) {
+	d.CPUUnavailable = cpu == nil
+	if cpu != nil {
+		d.CPUPct = *cpu
+	}
+	d.MemUnavailable = mem == nil
+	if mem != nil {
+		d.MemPct = *mem
+	}
+	d.LoadUnavailable = load1 == nil || load5 == nil || load15 == nil
+	if !d.LoadUnavailable {
+		d.Load1, d.Load5, d.Load15 = *load1, *load5, *load15
+	}
+}
+
 func resourcesFromRentalCollectors(agentID string) (ResourcesData, bool) {
-	d := ResourcesData{UpdatedAt: reportReceivedAt(agentID)}
+	d := ResourcesData{UpdatedAt: collectorReceivedAt(agentID, "cpu")}
 	hasData := false
 
-	if raw := loadCollectorRaw(agentID, "cpu"); raw != nil {
+	var cpuPct, load1, load5, load15 *float64
+	if raw := loadCollectorRaw(agentID, "cpu"); collectorObject(raw, "usage_percent") {
 		var cpu rentalCPUCollectorResult
 		if err := json.Unmarshal(raw, &cpu); err == nil {
-			d.CPUPct = cpu.UsagePercent
+			cpuPct = cpu.UsagePercent
 			hasData = true
 		}
 	}
-	if raw := loadCollectorRaw(agentID, "loadavg"); raw != nil {
+	if raw := loadCollectorRaw(agentID, "loadavg"); collectorObject(raw, "load1", "load5", "load15") {
 		var load rentalLoadavgCollectorResult
 		if err := json.Unmarshal(raw, &load); err == nil {
-			d.Load1 = load.Load1
-			d.Load5 = load.Load5
-			d.Load15 = load.Load15
+			load1, load5, load15 = load.Load1, load.Load5, load.Load15
 			hasData = true
 		}
 	}
-	if raw := loadCollectorRaw(agentID, "memory"); raw != nil {
+	// 現行 rental memory collector は総量のみで、使用率は届かない。
+	d.setUsage(cpuPct, nil, load1, load5, load15)
+	if raw := loadCollectorRaw(agentID, "memory"); collectorObject(raw, "phys_mem_bytes") {
 		var mem rentalMemoryCollectorResult
 		if err := json.Unmarshal(raw, &mem); err == nil {
 			d.MemTotal = mem.PhysMemBytes
@@ -1884,7 +1885,7 @@ func resourcesFromRentalCollectors(agentID string) (ResourcesData, bool) {
 			hasData = true
 		}
 	}
-	if raw := loadCollectorRaw(agentID, "network"); raw != nil {
+	if raw := loadCollectorRaw(agentID, "network"); collectorObject(raw) {
 		var netData rentalNetworkCollectorResult
 		if err := json.Unmarshal(raw, &netData); err == nil {
 			d.NetRxBytes = netData.RxBytes
@@ -1894,7 +1895,7 @@ func resourcesFromRentalCollectors(agentID string) (ResourcesData, bool) {
 			hasData = true
 		}
 	}
-	if raw := loadCollectorRaw(agentID, "host"); raw != nil {
+	if raw := loadCollectorRaw(agentID, "host"); collectorObject(raw) {
 		var host rentalHostCollectorResult
 		if err := json.Unmarshal(raw, &host); err == nil {
 			d.OSLabel = strings.TrimSpace(host.OS)

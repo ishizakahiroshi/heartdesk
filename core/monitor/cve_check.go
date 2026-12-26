@@ -457,14 +457,14 @@ type cveCheckResp struct {
 
 // cveInventoryLoader は 1 台の最新の inventory を返す（テストで差し替える）。
 var cveInventoryLoader = func(agentID string) (json.RawMessage, error) {
-	rows, _, err := collectorHistory(agentID, "inventory", 1)
+	raw, found, err := latestCollectorFromStore(agentID, "inventory")
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) == 0 {
+	if !found {
 		return nil, errNoInventory
 	}
-	return rows[0], nil
+	return raw, nil
 }
 
 var errNoInventory = errors.New("no inventory")

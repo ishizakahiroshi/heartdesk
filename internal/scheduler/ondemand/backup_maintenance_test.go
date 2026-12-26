@@ -2,7 +2,9 @@ package ondemand
 
 import (
 	"context"
+	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 )
@@ -43,3 +45,39 @@ func TestMaintenanceOffTimeoutIsBounded(t *testing.T) {
 		t.Fatalf("maintenanceOffTimeout = %v", maintenanceOffTimeout)
 	}
 }
+
+// 表示を入れられなかった控えは、後始末でも触らない。
+func TestBackupWithoutMaintenanceDoesNotSwitchItOff(t *testing.T) {
+	useMaintenanceTestHost(t)
+	orig := runMaintenanceCmd
+	t.Cleanup(func() { runMaintenanceCmd = orig })
+	calls := 0
+	runMaintenanceCmd = func(context.Context, io.Writer, string, ...string) error {
+		calls++
+		return errors.New("synthetic failure")
+	}
+	holdMaintenance(context.Background(), io.Discard, func(string, string) {})()
+	if calls != 1 {
+		t.Errorf("occ was called %d times, want 1", calls)
+	}
+}
+
+// ログを書けなくても、入れた表示は戻す。
+func TestBackupSwitchesMaintenanceOffWhenTheLogCannotBeWritten(t *testing.T) {
+	useMaintenanceTestHost(t)
+	on := false
+	orig := runMaintenanceCmd
+	t.Cleanup(func() { runMaintenanceCmd = orig })
+	runMaintenanceCmd = func(_ context.Context, w io.Writer, name string, args ...string) error {
+		_, err := io.WriteString(w, fakeMaintenanceMode(&on, name+" "+strings.Join(args, " ")))
+		return err // 本物と同じく、出力を書けなければ失敗を返す
+	}
+	holdMaintenance(context.Background(), fullDisk{}, func(string, string) {})()
+	if on {
+		t.Error("Nextcloud stays in maintenance mode")
+	}
+}
+
+type fullDisk struct{}
+
+func (fullDisk) Write([]byte) (int, error) { return 0, errors.New("synthetic: no space left") }

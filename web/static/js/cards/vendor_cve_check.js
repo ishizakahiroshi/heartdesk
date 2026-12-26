@@ -16,12 +16,12 @@
 	}
 
 	var STATUS = {
-		vulnerable_no_fix:    { cls: 'svc-down', text: '当たる・修正版なし' },
-		fix_available:        { cls: 'svc-down', text: '当たる・修正版あり（未導入）' },
-		installed_not_active: { cls: 'svc-warn', text: '修正版は入ったが再起動待ち' },
-		fixed:                { cls: 'svc-ok',   text: '直っている' },
-		not_affected:         { cls: 'svc-ok',   text: '当たらない' },
-		unknown:              { cls: 'svc-warn', text: '分からない' }
+		vulnerable_no_fix:    { cls: 'vsh-down', text: '当たる・修正版なし' },
+		fix_available:        { cls: 'vsh-down', text: '当たる・修正版あり（未導入）' },
+		installed_not_active: { cls: 'vsh-warn', text: '修正版は入ったが再起動待ち' },
+		fixed:                { cls: 'vsh-ok',   text: '直っている' },
+		not_affected:         { cls: 'vsh-ok',   text: '当たらない' },
+		unknown:              { cls: 'vsh-unk',  text: '分からない' }
 	};
 
 	var REASON = {
@@ -44,7 +44,8 @@
 
 	function statusCell(status) {
 		var s = STATUS[status] || STATUS.unknown;
-		return '<span class="svc-dot ' + s.cls + '"></span> ' + esc(s.text);
+		// 色の札は「サーバー健全性」のカードと同じ物を使う。
+		return '<span class="vsh-st ' + s.cls + '">' + esc(s.text) + '</span>';
 	}
 
 	function packagesCell(pkgs) {

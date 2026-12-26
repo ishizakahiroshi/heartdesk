@@ -3,6 +3,7 @@ package ondemand
 import (
 	"context"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -41,8 +42,31 @@ func defaultBackupLogPath() string {
 // maintenanceOffTimeout は、バックアップ後にメンテナンスモードを解除するコマンドの上限時間。
 const maintenanceOffTimeout = 2 * time.Minute
 
+// maintenanceOutputBytes は、occ の出力のうちログへ残す末尾の最大バイト数。
+const maintenanceOutputBytes = 4096
+
 // runMaintenanceCmd は occ maintenance:mode を呼ぶ実体（テストで差し替える）。
 var runMaintenanceCmd = runToLog
+
+// packagesHalfInstalled は、入れ替えの途中で止まったパッケージがあるかを dpkg に聞く（読むだけ。テストで差し替える）。
+// 聞けないとき（dpkg の無いホストなど）は false を返す。
+var packagesHalfInstalled = func(ctx context.Context) bool {
+	queryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), maintenanceOffTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(queryCtx, "/usr/bin/dpkg-query", "-W", "-f=${db:Status-Abbrev}\n").Output()
+	return err == nil && anyHalfInstalled(string(out))
+}
+
+// anyHalfInstalled は、1 行に 1 パッケージの db:Status-Abbrev（「ii 」「iFR」など）を読む。
+// 2 文字目が状態（H: half-installed、U: unpacked、F: half-configured）、3 文字目の R は入れ直しが要る印。
+func anyHalfInstalled(statuses string) bool {
+	for _, s := range strings.Split(statuses, "\n") {
+		if len(s) >= 2 && strings.ContainsRune("HUF", rune(s[1])) || len(s) >= 3 && s[2] == 'R' {
+			return true
+		}
+	}
+	return false
+}
 
 // maintenanceOff は Nextcloud のメンテナンスモードを解除する。
 // 画面からの実行では ctx が要求の ctx なので、接続が切れると取り消される。解除まで
@@ -52,6 +76,40 @@ func maintenanceOff(ctx context.Context, logw io.Writer) error {
 	offCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), maintenanceOffTimeout)
 	defer cancel()
 	return runMaintenanceCmd(offCtx, logw, "sudo", "-n", "-u", "www-data", defaultOCCPHP, defaultOCCPath, "maintenance:mode", "--off")
+}
+
+// holdMaintenance は Nextcloud をメンテナンスモードにし、終わったときに呼ぶ後始末を返す。
+// 後始末は表示を戻す。ただし、更新が閉じたまま残した（前からか、控えの間に）ときに、入れ替えが
+// 途中のパッケージがあれば戻さない。更新の途中の失敗で閉じてある Nextcloud が利用者に見えてしまう。
+// 途中かどうかは、そのときの dpkg に聞く。更新の記録だけで決めると、人が直したあとも古い記録が残り、
+// dpkg だけで決めると、更新と関係のない壊れたパッケージで、控えが成功しても閉じたままになる。
+func holdMaintenance(ctx context.Context, logw io.Writer, logLine func(level, msg string)) (release func()) {
+	logLine("", "Nextcloud メンテナンスモードを有効化します...")
+	before := readState(defaultAptStatePath())
+	// 出力はいったん手元で受ける。ログへ直に流すと、ログを書けないだけで --on が失敗したことになり、
+	// 実際には入った表示を戻さずに終わってしまう。
+	out := &tailBuffer{max: maintenanceOutputBytes}
+	err := runMaintenanceCmd(ctx, out, "sudo", "-n", "-u", "www-data", defaultOCCPHP, defaultOCCPath, "maintenance:mode", "--on")
+	_, _ = logw.Write(out.buf)
+	if err != nil {
+		logLine("WARN", "メンテナンスモード ON に失敗しました。継続します: "+err.Error())
+		return func() {}
+	}
+	wasOn := maintenanceAlreadyOn(out.String())
+	logLine("", "Nextcloud メンテナンスモード ON 完了")
+	return func() {
+		after := readState(defaultAptStatePath())
+		if (wasOn || after.StartedAt != before.StartedAt) && after.MaintenanceLeft && packagesHalfInstalled(ctx) {
+			logLine("WARN", "入れ替えが途中のパッケージがあるため、Nextcloud メンテナンスモードを解除しません（更新が成功するか、dpkg を直したあとの控えで解除します）")
+			return
+		}
+		logLine("", "Nextcloud メンテナンスモードを解除します...")
+		if err := maintenanceOff(ctx, logw); err != nil {
+			logLine("ERROR", "Nextcloud メンテナンスモード OFF に失敗しました: "+err.Error())
+		} else {
+			logLine("", "Nextcloud メンテナンスモード OFF 完了")
+		}
+	}
 }
 
 // BackupMariaDB は backup_mariadb.sh 相当の処理を Go で実行する。
@@ -111,25 +169,7 @@ func BackupMariaDB(ctx context.Context, cfg *config.SchedulerConfig) error {
 	backupFile := filepath.Join(backupDir, "mariadb_full_"+stamp+".sql.zst")
 	configBackup := filepath.Join(backupDir, "config_"+stamp+".php")
 
-	maintenanceOn := false
-	defer func() {
-		if maintenanceOn {
-			logLine("", "Nextcloud メンテナンスモードを解除します...")
-			if err := maintenanceOff(ctx, logf); err != nil {
-				logLine("ERROR", "Nextcloud メンテナンスモード OFF に失敗しました: "+err.Error())
-			} else {
-				logLine("", "Nextcloud メンテナンスモード OFF 完了")
-			}
-		}
-	}()
-
-	logLine("", "Nextcloud メンテナンスモードを有効化します...")
-	if err := runToLog(ctx, logf, "sudo", "-n", "-u", "www-data", defaultOCCPHP, defaultOCCPath, "maintenance:mode", "--on"); err != nil {
-		logLine("WARN", "メンテナンスモード ON に失敗しました。継続します: "+err.Error())
-	} else {
-		maintenanceOn = true
-		logLine("", "Nextcloud メンテナンスモード ON 完了")
-	}
+	defer holdMaintenance(ctx, logf, logLine)()
 
 	maxRetries := intEnv("SCHED_BACKUP_MAX_RETRIES", defaultMaxRetries)
 	var fileSize int64
@@ -209,14 +249,21 @@ func runDumpZstd(ctx context.Context, logw io.Writer, outPath string) error {
 		return err
 	}
 	if err := dumpCmd.Start(); err != nil {
+		_ = pipe.Close()
 		_ = zstdCmd.Wait()
 		return err
 	}
-	if err := dumpCmd.Wait(); err != nil {
-		_ = zstdCmd.Wait()
-		return err
+	// 読み口は zstd に渡した分だけを残す。親が持ったままだと、zstd が先に終わった（ディスクが一杯など）
+	// ときに mariadb-dump が書き込みで止まり続け、メンテナンス表示が解除されない。
+	_ = pipe.Close()
+	dumpErr, zstdErr := dumpCmd.Wait(), zstdCmd.Wait()
+	if dumpErr != nil {
+		dumpErr = fmt.Errorf("mariadb-dump: %w", dumpErr)
 	}
-	return zstdCmd.Wait()
+	if zstdErr != nil {
+		zstdErr = fmt.Errorf("zstd: %w", zstdErr)
+	}
+	return errors.Join(zstdErr, dumpErr)
 }
 
 func runToLog(ctx context.Context, logw io.Writer, name string, args ...string) error {

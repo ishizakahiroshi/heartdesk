@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -136,5 +137,33 @@ func TestExtractLeavesUnterminatedLastLine(t *testing.T) {
 		if n := strings.Count(string(body), id); n != 1 {
 			t.Fatalf("%s recorded %d times, want 1\n%s", id, n, body)
 		}
+	}
+}
+
+// Nextcloud の無い構成では「材料が無い」。置き場がある・前は読めていたのに無いときは、失敗。
+func TestExtractWithoutNextcloud(t *testing.T) {
+	base, site := t.TempDir(), t.TempDir()
+	cfg := &config.SchedulerConfig{NCEventBaseDir: base, NC4xxDir: filepath.Join(base, "nc4xx")}
+	source := filepath.Join(site, "data", "nextcloud.log")
+	run := func() error {
+		return extractNextcloudEventsAt(context.Background(), cfg, source, filepath.Join(site, "access.log"))
+	}
+	if err := run(); !errors.Is(err, ErrNothingToDo) {
+		t.Errorf("no Nextcloud: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "extract_state.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); err == nil || errors.Is(err, ErrNothingToDo) {
+		t.Errorf("it was there before: %v", err)
+	}
+	if err := os.Remove(filepath.Join(base, "extract_state.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(source), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); err == nil || errors.Is(err, ErrNothingToDo) {
+		t.Errorf("only the log is missing: %v", err)
 	}
 }

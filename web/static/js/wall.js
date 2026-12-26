@@ -10,6 +10,8 @@
   // Temperature chart scale (°C) mapped onto the chart's 0-100% axis.
   const TEMP_CHART_MIN_C = 30;
   const TEMP_CHART_MAX_C = 100;
+  // The 24h chart breaks the line where no reading arrived for longer than this.
+  const CHART_GAP_MINUTES = 90;
 
   function tempClass(tempC) {
     if (tempC == null) return '';
@@ -43,6 +45,7 @@
     alertBanners: document.getElementById('wall-alert-banners'),
     overviewView: document.getElementById('wall-overview-view'),
     servers: document.getElementById('wall-servers'),
+    fileWatches: document.getElementById('wall-file-watches'),
     siblingsCard: document.getElementById('wall-siblings-card'),
     siblings: document.getElementById('wall-siblings'),
     siblingsMeta: document.getElementById('wall-siblings-meta'),
@@ -155,6 +158,9 @@
     toastTimer = window.setTimeout(() => { el.toast.hidden = true; }, 6000);
   }
 
+  // 最初の画面で隠れているのは、設定を読めない人（vendor_staff 以外）。画面を切り替えても出さない。
+  const settingsAllowed = !el.settingsBtn.hidden;
+
   function setView(nextView, agentId, opener) {
     const wasDetail = state.view === 'detail';
     state.view = nextView;
@@ -167,7 +173,7 @@
     document.body.classList.toggle('wall-modal-open', nextView === 'detail');
     el.backBtn.hidden = nextView !== 'settings';
     el.updated.hidden = nextView === 'settings';
-    el.settingsBtn.hidden = nextView === 'settings';
+    el.settingsBtn.hidden = nextView === 'settings' || !settingsAllowed;
     body.classList.toggle('is-settings', nextView === 'settings');
     if (nextView === 'overview') {
       renderHeadline(state.summary);
@@ -245,6 +251,23 @@
 
   function fmtCount(v) {
     return v == null ? '—' : String(v);
+  }
+
+  function isFileWatchBad(f) {
+    return f.status === 'stale' || f.status === 'unreadable';
+  }
+
+  // Files watched by age ([[watch_files]]), one line each. Hidden entirely when the API omits
+  // data.file_watches (none is configured).
+  function renderFileWatches(data) {
+    const files = data.file_watches || [];
+    el.fileWatches.hidden = files.length === 0;
+    el.fileWatches.innerHTML = files.map((f) => {
+      const bad = isFileWatchBad(f);
+      return '<div class="wall-file-watch ' + (bad ? 'bad' : f.status === 'ok' ? 'ok' : 'starting') + '">' +
+        '<span class="wall-nm">' + esc(f.label) + '</span>' +
+        '<span class="wall-st">' + (bad ? '✕ ' : '● ') + esc(f.text) + '</span></div>';
+    }).join('');
   }
 
   // Sibling activity section. Hidden entirely when the API omits
@@ -330,7 +353,8 @@
     if (!c) { el.title.textContent = 'サーバー監視'; el.title.dataset.tone = ''; return; }
     const total = (data.servers || []).length;
     const parts = [];
-    if (c.bad > 0) parts.push('異常 ' + c.bad + ' 台');
+    // A watched file is not a machine, so count in "件" while one of them is bad.
+    if (c.bad > 0) parts.push('異常 ' + c.bad + ((data.file_watches || []).some(isFileWatchBad) ? ' 件' : ' 台'));
     if (c.warn > 0) parts.push('注意 ' + c.warn + ' 台');
     if (parts.length > 0) {
       el.title.innerHTML = esc(parts.join('・')) + (c.ok > 0 ? ' <small>正常 ' + esc(c.ok) + ' 台</small>' : '');
@@ -358,7 +382,7 @@
           '<span>' + esc(a.message) + '</span>' +
           '<div class="wall-alert-bar-actions">' +
           regBtn +
-          '<button type="button" class="wall-btn wall-btn-sm" data-open-agent="' + esc(a.agent_id) + '">確認 ›</button>' +
+          (a.agent_id ? '<button type="button" class="wall-btn wall-btn-sm" data-open-agent="' + esc(a.agent_id) + '">確認 ›</button>' : '') +
           '</div></div>';
       }).join('');
     } else {
@@ -366,6 +390,7 @@
       el.alertBanners.innerHTML = '';
     }
 
+    renderFileWatches(data);
     renderSiblings(data);
 
     const servers = data.servers || [];
@@ -506,6 +531,15 @@
       '<span class="wall-meter-value">' + (known ? v + '%' : '—') + '</span></span>';
   }
 
+  // 値が最後の連絡より古いとき（毎回は送られない項目）に、いつの値かを添える。
+  function renderValueNotes(s) {
+    const notes = [];
+    if (s.metrics_note) notes.push('CPU・メモリは ' + s.metrics_note);
+    if (s.activity_note) notes.push('入室は ' + s.activity_note);
+    if (s.stale || notes.length === 0) return '';
+    return '<span class="wall-sub">' + esc(notes.join(' ／ ')) + '</span>';
+  }
+
   function renderTile(s) {
     const wide = state.density === 'wide';
     const sessions = s.active_ssh_sessions || [];
@@ -545,6 +579,7 @@
         (s.stale ? '<span class="wall-sub">最終連絡 ' + esc(s.last_seen_display) + '</span>' : '') + '</span>' +
       '<span class="wall-meters">' + renderMeter('CPU', s.cpu_percent, s.stale) +
         renderMeter('メモリ', s.mem_percent, s.stale) + renderMeter('ディスク', s.disk_percent, s.stale) + '</span>' +
+      renderValueNotes(s) +
       (chipHTML ? '<span class="wall-chips">' + chipHTML + '</span>' : '') + extra +
     '</button>';
   }
@@ -700,7 +735,8 @@
       '<div class="wall-sub">最終連絡 ' + esc(s.last_seen_display) + '</div>' +
       '<div class="wall-meters">' + renderMeter('CPU', s.cpu_percent, s.stale) +
       renderMeter('メモリ', s.mem_percent, s.stale) + renderMeter('ディスク', s.disk_percent, s.stale) + '</div>' +
-      (s.disk_summary ? '<div class="wall-sub">ディスク ' + esc(s.disk_summary) + '</div>' : '');
+      (s.disk_summary ? '<div class="wall-sub">ディスク ' + esc(s.disk_summary) + '</div>' : '') +
+      renderValueNotes(s);
 
     el.detailMetrics.innerHTML = renderMetricsGrid(s.metrics);
     el.detailChart.innerHTML = buildDetailChartSVG(data.cpu_24h || [], data.mem_24h || [], data.temp_24h || []);
@@ -795,17 +831,24 @@
   }
 
   function buildDetailChartSVG(cpuPts, memPts, tempPts) {
+    // Place each point by its age, not by its order. Readings can be missing (a failed
+    // collection, a silent agent), and even spacing would stretch the last one up to "now".
     const toPolyline = (pts, color, scale) => {
-      if (!pts.length) return '';
-      const arr = pts.length === 1 ? [pts[0], pts[0]] : pts;
-      const coords = arr.map((p, idx) => {
-        const x = 34 + (idx / (arr.length - 1)) * 432;
+      const lines = [];
+      pts.forEach((p, idx) => {
+        const x = 34 + (1 - Math.max(0, Math.min(1440, p.minutes_ago)) / 1440) * 432;
         const raw = Number(p.value) || 0;
         const v = Math.max(0, Math.min(100, scale ? scale(raw) : raw));
         const y = 190 - (v / 100) * 165;
-        return x.toFixed(1) + ',' + y.toFixed(1);
-      }).join(' ');
-      return '<polyline class="' + color + '" fill="none" stroke-width="2.5" points="' + coords + '"/>';
+        if (idx === 0 || pts[idx - 1].minutes_ago - p.minutes_ago > CHART_GAP_MINUTES) lines.push([]);
+        lines[lines.length - 1].push([x, y]);
+      });
+      return lines.map((line) => {
+        // A reading on its own becomes a short mark; a line with one point is not drawn.
+        const arr = line.length === 1 ? [[line[0][0] - 1.5, line[0][1]], [line[0][0] + 1.5, line[0][1]]] : line;
+        const coords = arr.map(([x, y]) => x.toFixed(1) + ',' + y.toFixed(1)).join(' ');
+        return '<polyline class="' + color + '" fill="none" stroke-width="2.5" points="' + coords + '"/>';
+      }).join('');
     };
     // Temperature uses its own °C scale mapped onto the % axis.
     const tempScale = (t) => ((t - TEMP_CHART_MIN_C) / (TEMP_CHART_MAX_C - TEMP_CHART_MIN_C)) * 100;

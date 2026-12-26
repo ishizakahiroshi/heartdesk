@@ -86,7 +86,8 @@ func (h *Handler) serveAvatar(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	// ログインした人だけに返す画像で、応答にセッションの Cookie が付くことがあるので、共有のキャッシュには残させない。
+	w.Header().Set("Cache-Control", "private, max-age=86400")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeFile(w, r, p)
 }

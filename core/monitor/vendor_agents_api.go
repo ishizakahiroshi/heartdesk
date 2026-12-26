@@ -17,7 +17,7 @@ type vendorAgentRow struct {
 	ReceivedAt string `json:"received_at"`
 	MinutesAgo int    `json:"minutes_ago"`
 	HasData    bool   `json:"has_data"`
-	Status     string `json:"status"` // "ok" | "warn" | "alert" | "unknown"
+	Status     string `json:"status"` // "ok" | "alert" | "unknown"（applyLastSeen）
 	// Agent が報告したビルド（agent_build）と、Monitor 自身のビルドとの比べ。
 	BuildRevision  string `json:"build_revision"`  // 先頭 12 桁。分からなければ空
 	BuildModified  bool   `json:"build_modified"`  // コミットしていない変更を含むビルドか
@@ -85,7 +85,7 @@ func GetVendorAgents(r *http.Request, appCfg *config.AppConfig) interface{} {
 				Label:     row.Label,
 				AgentType: row.AgentType,
 			}
-			cell = applyLastSeen(cell, seen)
+			cell = applyLastSeen(cell, seen, appCfg)
 			row.ReceivedAt = cell.ReceivedAt
 			row.MinutesAgo = cell.MinutesAgo
 			row.HasData = cell.HasData
@@ -97,6 +97,7 @@ func GetVendorAgents(r *http.Request, appCfg *config.AppConfig) interface{} {
 				row.AgentType = cell.AgentType
 			}
 		}
+		row.Label = markRevoked(row.AgentID, row.Label)
 		agents = append(agents, row)
 	}
 

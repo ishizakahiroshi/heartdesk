@@ -18,12 +18,28 @@ const RuleAgentSilent = "agent_silent"
 
 // defaultRules は「alert_rules.json に書いていなければ、この設定で動く」ルール。
 //
-// ほかのルールは、設定に書いて有効にしたものだけが動く。agent_silent だけは、
-// 版を上げた時から届くようにする（報告が止まったことは、ほかのどのルールでも分からない）。
+// ほかのルールは、設定に書いて有効にしたものだけが動く。ここにあるものは、
+// 版を上げた時から届くようにする（報告が止まったこと・鍵や設定が変わったこと・その記録に抜けがあることは、
+// ほかのどのルールでも分からない。設定についての 3 つは、設定の写しを送る Agent があるときだけ起きる。
+// もう 1 台の中央が止まったことは、[peer] を書いたときだけ起きる。外へ出た通信についての 4 つは、
+// egress・lan_watch を送る Agent があるときだけ起きる）。
 // 画面の側の既定（core/monitor の AlertRuleDefs の DefaultEnabled）と同じにしておく。
 // ずれは core/monitor 側の parity テストで見る。
 var defaultRules = map[string]AlertRule{
-	RuleAgentSilent: {Enabled: true, NotifyRecovery: true},
+	RuleAgentSilent:            {Enabled: true, NotifyRecovery: true},
+	RulePeerMonitorDown:        {Enabled: true, NotifyRecovery: true},
+	RuleAgentResourceHigh:      {Enabled: true}, // [alerts] agent_resources を書いたときだけ起きる
+	"access_changed":           {Enabled: true},
+	"state_changed_unattended": {Enabled: true},
+	"state_gap":                {Enabled: true},
+	"egress_new_peer":          {Enabled: true},
+	"egress_volume":            {Enabled: true},
+	"egress_scan":              {Enabled: true},
+	"egress_gap":               {Enabled: true},
+	"lan_sweep":                {Enabled: true},
+	"lan_knock":                {Enabled: true},
+	"lan_new_device":           {Enabled: true},
+	"lan_gap":                  {Enabled: true},
 }
 
 // DefaultRules は defaultRules の写しを返す（照合専用。NotifyRuleLabels と同じ使い方）。
@@ -57,6 +73,18 @@ type AgentLiveness struct {
 	LastSeen time.Time
 	// Threshold は欠報と判定するまでの無通信時間。0 以下の Agent は判定しない。
 	Threshold time.Duration
+
+	// AwakeWith は、同じ機械の別の Agent の報告を、起きている印にするか（agent_awake.go）。PartnerSeen は、その
+	// 別の Agent の最後の受信のうち、いちばん新しい時刻。
+	// PartnerBoot は、その別の Agent の機械が起動した時刻（報告から分からなければゼロ値）。
+	AwakeWith   bool
+	PartnerSeen time.Time
+	PartnerBoot time.Time
+	// Awake は、続けて起きている長さ（評価のときに入れる）。
+	Awake time.Duration
+	// File は、ファイルの新しさで見る相手か（[[watch_files]]）。Hint は、止まったときの文に足す 1 行。
+	File bool
+	Hint string
 }
 
 // AgentLivenessSource は、設定にある Agent の判定の材料を返す。
@@ -95,6 +123,15 @@ type AgentSilentState struct {
 	Notified string `json:"notified,omitempty"`
 	// DownSince は欠報と判定した時刻。報告が届いているあいだはゼロ値。
 	DownSince time.Time `json:"down_since,omitzero"`
+
+	// ここから下は、awake_with を書いた機械と [[watch_files]] だけが使う（agent_awake.go）。
+	// AwakeSince は続けて起きていると数え始めた時刻、AwakeSeenAt は最後に数えた時刻。
+	AwakeSince  time.Time `json:"awake_since,omitzero"`
+	AwakeSeenAt time.Time `json:"awake_seen_at,omitzero"`
+	// DownSentAt は、止まったことを最後に知らせた時刻。
+	DownSentAt time.Time `json:"down_sent_at,omitzero"`
+	// LastSeen は、ファイルの最後に読めた更新時刻。
+	LastSeen time.Time `json:"last_seen,omitzero"`
 }
 
 // evaluateAgentSilent は agent_silent を評価する。
@@ -137,15 +174,20 @@ func evaluateAgentSilent(cfg *config.AppConfig, rules AlertRules, state *AlertSt
 			continue
 		}
 
-		in := liveness.Input{LastSeen: a.LastSeen, Threshold: a.Threshold, Now: now}
+		var st AgentSilentState
 		if prev := state.AgentSilent[a.AgentID]; prev != nil {
-			in.DownSince = prev.DownSince
-			in.Notified = liveness.Notified(prev.Notified)
+			st = *prev
 		}
+		if !st.prepareLimited(&a, now, evaluationGap(cfg)) {
+			state.keepAgentSilent(a.AgentID, st)
+			continue
+		}
+		in := liveness.Input{LastSeen: a.LastSeen, Threshold: a.Threshold, Now: now, DownSince: st.DownSince, Notified: liveness.Notified(st.Notified)}
 		res := liveness.Decide(in)
 		if !res.Judged {
 			continue
 		}
+		held := a.limited() && currentPeerHold != nil // もう 1 台の中央が知らせている
 		if res.Down {
 			anyDown = true
 		}
@@ -153,35 +195,39 @@ func evaluateAgentSilent(cfg *config.AppConfig, rules AlertRules, state *AlertSt
 		notified := in.Notified
 		switch res.Notify {
 		case liveness.KindDown:
+			if held || (a.limited() && st.toldToday(now)) {
+				break // 知らせ済みにはしない。送ってよくなった時に、まだ止まっていれば知らせる
+			}
 			msg, ok := fireDelivered(rules, RuleAgentSilent, agentSilentDownMessage(a, res.Silence))
 			if ok {
 				out = append(out, msg)
 				notified = liveness.After(notified, res.Notify)
+				if a.limited() {
+					st.DownSentAt = now
+				}
 			} else {
 				log.Printf("alerts: delivery failed for %s agent=%s; will retry on next evaluation", RuleAgentSilent, a.AgentID)
 			}
 		case liveness.KindRecovered:
 			delivered := true
-			if rule.NotifyRecovery {
+			if rule.NotifyRecovery && !held {
 				var msg string
-				msg, delivered = fireDelivered(rules, RuleAgentSilent, agentSilentRecoveredMessage(a, in.DownSince))
+				msg, delivered = fireDelivered(rules, RuleAgentSilent, agentSilentRecoveredMessage(a, in.DownSince)+st.quietNote(now))
 				if delivered {
 					out = append(out, msg)
 				} else {
 					log.Printf("alerts: recovery delivery failed for %s agent=%s; will retry on next evaluation", RuleAgentSilent, a.AgentID)
 				}
 			}
-			// 戻った知らせを送らない設定でも、次に止まったときに知らせ直せるよう、状態は進める。
+			// 戻った知らせを送らない設定でも、次に止まったときに知らせ直せるよう、状態は進める。もう 1 台の中央が
+			// 知らせている間も同じ（相手が止まってから、古い「戻りました」を送らない）。
 			if delivered {
 				notified = liveness.After(notified, res.Notify)
 			}
 		}
 
-		if notified == liveness.NotifiedNone && res.DownSince.IsZero() {
-			delete(state.AgentSilent, a.AgentID)
-		} else {
-			state.AgentSilent[a.AgentID] = &AgentSilentState{Notified: string(notified), DownSince: res.DownSince}
-		}
+		st.Notified, st.DownSince = string(notified), res.DownSince
+		state.keepAgentSilent(a.AgentID, st)
 	}
 
 	// 設定から消えた Agent の状態は捨てる（材料を読めなかった回は、何も捨てない）。
@@ -198,6 +244,15 @@ func evaluateAgentSilent(cfg *config.AppConfig, rules AlertRules, state *AlertSt
 	return out
 }
 
+// keepAgentSilent は 1 つの相手の状態を残す。残すことが無ければ消す。
+func (s *AlertState) keepAgentSilent(id string, st AgentSilentState) {
+	if st == (AgentSilentState{}) {
+		delete(s.AgentSilent, id)
+		return
+	}
+	s.AgentSilent[id] = &st
+}
+
 func agentSilentName(a AgentLiveness) string {
 	if a.Label == "" || a.Label == a.AgentID {
 		return a.AgentID
@@ -206,6 +261,9 @@ func agentSilentName(a AgentLiveness) string {
 }
 
 func agentSilentDownMessage(a AgentLiveness, silence time.Duration) string {
+	if a.limited() {
+		return limitedDownMessage(a, silence)
+	}
 	return fmt.Sprintf("サーバーからの報告が止まっています: %s（最後の報告は %s・%d 分前。%d 分を超えたので知らせています）",
 		agentSilentName(a),
 		heartdesk.FormatDatetime(a.LastSeen.In(heartdesk.JST())),
@@ -214,6 +272,9 @@ func agentSilentDownMessage(a AgentLiveness, silence time.Duration) string {
 }
 
 func agentSilentRecoveredMessage(a AgentLiveness, downSince time.Time) string {
+	if a.File {
+		return fileRecoveredMessage(a, downSince)
+	}
 	if downSince.IsZero() {
 		return fmt.Sprintf("サーバーからの報告が戻りました: %s", agentSilentName(a))
 	}

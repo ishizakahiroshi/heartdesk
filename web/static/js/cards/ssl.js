@@ -38,8 +38,16 @@
 
 		var html = '<div class="svc-grid">';
 
+		// 期限を読めなかったとき（残り 0 日にも、何も出ない正常にも見せない）
+		if (data.ssl_failed) {
+			html += '<div class="svc-box svc-warn">'
+				+ '<div class="svc-row"><span class="svc-dot"></span><span class="svc-name">証明書有効期限</span></div>'
+				+ '<span class="svc-st">証明書を読めませんでした</span>'
+				+ '</div>';
+		}
+
 		// 有効期限
-		if (data.ssl_expiry) {
+		if (data.ssl_expiry && !data.ssl_failed) {
 			html += '<div class="svc-box ' + daysClass(data.ssl_days) + '">'
 				+ '<div class="svc-row"><span class="svc-dot"></span><span class="svc-name">証明書有効期限</span></div>'
 				+ '<span class="svc-st">' + esc(data.ssl_expiry) + '</span>'
@@ -47,7 +55,7 @@
 		}
 
 		// 残日数
-		if (data.ssl_expiry) {
+		if (data.ssl_expiry && !data.ssl_failed) {
 			html += '<div class="svc-box ' + daysClass(data.ssl_days) + '">'
 				+ '<div class="svc-row"><span class="svc-dot"></span><span class="svc-name">残り日数</span></div>'
 				+ '<span class="svc-st">' + data.ssl_days + ' 日</span>'

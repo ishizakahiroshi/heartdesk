@@ -53,9 +53,7 @@ func ValidateTemplateAndJSModules(templatesDir, cardsJSDir string) error {
 				problems = append(problems, "missing renderer metadata for js module: "+c.ID)
 				continue
 			}
-			module := string(moduleRaw)
-			if !strings.Contains(module, "CardRegistry.register('"+c.Renderer+"'") &&
-				!strings.Contains(module, `CardRegistry.register("`+c.Renderer+`"`) {
+			if !registersRenderer(string(moduleRaw), c.Renderer) {
 				problems = append(problems, "js module does not register renderer "+c.Renderer+": "+c.JSModule)
 			}
 		}
@@ -64,4 +62,17 @@ func ValidateTemplateAndJSModules(templatesDir, cardsJSDir string) error {
 		return nil
 	}
 	return fmt.Errorf("%s", strings.Join(problems, "; "))
+}
+
+// registersRenderer reports whether module registers renderer, with register or with registerWatch,
+// which card_runtime.js offers for the cards of the watches (egress, lan_watch).
+func registersRenderer(module, renderer string) bool {
+	for _, call := range []string{"register", "registerWatch"} {
+		for _, quote := range []string{"'", `"`} {
+			if strings.Contains(module, "CardRegistry."+call+"("+quote+renderer+quote) {
+				return true
+			}
+		}
+	}
+	return false
 }

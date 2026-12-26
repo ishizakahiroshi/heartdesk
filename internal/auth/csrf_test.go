@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ishizakahiroshi/heartdesk/internal/config"
 )
 
 // injectSession は default SessionManager にセッションを直接登録し、
@@ -22,8 +24,7 @@ func injectSession(t *testing.T, csrfToken string) (sessionID string) {
 	if err != nil {
 		t.Fatalf("newSessionID: %v", err)
 	}
-	m.mu.Lock()
-	m.sessions[id] = Session{
+	s := Session{
 		ID:        id,
 		Username:  "tester",
 		Role:      string(RoleTenantUser),
@@ -31,6 +32,9 @@ func injectSession(t *testing.T, csrfToken string) (sessionID string) {
 		CreatedAt: time.Now(),
 		ExpiresAt: time.Now().Add(time.Hour),
 	}
+	s.remember(User{}, config.CardsConfig{}, resolvePolicy(s.TenantID, s.Username, s.Role, config.CardsConfig{}))
+	m.mu.Lock()
+	m.sessions[id] = s
 	m.mu.Unlock()
 	t.Cleanup(func() {
 		m.mu.Lock()
@@ -51,12 +55,10 @@ type userStub struct {
 func stubSessionUserLookup(t *testing.T, byUser map[string]userStub) {
 	t.Helper()
 	prev := sessionUserLookup
-	sessionUserLookup = func(username string) (exists bool, disabled bool) {
+	sessionUserLookup = func(username string) (User, bool) {
 		key := strings.ToLower(strings.TrimSpace(username))
-		if s, ok := byUser[key]; ok {
-			return s.Exists, s.Disabled
-		}
-		return false, false
+		s := byUser[key]
+		return User{Username: key, Disabled: s.Disabled}, s.Exists
 	}
 	t.Cleanup(func() {
 		sessionUserLookup = prev

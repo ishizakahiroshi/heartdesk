@@ -83,6 +83,19 @@ type WallSparkPoint struct {
 	TS     string  `json:"ts"`
 	Minute int     `json:"minute"` // minute of day (0..1439) for 24h charts
 	Value  float64 `json:"value"`
+	// MinutesAgo is the age of the reading. The 24h chart places the point by it, so a
+	// server whose readings stopped does not show the last one as the current value.
+	MinutesAgo int `json:"minutes_ago"`
+}
+
+func newWallSparkPoint(ts, now time.Time, value float64) WallSparkPoint {
+	tLoc := ts.In(heartdesk.JST())
+	return WallSparkPoint{
+		TS:         tLoc.Format("15:04"),
+		Minute:     tLoc.Hour()*60 + tLoc.Minute(),
+		Value:      round1(value),
+		MinutesAgo: int(now.Sub(ts).Minutes()),
+	}
 }
 
 // WallAISpan represents an AI activity interval on the 24h timeline.
@@ -138,12 +151,19 @@ type WallServerSummary struct {
 	TodayEvents       []WallEvent              `json:"today_events,omitempty"`
 	TodayAISpans      []WallAISpan             `json:"today_ai_spans,omitempty"`
 	MachineSyncs      []WallMachineSyncSummary `json:"machine_syncs,omitempty"`
+	// MetricsNote / ActivityNote say how old the CPU/memory/disk values and the live
+	// session list are ("3時間前の値"). Empty while they are as recent as the last contact.
+	MetricsNote  string `json:"metrics_note,omitempty"`
+	ActivityNote string `json:"activity_note,omitempty"`
+
+	// awakeSilent: the machine is on (awake_with) but this agent stopped reporting.
+	awakeSilent bool
 }
 
 // WallAlertBanner is shown at the top of the board when an anomaly needs attention.
 type WallAlertBanner struct {
-	Kind       string `json:"kind"` // "unknown_ssh" | "offline"
-	AgentID    string `json:"agent_id"`
+	Kind       string `json:"kind"`     // "unknown_ssh" | "offline" | "file_stale"
+	AgentID    string `json:"agent_id"` // empty for "file_stale"
 	AgentLabel string `json:"agent_label"`
 	Time       string `json:"time"`
 	Message    string `json:"message"`
@@ -170,6 +190,8 @@ type WallSummaryResponse struct {
 	// Siblings is present only when a valid sibling_metrics.json exists
 	// in the data directory (see wall_metrics.go).
 	Siblings *WallSiblingMetrics `json:"siblings,omitempty"`
+	// FileWatches is present only when [[watch_files]] is configured (see file_watch.go).
+	FileWatches []WallFileWatch `json:"file_watches,omitempty"`
 }
 
 // WallDetailResponse is returned by GET ?api=wall_detail&agent=<id>.
@@ -316,6 +338,7 @@ func (h *Handler) GetWallSummary(r *http.Request) WallSummaryResponse {
 		Alerts:        []WallAlertBanner{},
 		Servers:       make([]WallServerSummary, 0, len(items)),
 		Siblings:      loadSiblingMetrics(now),
+		FileWatches:   wallFileWatches(h.appCfg, now),
 	}
 
 	for _, item := range items {
@@ -350,13 +373,23 @@ func (h *Handler) GetWallSummary(r *http.Request) WallSummaryResponse {
 			})
 		}
 		if summary.Stale && summary.Status == "bad" {
+			msg := fmt.Sprintf("%s から %d 分以上連絡がありません", summary.Label, settings.OfflineMinutes)
+			if summary.awakeSilent {
+				msg = fmt.Sprintf("%s は起きているのに、%d 分報告が届いていません", summary.Label, summary.LastSeenSec/60)
+			}
 			resp.Alerts = append(resp.Alerts, WallAlertBanner{
 				Kind:       "offline",
 				AgentID:    summary.AgentID,
 				AgentLabel: summary.Label,
 				Time:       summary.LastSeenDisplay,
-				Message:    fmt.Sprintf("%s から %d 分以上連絡がありません", summary.Label, settings.OfflineMinutes),
+				Message:    msg,
 			})
+		}
+	}
+	for _, f := range resp.FileWatches {
+		if f.bad() {
+			resp.Counts.Bad++
+			resp.Alerts = append(resp.Alerts, WallAlertBanner{Kind: "file_stale", AgentLabel: f.Label, Message: f.Label + ": " + f.Text})
 		}
 	}
 
@@ -388,22 +421,17 @@ func (h *Handler) GetWallDetail(r *http.Request, agentID string) (WallDetailResp
 	cpu24 := make([]WallSparkPoint, 0, len(reports))
 	mem24 := make([]WallSparkPoint, 0, len(reports))
 	for _, rep := range reports {
-		tLoc := rep.ts.In(heartdesk.JST())
-		minOfDay := tLoc.Hour()*60 + tLoc.Minute()
-		cpu24 = append(cpu24, WallSparkPoint{
-			TS:     tLoc.Format("15:04"),
-			Minute: minOfDay,
-			Value:  round1(rep.sys.CPU.UsagePercent),
-		})
-		mem24 = append(mem24, WallSparkPoint{
-			TS:     tLoc.Format("15:04"),
-			Minute: minOfDay,
-			Value:  round1(rep.sys.Memory.UsagePercent),
-		})
+		// 欄の無い報告は点を置かない（0% に落ちた線にしない）。
+		if v := rep.sys.CPU.UsagePercent; v != nil {
+			cpu24 = append(cpu24, newWallSparkPoint(rep.ts, now, *v))
+		}
+		if v := rep.sys.Memory.UsagePercent; v != nil {
+			mem24 = append(mem24, newWallSparkPoint(rep.ts, now, *v))
+		}
 	}
 
 	// Recent events up to RetentionDays (newest first), excluding machine sync noise.
-	rec := loadLatestAgentRecord(agentID)
+	rec, _ := loadMergedAgentRecord(agentID)
 	cutoff := now.AddDate(0, 0, -settings.RetentionDays)
 	events, _ := loadMergedWallEventsSplit(agentID, rec, settings.KnownDevices, cutoff, 120)
 	// Sort newest first for S-02 detail panel.
@@ -414,7 +442,7 @@ func (h *Handler) GetWallDetail(r *http.Request, agentID string) (WallDetailResp
 		Server:        summary,
 		CPU24h:        cpu24,
 		Mem24h:        mem24,
-		Temp24h:       buildTemp24h(reports),
+		Temp24h:       buildTemp24h(reports, now),
 		Sessions:      summary.ActiveSSHSessions,
 		AIProcesses:   summary.ActiveAIProcesses,
 		Events:        events,
@@ -448,6 +476,7 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 
 	var lastSeenSec int64 = -1
 	lastSeenDisplay := "未受信"
+	awakeSilent := false
 	if item.ReceivedAt != "" {
 		if t, err := time.Parse(time.RFC3339, item.ReceivedAt); err == nil {
 			diff := int64(now.Sub(t).Seconds())
@@ -456,22 +485,27 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 			}
 			lastSeenSec = diff
 			lastSeenDisplay = formatElapsedAgo(diff)
+			awakeSilent = awakeButSilent(cfg, item.AgentID, item.AgentType, t, now)
 		}
 	}
 
-	stale := lastSeenSec < 0 || lastSeenSec >= int64(settings.OfflineMinutes*60)
+	stale := lastSeenSec < 0 || lastSeenSec >= int64(settings.OfflineMinutes*60) || awakeSilent
 
-	rec := loadLatestAgentRecord(item.AgentID)
+	// Reports are partial: each one carries only the collectors that were due. Use the
+	// newest value of every collector instead of the newest report.
+	rec, _ := loadMergedAgentRecord(item.AgentID)
 	var cpuPct, memPct, diskPct *float64
 	diskSummary := ""
 	var metrics *WallServerMetrics
 	if rec != nil {
 		if sys, ok := decodeSystemCollectorResult(rec.Collectors["system"]); ok {
 			metrics = buildWallServerMetrics(sys)
-			c := round1(sys.CPU.UsagePercent)
-			m := round1(sys.Memory.UsagePercent)
-			cpuPct = &c
-			memPct = &m
+			if v := sys.CPU.UsagePercent; v != nil {
+				cpuPct = f64p(round1(*v))
+			}
+			if v := sys.Memory.UsagePercent; v != nil {
+				memPct = f64p(round1(*v))
+			}
 			for _, d := range sys.Disk {
 				if d.MountPoint == "/" {
 					dv := round1(d.UsagePercent)
@@ -613,12 +647,15 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 	reason := "正常"
 	switch {
 	// 1 度も届いていない機械（鍵や許可の間違い）と、見覚えのない入室のあとに黙った機械は、停止中にしない。
-	case stale && cfg.IsIntermittentAgent(item.AgentID) && lastSeenSec >= 0 && unknownCount == 0:
+	// 同じ機械の別の報告が届いている（awake_with）なら、電源は入っているので、停止中にしない。
+	case stale && cfg.IsIntermittentAgent(item.AgentID) && lastSeenSec >= 0 && unknownCount == 0 && !awakeSilent:
 		reason = "停止中"
 	case stale:
 		status = "bad"
 		if lastSeenSec < 0 {
 			reason = "未受信"
+		} else if awakeSilent {
+			reason = fmt.Sprintf("起きているのに連絡なし %d分", lastSeenSec/60)
 		} else {
 			reason = fmt.Sprintf("連絡なし %d分", lastSeenSec/60)
 		}
@@ -688,6 +725,9 @@ func buildWallServerSummary(cfg *config.AppConfig, item AgentOverviewItem, setti
 		TodayEvents:       todayEvents,
 		TodayAISpans:      aiSpans,
 		MachineSyncs:      machineSyncs,
+		MetricsNote:       overviewMetricsNote(item.AgentID, now),
+		ActivityNote:      staleValueNote(item.AgentID, now, "activity"),
+		awakeSilent:       awakeSilent,
 	}
 }
 
@@ -703,8 +743,12 @@ func loadWallSparklines(agentID string, from, to time.Time, maxPoints int) ([]fl
 	cpu := make([]float64, 0, len(reports))
 	mem := make([]float64, 0, len(reports))
 	for _, r := range reports {
-		cpu = append(cpu, round1(r.sys.CPU.UsagePercent))
-		mem = append(mem, round1(r.sys.Memory.UsagePercent))
+		if v := r.sys.CPU.UsagePercent; v != nil {
+			cpu = append(cpu, round1(*v))
+		}
+		if v := r.sys.Memory.UsagePercent; v != nil {
+			mem = append(mem, round1(*v))
+		}
 	}
 	return cpu, mem
 }
@@ -958,6 +1002,9 @@ func loadMergedWallEventsSplit(agentID string, latestRec *agentReportRecord, kno
 	return all, machineSyncs
 }
 
+// wallEventTailBytes is how much of an event stream readWallEventsJSONL reads, from the end.
+const wallEventTailBytes = 512 * 1024
+
 func readWallEventsJSONL(path, stream string, knownDevices []WallKnownDevice) []WallEvent {
 	f, err := os.Open(path)
 	if err != nil {
@@ -965,8 +1012,8 @@ func readWallEventsJSONL(path, stream string, knownDevices []WallKnownDevice) []
 	}
 	defer f.Close()
 	// Read tail up to 512KB so huge logs never stall the UI.
-	if st, err := f.Stat(); err == nil && st.Size() > 512*1024 {
-		_, _ = f.Seek(st.Size()-512*1024, 0)
+	if st, err := f.Stat(); err == nil && st.Size() > wallEventTailBytes {
+		_, _ = f.Seek(st.Size()-wallEventTailBytes, 0)
 	}
 	var out []WallEvent
 	sc := bufio.NewScanner(f)

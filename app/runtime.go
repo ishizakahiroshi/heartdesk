@@ -33,6 +33,11 @@ import (
 
 type Config = config.AppConfig
 type SchedulerConfig = config.SchedulerConfig
+
+// ErrNothingToDo is what a Job returns (wrapped with %w) when this installation has nothing for it to
+// work on. It is shown as an error on the card of scheduled jobs, but not counted as a failure.
+var ErrNothingToDo = scheduler.ErrNothingToDo
+
 type RoutingConfig = routing.Config
 type Session = auth.Session
 type Job = scheduler.JobDef
@@ -41,6 +46,10 @@ type SigningKeyEntry = config.SigningKeyEntry
 type CardsConfig = config.CardsConfig
 type SystemInfoData = config.SystemInfoData
 type Notifier = alerts.Notifier
+
+// DestinationReporter is optional for a Notifier: it says whether the notifier has a
+// destination for a rule. GET /healthz/duty and the "no destination" notice use it.
+type DestinationReporter = alerts.DestinationReporter
 type DeliveryResult = alerts.DeliveryResult
 type LicenseConfig = license.Config
 type AuthIdentityConfig = auth.IdentityConfig
@@ -256,6 +265,10 @@ func New(options Options) (*Runtime, error) {
 		if cfg.SystemInfo.AppName == "" {
 			cfg.SystemInfo.AppName = opts.Brand
 		}
+		logAgentSettingProblems(cfg)
+		if err := cfg.CheckWatchFiles(); err != nil {
+			return nil, err
+		}
 	}
 	if err := validateAssets(opts.TemplateFS, opts.StaticFS); err != nil {
 		return nil, err
@@ -280,7 +293,8 @@ func New(options Options) (*Runtime, error) {
 			return nil, e
 		}
 	}
-	if err := scheduler.ValidateJobPlan(opts.ExtractJobID, opts.Jobs); err != nil {
+	peerCheck := (cfg != nil && cfg.Peer.Configured()) || (opts.SchedulerConfig != nil && opts.SchedulerConfig.PeerCheck)
+	if err := scheduler.ValidateJobPlan(opts.ExtractJobID, opts.Jobs, peerCheck); err != nil {
 		return nil, err
 	}
 	// From here on process-scoped stores may initialize. Never allow a different
@@ -350,7 +364,11 @@ func New(options Options) (*Runtime, error) {
 		if err != nil {
 			return nil, err
 		}
-		return cloneConfig(value)
+		loaded, err := cloneConfig(value)
+		if err == nil {
+			logAgentSettingProblems(loaded)
+		}
+		return loaded, err
 	})
 	// Only an explicit existence check from the embedding application widens the set
 	// of tenants the unauthenticated agent endpoints accept.
@@ -360,6 +378,14 @@ func New(options Options) (*Runtime, error) {
 			return nil, err
 		}
 	}
+	stateFile := ""
+	switch {
+	case opts.SchedulerConfig != nil:
+		stateFile = opts.SchedulerConfig.StateFile
+	case cfg != nil:
+		stateFile = cfg.Scheduler.StateFile
+	}
+	scheduler.UseStateFile(stateFile)
 	for i := range opts.Jobs {
 		scheduler.RegisterJob(&opts.Jobs[i])
 	}
@@ -371,7 +397,12 @@ func New(options Options) (*Runtime, error) {
 	}
 	alerts.RegisterEventSource(monitor.InventoryAlertEvents, "inventory_changed", "inventory_stale", "inventory_collection_failed")
 	alerts.RegisterEventSource(monitor.UpdatesAlertEvents, monitor.UpdatesAlertRuleIDs...)
+	alerts.RegisterDigestSource(monitor.ReadRevokedAgentsForAlerts) // ほかの出どころより先に
+	alerts.RegisterDigestSource(monitor.StateAlertDigests, monitor.StateAlertRuleIDs...)
+	alerts.RegisterDigestSource(monitor.EgressAlertDigests, monitor.EgressAlertRuleIDs...)
+	alerts.RegisterDigestSource(monitor.LanAlertDigests, monitor.LanAlertRuleIDs...)
 	alerts.RegisterAgentLivenessSource(monitor.AgentLivenessForAlerts)
+	alerts.RegisterDigestSource(monitor.ResourceAlertDigests, alerts.RuleAgentResourceHigh)
 	if opts.SchedulerOnly {
 		ctx, cancel := context.WithCancel(context.Background())
 		return &Runtime{opts: opts, config: cfg, ctx: ctx, cancel: cancel, handler: http.NotFoundHandler()}, nil
@@ -520,6 +551,11 @@ func (r *Runtime) RunScheduler(ctx context.Context) error {
 			return err
 		}
 	}
+	if r.config != nil && !r.config.AuditAggregated.Enabled && !cfg.NoAuditAggregated {
+		own := *cfg // 組み込むアプリが作った設定
+		own.NoAuditAggregated = true
+		cfg = &own
+	}
 	s := scheduler.NewScheduler(cfg, log.Default())
 	if err := ctx.Err(); err != nil {
 		return err
@@ -591,7 +627,25 @@ func (r *Runtime) beginRun(scheduler bool) error {
 	return nil
 }
 
-func ReloadConfigCache() { config.ReloadConfigCache() }
+// ReloadConfigCache makes the next request read the configuration files again. Mistakes in the
+// agent settings that are still there are logged again.
+func ReloadConfigCache() {
+	loggedAgentSettingProblems.Clear()
+	config.ReloadConfigCache()
+}
+
+var loggedAgentSettingProblems sync.Map
+
+// logAgentSettingProblems writes each mistake in the [agent."<id>"] settings to the log
+// once per start or reload. The scheduler reads the configuration again for every evaluation, and
+// the agents of other tenants are seen only when their configuration is loaded.
+func logAgentSettingProblems(cfg *Config) {
+	for _, problem := range cfg.AgentSettingProblems() {
+		if _, logged := loggedAgentSettingProblems.LoadOrStore(problem, true); !logged {
+			log.Printf("WARN: config: %s", problem)
+		}
+	}
+}
 
 func cloneConfig(value *Config) (*Config, error) {
 	if value == nil {

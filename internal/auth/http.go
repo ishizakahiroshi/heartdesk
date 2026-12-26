@@ -133,6 +133,7 @@ type HTTPHandler struct {
 
 // NewHTTPHandler は認証ハンドラを生成する。
 func NewHTTPHandler(tmpl *template.Template, routes routing.Config, appCards config.CardsConfig, systemInfo config.SystemInfoData) *HTTPHandler {
+	DefaultSessionManager().setAppCards(appCards)
 	return &HTTPHandler{tmpl: tmpl, routes: routes, appCards: appCards, systemInfo: systemInfo}
 }
 
@@ -208,20 +209,19 @@ func (h *HTTPHandler) loginPostCredential(w http.ResponseWriter, r *http.Request
 	}
 	password := r.FormValue("password")
 	next := h.routes.SanitizeNext(r.FormValue("next"))
-	now := time.Now()
 	lockout := DefaultLockoutManager()
 	ip := ClientIP(r)
-	if lockout.IsLocked(username, ip, now) {
+	user, _, err := checkCredential(username, ip, func(time.Time) (User, error) {
+		return DefaultStore().Authenticate(username, password)
+	})
+	if errors.Is(err, errCredentialCheckLocked) {
 		log.Printf("auth: login blocked (lockout) user=%s ip=%s", username, ip)
 		AppendLoginLog(LoginLogEntry{Result: "fail", User: username, IP: ip, UA: r.UserAgent(), Reason: "lockout"})
 		audit.LogRequest(r, "LOGIN_FAILED", username, "", "fail", "lockout", nil)
 		h.renderLogin(w, r, genericLoginError, "")
 		return
 	}
-
-	user, err := DefaultStore().Authenticate(username, password)
 	if err != nil {
-		lockout.RegisterFailure(username, ip, now)
 		log.Printf("auth: login failed user=%s user_len=%d pw=%s ip=%s",
 			username, len([]rune(username)), pwStats(password), ip)
 		AppendLoginLog(LoginLogEntry{Result: "fail", User: username, IP: ip, UA: r.UserAgent(), PwStats: pwStats(password), Reason: "bad_credential"})
@@ -293,7 +293,6 @@ func (h *HTTPHandler) loginPostTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := strings.TrimSpace(r.FormValue("totp_code"))
-	now := time.Now()
 	lockout := DefaultLockoutManager()
 	ip := ClientIP(r)
 	// セッション固定 / チャレンジ盗用対策: チャレンジ発行時の IP と一致しない端末からの
@@ -310,15 +309,20 @@ func (h *HTTPHandler) loginPostTOTP(w http.ResponseWriter, r *http.Request) {
 	if ua := strings.TrimSpace(r.UserAgent()); challenge.UserAgent != "" && ua != "" && challenge.UserAgent != ua {
 		log.Printf("auth: totp challenge UA mismatch user=%s (警告のみ)", challenge.User.Username)
 	}
-	if lockout.IsLocked(challenge.User.Username, ip, now) {
+	_, locked, err := checkCredential(challenge.User.Username, ip, func(now time.Time) (User, error) {
+		if !DefaultTOTPManager().Verify(challenge.User.Username, code, now) {
+			return User{}, ErrTOTPCodeInvalid
+		}
+		return User{}, nil
+	})
+	if errors.Is(err, errCredentialCheckLocked) {
 		DefaultLoginChallengeManager().Delete(challenge.ID)
 		clearChallengeCookie(w, r)
 		audit.LogRequest(r, "LOGIN_FAILED", challenge.User.Username, challenge.User.Role, "fail", "lockout", nil)
 		h.renderLogin(w, r, genericLoginError, "")
 		return
 	}
-	if !DefaultTOTPManager().Verify(challenge.User.Username, code, now) {
-		locked, _ := lockout.RegisterFailure(challenge.User.Username, ip, now)
+	if err != nil {
 		log.Printf("auth: totp failed user=%s ip=%s code_len=%d locked=%v",
 			challenge.User.Username, ip, len([]rune(code)), locked)
 		AppendLoginLog(LoginLogEntry{Result: "fail", User: challenge.User.Username, IP: ip, UA: r.UserAgent(), Reason: "totp_fail"})
@@ -338,8 +342,9 @@ func (h *HTTPHandler) loginPostTOTP(w http.ResponseWriter, r *http.Request) {
 	// その間に管理者が disabled 化・access_screens 縮小・role 変更を行っても反映されない。
 	// 資格情報経路（Authenticate）には存在する Disabled 拒否が TOTP 消費経路には無いのを揃える。
 	freshUser, ok := DefaultStore().GetUser(challenge.User.Username)
-	if !ok || freshUser.Disabled {
-		log.Printf("auth: login blocked (user disabled/removed) user=%s ip=%s (totp)", challenge.User.Username, ip)
+	// パスワードを照合したあとにハッシュが差し替えられていたら、古いパスワードで通った人なので断る。
+	if !ok || freshUser.Disabled || freshUser.PasswordHash != challenge.User.PasswordHash {
+		log.Printf("auth: login blocked (user disabled/removed or password replaced) user=%s ip=%s (totp)", challenge.User.Username, ip)
 		AppendLoginLog(LoginLogEntry{Result: "fail", User: challenge.User.Username, IP: ip, UA: r.UserAgent(), Reason: "disabled"})
 		audit.LogRequest(r, "LOGIN_FAILED", challenge.User.Username, challenge.User.Role, "fail", "disabled", nil)
 		DefaultLoginChallengeManager().Delete(challenge.ID)
@@ -392,7 +397,7 @@ func (h *HTTPHandler) completeLogin(w http.ResponseWriter, r *http.Request, user
 	}
 
 	sessionMgr := DefaultSessionManager()
-	s, err := sessionMgr.Create(user, ClientIP(r), r.UserAgent(), h.appCards, tenantID)
+	s, err := sessionMgr.create(user, user, ClientIP(r), r.UserAgent(), h.appCards, tenantID)
 	if err != nil {
 		return err
 	}
@@ -507,11 +512,16 @@ func (h *HTTPHandler) SettingsPassword(w http.ResponseWriter, r *http.Request) {
 			h.renderPasswordPage(w, r, sess, "", "新しいパスワードは8文字以上で入力してください。")
 			return
 		}
+		if PasswordTooLong(next) {
+			h.renderPasswordPage(w, r, sess, "", PasswordTooLongMessage+"。")
+			return
+		}
 		if next != confirm {
 			h.renderPasswordPage(w, r, sess, "", "確認用パスワードが一致しません。")
 			return
 		}
-		if err := VerifyCurrentPassword(sess.Username, current, ClientIP(r)); err != nil {
+		verifiedHash, err := VerifyCurrentPassword(sess.Username, current, ClientIP(r))
+		if err != nil {
 			if errors.Is(err, ErrCurrentPasswordLocked) {
 				h.renderPasswordPage(w, r, sess, "", CurrentPasswordLockedMessage)
 				return
@@ -519,13 +529,14 @@ func (h *HTTPHandler) SettingsPassword(w http.ResponseWriter, r *http.Request) {
 			h.renderPasswordPage(w, r, sess, "", "現在のパスワードが正しくありません。")
 			return
 		}
-		if err := DefaultStore().UpdatePassword(sess.Username, next); err != nil {
+		// 他端末・他ブラウザの既存セッションは強制無効化し、自端末（現セッション）だけを残す。
+		if err := DefaultSessionManager().ChangePassword(sess.Username, verifiedHash, next, sess.ID); errors.Is(err, errPasswordReplaced) {
+			h.renderPasswordPage(w, r, sess, "", err.Error()+"。")
+			return
+		} else if err != nil {
 			h.renderPasswordPage(w, r, sess, "", "パスワード更新に失敗しました。")
 			return
 		}
-		// パスワード変更後、他端末・他ブラウザの既存セッションを強制無効化する。
-		// 自端末（現セッション）は exceptID で残し、操作中ユーザーをログアウトさせない。
-		DefaultSessionManager().DeleteByUsername(sess.Username, sess.ID)
 		audit.LogRequest(r, "SETTINGS_CHANGE", sess.Username, sess.Role, "success", "password_changed", nil)
 		h.renderPasswordPage(w, r, sess, "パスワードを更新しました。", "")
 	default:
@@ -542,21 +553,23 @@ const CurrentPasswordLockedMessage = "失敗の回数が上限に達しました
 // VerifyCurrentPassword はパスワード変更の前に「現在のパスワード」を照合する。
 // ログインと同じ lockout を使い、ロック中は照合せずに ErrCurrentPasswordLocked を返す。
 // 照合の失敗は lockout に数え、成功したら数をリセットする（ログインの成功と同じ扱い）。
-func VerifyCurrentPassword(username, current, ip string) error {
-	now := time.Now()
-	lockout := DefaultLockoutManager()
-	if lockout.IsLocked(username, ip, now) {
+// 成功したら、照合したハッシュを返す。書き換えるときに ChangePassword へ渡す。
+func VerifyCurrentPassword(username, current, ip string) (verifiedHash string, err error) {
+	u, locked, err := checkCredential(username, ip, func(time.Time) (User, error) {
+		return DefaultStore().Authenticate(username, current)
+	})
+	if errors.Is(err, errCredentialCheckLocked) {
 		log.Printf("auth: current password check blocked (lockout) user=%s ip=%s", username, ip)
-		return ErrCurrentPasswordLocked
+		return "", ErrCurrentPasswordLocked
 	}
-	if _, err := DefaultStore().Authenticate(username, current); err != nil {
-		if locked, _ := lockout.RegisterFailure(username, ip, now); locked {
+	if err != nil {
+		if locked {
 			log.Printf("auth: current password check locked user=%s ip=%s", username, ip)
 		}
-		return err
+		return "", err
 	}
-	lockout.RegisterSuccess(username, ip)
-	return nil
+	DefaultLockoutManager().RegisterSuccess(username, ip)
+	return u.PasswordHash, nil
 }
 
 // 2FA を切る操作の結果。
@@ -575,13 +588,39 @@ const TOTPDisableCodeInvalidMessage = "認証コードが正しくありませ�
 // TOTPNotEnabledMessage は、2FA が有効でないときの文言。
 const TOTPNotEnabledMessage = "2FAは有効ではありません。"
 
-// totpDisableBeforeVerifyHook はテスト用。照合の直前に呼ぶ（本番では nil）。
-var totpDisableBeforeVerifyHook func()
+// errCredentialCheckLocked は、失敗の回数の上限に達していて照合しなかったことを表す。
+var errCredentialCheckLocked = errors.New("auth: credential check is locked")
 
-// totpDisableLocks は、2FA を切る操作の「ロック中か」「照合」「失敗を数える」を、利用者ごとに
-// 1 つずつ順に行うための鍵。同じ利用者への要求が重なっても、前の要求の失敗が数えられてから
-// 次の要求がロック中かを見る。鍵は使っている間だけ表に置き、使い終わったら消す（表は増え続けない）。
-var totpDisableLocks = newUserLocks()
+// credentialBeforeVerifyHook はテスト用。照合の直前に呼ぶ（本番では nil）。
+var credentialBeforeVerifyHook func()
+
+// credentialLocks は「ロック中か」「照合」「失敗を数える」を、利用者ごとに 1 つずつ順に行うための鍵。
+// 同じ利用者への要求が重なっても、前の要求の失敗が数えられてから次の要求がロック中かを見る。
+// 鍵は使っている間だけ表に置き、使い終わったら消す（表は増え続けない）。
+var credentialLocks = newUserLocks()
+
+// checkCredential は verify（パスワードか 6 桁のコードの照合）を、lockout の上限の回数までに限って行う。
+// ロック中は照合せずに errCredentialCheckLocked を返す。照合の失敗は lockout に数え、その失敗で
+// ロックが掛かったら locked=true を返す。成功の記録（RegisterSuccess）は、ログインでは後の確認が
+// 済んでから行うので、呼び出し側に任せる。
+// 利用者の一覧に無い名前も同じ道を通す（応答の差で、その名前があるかを分からせないため）。
+func checkCredential(username, ip string, verify func(now time.Time) (User, error)) (user User, locked bool, err error) {
+	unlock := credentialLocks.lock(username)
+	defer unlock()
+	now := time.Now()
+	lockout := DefaultLockoutManager()
+	if lockout.IsLocked(username, ip, now) {
+		return User{}, true, errCredentialCheckLocked
+	}
+	if credentialBeforeVerifyHook != nil {
+		credentialBeforeVerifyHook()
+	}
+	user, err = verify(now)
+	if err != nil {
+		locked, _ = lockout.RegisterFailure(username, ip, now)
+	}
+	return user, locked, err
+}
 
 type userLocks struct {
 	mu    sync.Mutex
@@ -629,24 +668,23 @@ func DisableTOTPWithCode(username, code, ip string) error {
 	if !mgr.IsEnabled(username) {
 		return ErrTOTPNotEnabled
 	}
-	unlock := totpDisableLocks.lock(username)
-	defer unlock()
-	now := time.Now()
-	lockout := DefaultLockoutManager()
-	if lockout.IsLocked(username, ip, now) {
+	_, locked, err := checkCredential(username, ip, func(now time.Time) (User, error) {
+		if !mgr.DisableAfterVerify(username, strings.TrimSpace(code), now) {
+			return User{}, ErrTOTPCodeInvalid
+		}
+		return User{}, nil
+	})
+	if errors.Is(err, errCredentialCheckLocked) {
 		log.Printf("auth: totp disable blocked (lockout) user=%s ip=%s", username, ip)
 		return ErrTOTPDisableLocked
 	}
-	if totpDisableBeforeVerifyHook != nil {
-		totpDisableBeforeVerifyHook()
-	}
-	if !mgr.DisableAfterVerify(username, strings.TrimSpace(code), now) {
-		if locked, _ := lockout.RegisterFailure(username, ip, now); locked {
+	if err != nil {
+		if locked {
 			log.Printf("auth: totp disable locked user=%s ip=%s", username, ip)
 		}
-		return ErrTOTPCodeInvalid
+		return err
 	}
-	lockout.RegisterSuccess(username, ip)
+	DefaultLockoutManager().RegisterSuccess(username, ip)
 	return nil
 }
 

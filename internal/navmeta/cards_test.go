@@ -122,3 +122,26 @@ func TestRegistryCardsAreFullyDefined(t *testing.T) {
 		}
 	}
 }
+
+// The files that are shipped, read the way heartdesk-doctor reads them.
+func TestShippedCardsRegisterTheirRenderers(t *testing.T) {
+	if err := ValidateTemplateAndJSModules("../../web/templates", "../../web/static/js/cards"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRegistersRenderer(t *testing.T) {
+	for module, want := range map[string]bool{
+		"CardRegistry.register('One', {":        true,
+		`CardRegistry.register("One", {`:        true,
+		"CardRegistry.registerWatch('One', {":   true,
+		`CardRegistry.registerWatch("One", {`:   true,
+		"CardRegistry.registerWatch('OneMore',": false,
+		"CardRegistry.registerOther('One', {":   false,
+		"":                                      false,
+	} {
+		if got := registersRenderer(module, "One"); got != want {
+			t.Errorf("registersRenderer(%q) = %v, want %v", module, got, want)
+		}
+	}
+}

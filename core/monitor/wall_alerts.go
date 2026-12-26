@@ -13,17 +13,46 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ishizakahiroshi/heartdesk/internal"
+	"github.com/ishizakahiroshi/heartdesk/internal/alerts"
 	"github.com/ishizakahiroshi/heartdesk/internal/config"
 )
 
 type wallAlertState struct {
-	SentEventKeys    map[string]string              `json:"sent_event_keys"`
-	OfflineAgents    map[string]string              `json:"offline_agents"`
+	SentEventKeys map[string]string `json:"sent_event_keys"`
+	OfflineAgents map[string]string `json:"offline_agents"`
+	// Queue は、送ると決めてまだ届いていない知らせ（古い順）。送るのは flushWallNotices。
+	Queue []wallNotice `json:"queue,omitempty"`
+	// Skipped は、Queue が上限を超えたために省いた数（次に送るときに件数だけを知らせる）。
+	Skipped int `json:"skipped,omitempty"`
+	// Held は、もう 1 台の中央が知らせている間に送らず控えた知らせ（notify_when = "peer_down"）。
+	Held []wallNotice `json:"held,omitempty"`
+	// ResourceBreaches は、CPU などがしきい値を超えている間の状態（サーバー|指標 → 状態）。
 	ResourceBreaches map[string]resourceBreachState `json:"resource_breaches,omitempty"`
 }
+
+// wallNotice は ntfy の知らせ 1 件。
+type wallNotice struct {
+	ID       string    `json:"id"`
+	At       time.Time `json:"at"`
+	Title    string    `json:"title"`
+	Message  string    `json:"message"`
+	Priority string    `json:"priority,omitempty"`
+	Tags     string    `json:"tags,omitempty"`
+}
+
+const (
+	// wallQueueMax・wallHeldMax は、送る前の知らせと控えの数の上限。
+	wallQueueMax = 200
+	wallHeldMax  = 500
+	// wallQueueKeep は、届かない知らせを送り直す長さ。
+	wallQueueKeep = 24 * time.Hour
+	// wallFlushBatch は、送れた分を状態に書くまでに続けて送る数。
+	wallFlushBatch = 20
+)
 
 var (
 	wallAlertMu          sync.Mutex
@@ -44,9 +73,14 @@ func loadWallAlertStateUnlocked() wallAlertState {
 	}
 	raw, err := os.ReadFile(wallAlertStatePath())
 	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("WARN: wall_alerts: read state failed: %v", err)
+		}
 		return st
 	}
-	_ = json.Unmarshal(raw, &st)
+	if err := json.Unmarshal(raw, &st); err != nil {
+		log.Printf("WARN: wall_alerts: state file is unreadable, starting from an empty one: %v", err)
+	}
 	if st.SentEventKeys == nil {
 		st.SentEventKeys = map[string]string{}
 	}
@@ -59,7 +93,7 @@ func loadWallAlertStateUnlocked() wallAlertState {
 	return st
 }
 
-func saveWallAlertStateUnlocked(st wallAlertState) {
+func saveWallAlertStateUnlocked(st wallAlertState) error {
 	// Prune event dedupe keys older than 72 hours.
 	cutoff := wallAlertNowFn().Add(-72 * time.Hour)
 	for k, ts := range st.SentEventKeys {
@@ -71,12 +105,9 @@ func saveWallAlertStateUnlocked(st wallAlertState) {
 	_ = os.MkdirAll(filepath.Dir(p), 0750)
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
-		return
+		return err
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err == nil {
-		_ = os.Rename(tmp, p)
-	}
+	return replaceFile(p, data) // スケジューラが別のプロセスから読む
 }
 
 // SendWallNtfy sends a notification via ntfy HTTP API when configured.
@@ -134,14 +165,183 @@ func sanitizeHeaderValue(s string) string {
 	return strings.TrimSpace(s)
 }
 
+// wallHasDestination は、監視ボードの知らせの送り先が設定されているかを返す。
+func wallHasDestination(settings WallSettings) bool {
+	u, err := url.Parse(strings.TrimSpace(settings.NtfyURL))
+	return settings.NtfyEnabled && err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" &&
+		strings.Trim(strings.TrimSpace(settings.NtfyTopic), "/") != ""
+}
+
+// add は知らせを 1 件、送る列へ入れる（wallAlertMu を持って呼ぶ）。もう 1 台の中央が知らせている間は
+// 知らせない役なら、控えのほうへ入れる。どちらでも、呼び出し側は「送信済み」の印を同じだけ進める
+// （届くまでの送り直しは、列のほうが受け持つ）。役と控える長さの正本は internal/alerts/peer.go。
+func (st *wallAlertState) add(cfg *config.AppConfig, title, message, priority, tags string) {
+	now := wallAlertNowFn()
+	n := wallNotice{ID: newWallNoticeID(now), At: now, Title: title, Message: message, Priority: priority, Tags: tags}
+	if !alerts.HoldWallForPeer(cfg, now) {
+		st.enqueue(n)
+		return
+	}
+	st.Held = append(st.Held, n)
+	if over := len(st.Held) - wallHeldMax; over > 0 {
+		st.Held = append([]wallNotice(nil), st.Held[over:]...)
+	}
+	log.Printf("wall_alerts: held (the other monitor is on duty): %s", title)
+}
+
+func (st *wallAlertState) enqueue(n wallNotice) {
+	st.Queue = append(st.Queue, n)
+	if over := len(st.Queue) - wallQueueMax; over > 0 {
+		st.Queue = append([]wallNotice(nil), st.Queue[over:]...)
+		st.Skipped += over
+	}
+}
+
+var wallNoticeSeq atomic.Uint64
+
+func newWallNoticeID(now time.Time) string {
+	return fmt.Sprintf("%x-%x", now.UnixNano(), wallNoticeSeq.Add(1))
+}
+
+// releaseHeld は、相手が知らせなくなったあとの最初の報告で、控えた知らせを送る列へ移す。
+// 相手がもう送ったはずの古い物は捨てる。状態を変えたら true（wallAlertMu を持って呼ぶ）。
+func (st *wallAlertState) releaseHeld(cfg *config.AppConfig) bool {
+	if len(st.Held) == 0 {
+		return false
+	}
+	now := wallAlertNowFn()
+	holding, start := alerts.HoldWallForPeer(cfg, now), alerts.HeldSince(cfg, now)
+	var left []wallNotice
+	changed := false
+	for _, n := range st.Held {
+		switch {
+		case n.At.Before(start):
+			changed = true
+		case holding:
+			left = append(left, n)
+		default:
+			changed = true
+			n.Message = fmt.Sprintf("%s（もう 1 台の中央が知らせていないため、こちらから送ります。%s の分）", n.Message, n.At.In(heartdesk.JST()).Format("15:04"))
+			st.enqueue(n)
+		}
+	}
+	st.Held = left
+	return changed
+}
+
+// ---- 送る係 ----
+//
+// 送り先が遅い・応答しないときに、報告の受け口を待たせない。決めるところ（wallAlertMu の中）は
+// ファイルの読み書きだけにし、送るのはロックの外で、プロセスに 1 つだけ動かす。
+
+var wallFlush struct {
+	mu    sync.Mutex
+	again atomic.Bool
+	// unsaved は、送れたのに状態へ書けなかった知らせ（同じ知らせを何度も送らない）。mu で守る。
+	unsaved map[string]bool
+}
+
+// kickWallFlush は、送る係を裏で動かす。もう動いていれば、終わる前にもう一度列を見させる。
+func kickWallFlush() {
+	wallFlush.again.Store(true)
+	go func() {
+		for wallFlush.again.Load() {
+			if !wallFlush.mu.TryLock() {
+				return // 動いている係が、again を見てもう一周する
+			}
+			wallFlush.again.Store(false)
+			flushWallNotices()
+			wallFlush.mu.Unlock()
+		}
+	}()
+}
+
+// flushWallNotices は列の知らせを古い順に送る（wallFlush.mu を持って呼ぶ）。1 件でも失敗したら、
+// その回は打ち切る（残りは次の報告のときに送る）。
+func flushWallNotices() {
+	settings := LoadWallSettings()
+	if !settings.NtfyEnabled {
+		return
+	}
+	for {
+		wallAlertMu.Lock()
+		st := loadWallAlertStateUnlocked()
+		wallAlertMu.Unlock()
+		batch := append([]wallNotice(nil), st.Queue[:min(len(st.Queue), wallFlushBatch)]...)
+		if len(batch) == 0 {
+			return
+		}
+		var sendErr error
+		skipped := st.Skipped
+		if skipped > 0 {
+			sendErr = SendWallNtfy(settings, "監視ボードの知らせを省きました", fmt.Sprintf("知らせが多すぎたため、古いほうから %d 件を送っていません。監視ボードで確かめてください", skipped), "high", "warning")
+			if sendErr != nil {
+				skipped = 0
+			}
+		}
+		sent := map[string]bool{}
+		for id := range wallFlush.unsaved {
+			sent[id] = true
+		}
+		for _, n := range batch {
+			if sendErr != nil {
+				break
+			}
+			if sent[n.ID] {
+				continue
+			}
+			if sendErr = SendWallNtfy(settings, n.Title, n.Message, n.Priority, n.Tags); sendErr == nil {
+				sent[n.ID] = true
+			}
+		}
+		if sendErr != nil {
+			log.Printf("WARN: wall_alerts: notify failed, the rest waits for the next report: %v", sendErr)
+		}
+
+		wallAlertMu.Lock()
+		st = loadWallAlertStateUnlocked()
+		now := wallAlertNowFn()
+		left := st.Queue[:0]
+		for _, n := range st.Queue {
+			if !sent[n.ID] && now.Sub(n.At) <= wallQueueKeep {
+				left = append(left, n)
+			}
+		}
+		st.Queue = left
+		st.Skipped = max(st.Skipped-skipped, 0)
+		saveErr := saveWallAlertStateUnlocked(st)
+		wallAlertMu.Unlock()
+		wallFlush.unsaved = nil
+		if saveErr != nil {
+			log.Printf("WARN: wall_alerts: save state failed: %v", saveErr)
+			wallFlush.unsaved = sent
+		}
+		if sendErr != nil || saveErr != nil {
+			return
+		}
+	}
+}
+
 // EvaluateWallAlertsOnReport inspects an incoming agent report for recovery,
-// unrecognized SSH logins, all-SSH logins, and sudo events.
+// unrecognized SSH logins, all-SSH logins, and sudo events, and sends the notices
+// before it returns. The report handler does not call it: it decides with
+// queueWallAlertsOnReport and lets kickWallFlush send in the background.
 func EvaluateWallAlertsOnReport(cfg *config.AppConfig, record agentReportRecord) {
+	if queueWallAlertsOnReport(cfg, record) {
+		wallFlush.mu.Lock()
+		defer wallFlush.mu.Unlock()
+		flushWallNotices()
+	}
+}
+
+// queueWallAlertsOnReport decides which notices the report causes and queues them.
+// It reports whether anything is waiting to be sent.
+func queueWallAlertsOnReport(cfg *config.AppConfig, record agentReportRecord) bool {
 	settings := LoadWallSettings()
 	// 資源しきい値は ntfy の有無によらず判定する（無効時はログに残る）。
 	evaluateResourceThresholdsOnReport(cfg, settings, record)
 	if !settings.NtfyEnabled {
-		return
+		return false
 	}
 	label := resolveAgentDisplayLabel(cfg, record.AgentID, record.AgentLabel)
 	if label == "" {
@@ -152,19 +352,16 @@ func EvaluateWallAlertsOnReport(cfg *config.AppConfig, record agentReportRecord)
 	defer wallAlertMu.Unlock()
 	st := loadWallAlertStateUnlocked()
 	nowStr := wallAlertNowFn().In(heartdesk.JST()).Format(time.RFC3339)
-	changed := false
+	changed := st.releaseHeld(cfg)
 
 	// 1. Recovery notification if this agent was previously marked offline.
 	if settings.NotifyOffline {
 		if offlineSince, wasOffline := st.OfflineAgents[record.AgentID]; wasOffline {
 			title := fmt.Sprintf("%s が復旧しました", label)
 			msg := fmt.Sprintf("%s からの連絡が再開しました（途絶検知: %s）", label, offlineSince)
-			if err := SendWallNtfy(settings, title, msg, "default", "white_check_mark"); err != nil {
-				log.Printf("WARN: wall_alerts: recovery notify failed agent=%s: %v", record.AgentID, err)
-			} else {
-				delete(st.OfflineAgents, record.AgentID)
-				changed = true
-			}
+			st.add(cfg, title, msg, "default", "white_check_mark")
+			delete(st.OfflineAgents, record.AgentID)
+			changed = true
 		}
 	}
 
@@ -188,12 +385,9 @@ func EvaluateWallAlertsOnReport(cfg *config.AppConfig, record agentReportRecord)
 						title = fmt.Sprintf("休止経路から入室: %s", label)
 						msg = fmt.Sprintf("%s に休止経路（%s / %s）から %s で入室がありました（%s）", label, nonEmpty(dev.Label, ev.User), src, nonEmpty(ev.User, "unknown"), ev.TS)
 					}
-					if err := SendWallNtfy(settings, title, msg, "high", "rotating_light"); err != nil {
-						log.Printf("WARN: wall_alerts: unknown ssh notify failed agent=%s: %v", record.AgentID, err)
-					} else {
-						st.SentEventKeys[key] = nowStr
-						changed = true
-					}
+					st.add(cfg, title, msg, "high", "rotating_light")
+					st.SentEventKeys[key] = nowStr
+					changed = true
 				}
 			} else if known && settings.NotifyAllSSH {
 				key := fmt.Sprintf("all_ssh|%s|%s|%s|%s", record.AgentID, ev.TS, ev.IP, ev.User)
@@ -201,10 +395,9 @@ func EvaluateWallAlertsOnReport(cfg *config.AppConfig, record agentReportRecord)
 					src := formatEventSource(ev.Host, ev.IP)
 					title := fmt.Sprintf("SSH 入室: %s", label)
 					msg := fmt.Sprintf("%s に %s から %s が入室しました（%s）", label, src, nonEmpty(ev.User, "unknown"), ev.TS)
-					if err := SendWallNtfy(settings, title, msg, "default", "key"); err == nil {
-						st.SentEventKeys[key] = nowStr
-						changed = true
-					}
+					st.add(cfg, title, msg, "default", "key")
+					st.SentEventKeys[key] = nowStr
+					changed = true
 				}
 			}
 		case "sudo":
@@ -213,18 +406,20 @@ func EvaluateWallAlertsOnReport(cfg *config.AppConfig, record agentReportRecord)
 				if _, already := st.SentEventKeys[key]; !already {
 					title := fmt.Sprintf("sudo 実行: %s", label)
 					msg := fmt.Sprintf("%s で %s が sudo を実行しました: %s（%s）", label, nonEmpty(ev.User, "unknown"), ev.Command, ev.TS)
-					if err := SendWallNtfy(settings, title, msg, "default", "shield"); err == nil {
-						st.SentEventKeys[key] = nowStr
-						changed = true
-					}
+					st.add(cfg, title, msg, "default", "shield")
+					st.SentEventKeys[key] = nowStr
+					changed = true
 				}
 			}
 		}
 	}
 
 	if changed {
-		saveWallAlertStateUnlocked(st)
+		if err := saveWallAlertStateUnlocked(st); err != nil {
+			log.Printf("WARN: wall_alerts: save state failed: %v", err)
+		}
 	}
+	return len(st.Queue) > 0
 }
 
 // EvaluateWallOfflineAlerts checks all known agents and notifies once when any
@@ -245,10 +440,13 @@ func EvaluateWallOfflineAlerts(cfg *config.AppConfig) {
 	now := wallAlertNowFn().In(heartdesk.JST())
 	statuses := GetAgentStatusForConfig(cfg)
 
+	wallFlush.mu.Lock()
+	defer wallFlush.mu.Unlock()
+	defer flushWallNotices() // wallAlertMu を放したあとに送る
 	wallAlertMu.Lock()
 	defer wallAlertMu.Unlock()
 	st := loadWallAlertStateUnlocked()
-	changed := false
+	changed := st.releaseHeld(cfg)
 
 	for _, a := range statuses {
 		if a.ReceivedAt == "" {
@@ -261,23 +459,22 @@ func EvaluateWallOfflineAlerts(cfg *config.AppConfig) {
 		ageMin := int(now.Sub(recAt).Minutes())
 		if ageMin >= settings.OfflineMinutes {
 			if _, already := st.OfflineAgents[a.AgentID]; !already {
-				label := resolveAgentDisplayLabel(cfg, a.AgentID, a.AgentLabel)
+				label := a.AgentLabel // GetAgentStatusForConfig が、出す名前に直してある
 				if label == "" {
 					label = a.AgentID
 				}
 				title := fmt.Sprintf("%s から %d 分以上連絡がありません", label, settings.OfflineMinutes)
 				msg := fmt.Sprintf("%s の最終連絡は %s（%d 分前）です。停止している可能性があります。", label, recAt.In(heartdesk.JST()).Format("15:04"), ageMin)
-				if err := SendWallNtfy(settings, title, msg, "high", "warning"); err != nil {
-					log.Printf("WARN: wall_alerts: offline notify failed agent=%s: %v", a.AgentID, err)
-				} else {
-					st.OfflineAgents[a.AgentID] = now.Format(time.RFC3339)
-					changed = true
-				}
+				st.add(cfg, title, msg, "high", "warning")
+				st.OfflineAgents[a.AgentID] = now.Format(time.RFC3339)
+				changed = true
 			}
 		}
 	}
 	if changed {
-		saveWallAlertStateUnlocked(st)
+		if err := saveWallAlertStateUnlocked(st); err != nil {
+			log.Printf("WARN: wall_alerts: save state failed: %v", err)
+		}
 	}
 }
 

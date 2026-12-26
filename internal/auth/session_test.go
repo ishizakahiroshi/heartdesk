@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ishizakahiroshi/heartdesk/internal/config"
 )
 
 // TestSessionGetRejectsDisabledUser の回帰テスト。
@@ -153,14 +155,16 @@ func injectIsolatedSession(t *testing.T, m *SessionManager, username string) str
 		t.Fatalf("newSessionID: %v", err)
 	}
 	now := time.Now()
-	m.mu.Lock()
-	m.sessions[id] = Session{
+	s := Session{
 		ID:        id,
 		Username:  strings.TrimSpace(username),
 		Role:      string(RoleTenantUser),
 		CreatedAt: now,
 		ExpiresAt: now.Add(m.ttl),
 	}
+	s.remember(User{}, config.CardsConfig{}, resolvePolicy(s.TenantID, s.Username, s.Role, config.CardsConfig{}))
+	m.mu.Lock()
+	m.sessions[id] = s
 	m.mu.Unlock()
 	return id
 }

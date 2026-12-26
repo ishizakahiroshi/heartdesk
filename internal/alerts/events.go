@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 
 	"github.com/ishizakahiroshi/heartdesk/internal/config"
@@ -35,6 +36,24 @@ func RegisterEventSource(source EventSource, ruleIDs ...string) {
 	sourcesMu.Lock()
 	eventSources = append(eventSources, registeredEventSource{collect: source, rules: append([]string(nil), ruleIDs...)})
 	sourcesMu.Unlock()
+}
+
+// EventSourceRegistered は、ruleID の観測を出す登録があるかを返す。登録を忘れると、そのルールは
+// 黙って何も評価しないので、起動のテストがこれを見る。
+func EventSourceRegistered(ruleID string) bool {
+	sourcesMu.RLock()
+	defer sourcesMu.RUnlock()
+	for _, source := range eventSources {
+		if slices.Contains(source.rules, ruleID) {
+			return true
+		}
+	}
+	for _, source := range digestSources {
+		if slices.Contains(source.rules, ruleID) {
+			return true
+		}
+	}
+	return false
 }
 
 func evaluateEvents(cfg *config.AppConfig, rules AlertRules, state *AlertState) ([]string, error) {

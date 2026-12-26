@@ -4,22 +4,262 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
 ### Added
 
+- Home screen `GET /monitor/?view=home`, on trial for `vendor_staff`: only what needs attention now,
+  what is unknown and what is normal, drawn from `GET /monitor/?api=attention`. It says
+  "いまの状態は分かりません" when the answer is too old or does not come.
+  `?view=home&rule=<rule_id>` marks the item an alert is about. The other screens are unchanged
+  except for a link to it. See "Home screen" in the README. An embedding application that has its own
+  template `home`, `js/home.js` or `css/home.css` has to rename it.
+- `[ui] default_view = "home"` opens that screen first. Without it nothing changes.
+- `app.Extensions` has `Attention` (checks an application adds to `GET /monitor/?api=attention`) and
+  `Pages` (pages it adds to the home screen). Both go through the same tenant and card rules.
+- `GET /monitor/?api=attention`: what needs attention now, decided in one place and cut down to
+  the servers and cards the user may see. It makes eleven checks: whether every server still
+  reports, stopped services, memory, disk usage, the day a disk will be full, load (CPU, swap,
+  load per core, temperature), pending security updates, a pending reboot, the expiry of the
+  certificate, the age of the newest backup, and the scheduled jobs of heartdesk itself. It also
+  says whether alerts can still be sent (`watch.notify`). Memory, disk and load use the lines and
+  the seconds of the alerts for that server.
+  Security updates and reboots are one item for all servers the user may see. A server that installs
+  updates automatically gets 48 hours (while it is on) before its pending updates become an item. The standard heartpost
+  agent does not report backups; list `backup` in `not_measured` for its servers. A server that reports
+  but whose value has not been usable for 36 hours gets one item for that. Since when something is
+  bad is kept in `data/json/attention_track.json`, so it survives a restart and a collector that
+  starts to fail. For the day a disk will be full, the first start reads the report files of the
+  last 9 days once, in the background; they can be large. A missing or failed value is "unknown", never "normal", and so is the whole answer
+  while reports cannot be saved, right after a start, and when no server reports any more and two
+  or more fell silent together (the answer is then the one at the last report). For this the report
+  receiver remembers (in memory) when it last refused a report of a registered agent or could
+  not save one, and heartdesk writes the time to `data/json/monitor_alive.json` once a minute.
+  Screens, alerts and the answers of the receiver are unchanged. See "What needs attention" in
+  the README.
 - `[agent."<agent_id>"] intermittent = true` for a machine that is normally switched off, such
-  as a desktop PC. While it is silent the wall shows "停止中" instead of an error. A machine
-  that never reported is still shown as an error. The `agent_silent` alert skips such a machine.
+  as a desktop PC. While it is silent the wall shows "停止中" instead of an error, and
+  `agent_silent` does not alert. A machine that never reported is still shown as an error.
+- Three optional settings for each server, in `[agent."<agent_id>"]`: `not_measured` (checks
+  that are not made on it on purpose, each with the reason), `short_name`, and
+  `security_packages` (name patterns such as `php8.*` of packages that also count as security
+  updates). `GET /monitor/?api=attention` uses them (`not_measured` for the checks it makes);
+  the new home screen shows that answer, no other screen and no alert does. An unknown check
+  name, a check without a reason, `report` in `not_measured` or an invalid pattern is written
+  to the log and makes `heartdesk-doctor` fail; the server still starts. Without these keys
+  nothing changes.
 - Reports from a Windows PC, whose drives arrive as `C:`, `D:`, ... The wall shows the fullest
   drive in the disk meter and lists the free space of every drive in the detail sheet.
+- Settings change log. When an agent sends snapshots of its settings (`host_state`,
+  `access_state`), heartdesk compares each one with the one before and keeps every
+  difference in `data/state_log/<agent_id>.jsonl`, which is not deleted by age. Late
+  snapshots never overwrite the current state, repeated reports add nothing, and a section
+  that could not be read is not taken for a removal. Each change says whether somebody was
+  logged in from a registered device, only a stranger was, an automatic update ran, nobody
+  was there, or that this is unknown. New Monitor card "サーバーの設定の変化" with the APIs
+  `state_changes` and `state_current`. The size of one report's changes, of one day and of
+  the current state is limited per server; reaching a limit is reported.
+- Alert rules, all on by default, none of which is sent for an agent that does not send the
+  snapshots: `access_changed` (SSH keys, accounts, sudo rights, sshd or PAM settings changed,
+  whoever was there), `state_changed_unattended` (other settings changed while nobody was
+  logged in from a registered device and no automatic update ran) and `state_gap` (a
+  snapshot was not collected, the agent stopped looking or dropped reports, or a limit was
+  reached). One server gets one message per evaluation and at most 6 an hour.
+- Outgoing traffic. When an agent sends the `egress` collector, heartdesk learns whom each
+  server talks to and keeps the table in `data/egress_log/<agent_id>/`, with the events and
+  hourly totals of the last 90 days. Every event is counted once by its ID, late, repeated
+  and reordered reports give the same table, and everything is limited per server; reaching
+  a limit is reported. New Monitor card "外へ出た通信" with the API `egress_peers`, shown only
+  for servers that send it. `[egress] learn_days` (default 7) sets how long a server is only
+  learned, from the first report that says it is counting. `[[egress.web_crawlers]]` names a user
+  on a server whose job is to visit many web sites; its new web peers are recorded but not
+  reported. See "Outgoing traffic" in the README.
+- Alert rules for it, all on by default, none of which is sent, shown or missed as "no
+  destination" until a server sends `egress`: `egress_new_peer` (a peer that was not learned,
+  and one notice when the learning is over), `egress_volume` (an hour with more than five
+  times the largest so far and more than 50 MiB), `egress_scan` (many new peers in a short
+  time, other than a few hundred web servers) and `egress_gap` (the counting stopped,
+  was tampered with or lost something, or only `egress` stopped arriving). They go to LINE by
+  default; if `[line] rules` is already written, add them there. The first two are limited to
+  one message per server in 12 hours and 2 a day for all servers, the other two to 3 a day,
+  at most 2 of them for one server and 2 about one rule only; the rest goes into the next
+  message. The day starts at 8:00 in Japan.
+- Home network. When an agent sends the `lan_watch` collector, heartdesk records what that
+  server noticed about the other devices on its network: a device that looks for many others,
+  a device that tries a port that is not in use, and a device that is not in the list kept on
+  the server. The events of the last 90 days and, for each device, the day of the first event
+  and the number of events are in `data/lan_log/<agent_id>/`; hardware addresses are not, and
+  a device that did nothing of this does not appear. The events are taken out of the general
+  copy of every report. New Monitor card "家の網" with the API `lan_watch`, shown only
+  for servers that send it. `[lan_watch] learn_days` (default 7) sets how long devices that
+  are not in the list are only recorded. See "Home network" in the README.
+- Alert rules for it, all on by default, none of which is sent, shown or missed as "no
+  destination" until a server sends `lan_watch`: `lan_sweep`, `lan_knock`, `lan_new_device`
+  (and one notice when the learning is over) and `lan_gap`. They go to LINE by default; if
+  `[line] rules` is already written, add them there. They share the daily numbers of the
+  alerts about outgoing traffic: `lan_new_device` those of `egress_new_peer`, the others
+  those of `egress_scan`, of which at most 2 are only about gaps or only about the rest
+  (the first message of a server on a day that is not only about gaps does not wait for
+  this) and at most 2 about one server. What has waited longest is sent first, whichever
+  rule it is about.
+- Two monitors that receive the same reports: `[peer]` (`name`, `healthz_url`,
+  `fail_after`) makes the scheduler check the other monitor once a minute and send the new
+  `peer_monitor_down` alert once when it stops and once when it returns.
+  `[alerts] notify_when = "peer_down"` makes this monitor hold the alerts about the agents
+  while the other one confirms that it is on duty, and send the last 10 minutes of them when
+  it no longer does. Records, screens and alert state advance the same on both sides.
+  Without these keys nothing changes. See "Two monitors" in the README.
+- `GET /healthz/duty`, without login: whether this monitor is the one that sends alerts, when
+  it last evaluated them, whether they reach somebody, and a mark that changes at every
+  start. `/healthz` is unchanged.
+- Alerts can be sent to LINE: `[line] to` and `channel_access_token` in `secrets.toml`, and
+  `rules` in `config.toml` to choose which ones. Without these keys nothing is sent. When a
+  message covers several rules, LINE and each mail recipient get only the parts they selected.
+- A rule that is on but reaches nobody is shown in the alert settings card. A notifier of an
+  embedding application can implement `app.DestinationReporter` to say whether it has a
+  destination; one that does not is trusted once it has delivered an alert.
+- `[alerts] agent_resources = ["memory_high", "disk_high"]` also sends mail and LINE when a
+  monitored server stays over one of these thresholds (new rule `agent_resource_high`). All
+  servers are in one message, which says how much, on which disk, since when and when it was
+  measured. Every disk of a server is judged on its own. It shares the 3 messages a day of
+  `egress_scan`, `egress_gap`, `lan_sweep`, `lan_knock` and `lan_gap`. That a server is back to
+  normal is not sent. A server that stopped reporting is left out, and the time a PC was asleep
+  does not count. Restart heartdesk after writing it. If `[line] rules` is already written, add the rule there;
+  otherwise the standby of two monitors stops holding and every alert arrives twice.
+  Without this key nothing is sent, and the rule is not shown.
+- `[agent."<agent_id>"] awake_with = ["<other agent_id>"]` for a machine with
+  `intermittent = true`. While another agent on the same machine keeps reporting but this one
+  has stopped, the wall shows "起きているのに連絡なし" in red and `agent_silent` is sent, at most
+  once in 24 hours. Sleeping and waking up send nothing. The other agent must report more
+  often than every 10 minutes. Without this key such a machine is still only shown as stopped.
+- `[[watch_files]]` watches something that cannot run an agent by the age of a file it writes.
+  The wall shows one line per file under the servers, a stopped or unreadable one counts as
+  bad, and `agent_silent` is sent when it stops and when it returns. Only the modification
+  time is read, and the API does not return the path. A duplicate id or a relative path stops
+  the start. Without this key nothing is shown, and the API has no new field.
+- The section `remote_desktop` of `access_state` (remote desktop on Windows) is always
+  reported when it changes, like the SSH keys.
+- For a machine with `intermittent = true`, `state_changed_unattended` is not sent (the
+  changes are still recorded and shown), and `state_gap` does not count the time after its
+  last report.
 
 ### Changed
 
+- `scheduler_state.json` also keeps the last success, since when a job fails and how often, and the
+  plan of the running scheduler (which jobs, how often). It is written atomically and under its
+  lock, so that a job started by hand cannot lose the record of another one; a broken file is moved
+  to `.broken`. A mark "running" that is left from before a restart is cleared.
+- `collect_r2_metrics` is no longer run without `account_id` and `api_token` in `[cloudflare_r2]`
+  (it failed every day), and `audit_aggregated_cleanup` not without `[audit_aggregated] enabled = true`.
+- For applications that embed heartdesk: `app.ErrNothingToDo` for a job that has nothing to work on,
+  and the Monitor reads the state file that was passed in `Options.SchedulerConfig`. The card of
+  scheduled jobs now follows `[scheduler] state_file`, too.
 - The wall view has a new layout. The headline says how many servers need
   attention, every server card shows its full status reason and CPU, memory and
   disk meters, and the latest events are listed in words above the timeline. The
   layout follows the pane width by itself, so the layout button is gone. Settings
   are split into two tabs, deleting a known device takes two presses, and the
   detail sheet no longer blinks or loses its scroll position on refresh.
+- Reports that carry only some collectors no longer blank the screens. The monitoring
+  wall, the server overview and the cards use the newest value of each collector instead
+  of the newest report, and show how old a value is ("2 時間前の値") when it is 15 minutes
+  or more older than the last contact. The newest values are also kept in
+  `data/json/agent_latest/<agent_id>.json`, so a collector that is sent once a day is still
+  there after a restart, and the scheduler reads them too. A late report no longer
+  replaces a newer value. The last contact still advances with every report.
+- The update time shown on the resources, fail2ban and cron cards is the time of that
+  value, not of the last report.
+- The wall's ntfy notices are sent in the background, one at a time, and are kept until they
+  are delivered (up to 24 hours, 200 notices). A slow or dead ntfy server no longer delays
+  the reports of the agents. After one failure the rest waits for the next report.
+- sshd disconnects without a user name (everyone who fails to log in) are no longer added to
+  the login log; only their number per day is kept. They used to push real logins out of the
+  part of the log that the screens read.
+- The alerts about pending updates no longer use a value that is more than 3 days old.
+- **Start-up stops when `tenants.toml`, `actions_*.toml` or `cards_*.toml` cannot be read or
+  parsed**, and names the file. Before, such a file counted as missing, so one typo removed the
+  tenant boundary and every denied action and hidden card. A missing file is still fine. If a
+  permission file breaks while the server runs, the last readable settings stay in force.
+- **The login history of heartdesk itself (card, APIs and export) is shown only to
+  `vendor_staff`**, whatever the card settings say: it holds the user names and addresses of
+  every tenant. The phpMyAdmin login card is not affected.
+- A screen that stays in use, such as the wall, is no longer signed out after 8 hours. In
+  return, editing `users.toml` (role, screens, tenant, password) or a permission file by hand
+  ends the open sessions of the users it concerns within about a minute, as a change in the
+  user management screen already did. A user who changes their own password keeps the screen
+  in use.
+- An administrator must give a new user a password of at least 8 characters, the same rule as
+  for changing it.
+- **"失効実行" in the Vendor Console now stops the agent.** From that moment, and after a
+  restart, its reports are refused, with the `[agent_keys]` as well as the
+  `[aggregator_agent_keys]` value, and so are license verification and token renewal. Before, it
+  only wrote a line in the ledger. Issuing a license for the same agent again undoes it; the
+  screen lists the revoked agents and says so. The warnings about a server that stopped reporting
+  stay as they are and show "（失効中）" after its name; `GET /monitor/?api=attention` also says that
+  the reports are refused because the server is revoked. The list of agents to revoke now also has
+  those that only have an aggregator key. Revocations recorded by earlier versions still stop
+  nothing until the agent is revoked again. See "Revoking an agent" in the README.
+- The two wall notification switches that never sent anything ("no contact" and "high load or
+  long AI runs") are gone from the settings form. Their saved values are kept.
+
+### Fixed
+
+- The database backup no longer opens a Nextcloud whose upgrade failed halfway: a maintenance
+  mode that was on before the backup stays on as long as dpkg reports half-installed packages.
+  If only `apt-get update` failed, nothing was replaced yet, so the upgrade job switches off
+  the mode it had switched on.
+- The database backup no longer hangs in maintenance mode when the backup disk is full.
+- User management: resetting a user to the role defaults no longer removes every screen,
+  saving a `vendor_staff` user no longer removes the Vendor Console, locked users are shown as
+  locked and can be unlocked, and deleting a user also deletes the 2FA secret.
+- A changed password keeps the spaces that were typed, and the 72-byte limit is explained.
+- License keys issued in the Vendor Console are signed with the secret that
+  `/api/license/verify` checks. Every key issued on the screen used to be refused.
+- Certificates, fail2ban and backup lists that could not be collected are shown as unknown on
+  the server health card, and failed certificate renewals are shown on the SSL card.
+- One request with a very long query no longer makes the audit log unreadable.
+- A report in which CPU, memory, load or disk could not be collected is no longer shown as 0%
+  on the server overview, the resources card, the wall and the graphs, but as "—" or as not
+  collected, and no longer sends a "back to normal" alert for a value that is still too high.
+  Memory usage of shared hosting, which the agent does not measure, is shown as "—" as well.
+  When readings fail for an hour or more, the time an alert waits for starts again with the
+  next reading. The number of banned addresses is shown as "—" when fail2ban was not read.
+- The 24-hour chart in the wall's detail sheet draws each reading at the time it was taken and
+  leaves a gap where nothing was collected for more than 90 minutes. The points used to be
+  spread evenly, so the last value of a server that had stopped reporting looked current.
+- A certificate whose expiry date could not be read is no longer shown as "0 days left".
+- The update card says so when the list of updates could not be read, instead of a green
+  "0 packages". This includes the server the Monitor itself runs on, where a hanging
+  `apt list` is now stopped after 10 seconds.
+- The two Vendor Console tables of agents showed every agent that had ever reported as "ok",
+  however long it had been silent. They now count the minutes since the last report and use the
+  same limit as the agent status card and the `agent_silent` alert (`[agent_health]`).
+
+### Security
+
+- A tenant's users no longer see the names and last report times of other tenants' agents in
+  `?api=agent_status`, the agent status card and `/api/monitor/services`.
+- Only `vendor_staff` can read the wall settings (ntfy address and topic, known devices). The
+  settings button is hidden for everybody else.
+- Sessions from the trusted proxy headers get the same denied actions and hidden cards as a
+  normal login.
+- Users who come in through the trusted proxy headers are now looked up in `users.toml`. A user
+  with `disabled = true` is refused. With `tenants.toml`, the tenant comes from `users.toml` as in
+  a normal login, so the hidden cards and the visible servers of the tenant apply, and a
+  `tenant_admin` or `tenant_user` who is not listed is refused (add the entry with its
+  `tenant_id`). Without `tenants.toml` a user who is not listed is still accepted: disable a user
+  instead of deleting the entry. The role still comes from the proxy.
+- `disabled = true` in `users.toml` now holds although another value of the same entry is wrong.
+  Before, such an entry was skipped, and the user stayed as before until the next start.
+- Sign-in attempts sent at the same time can no longer pass the lockout limit.
+- A request whose session ends while it is being served can no longer read a hidden card.
+- A user who was deleted, or whose permissions changed, while the body of a request was still
+  arriving can no longer finish that request. Before, a deleted administrator could hold back
+  the body and still create a new administrator.
+- A password that was replaced in `users.toml` can no longer be overwritten from a screen that
+  still uses the old one, and a login waiting for its 2FA code is refused.
+- The name that an agent sends for itself is shortened to one line of 64 characters in
+  `agent_silent`. Names written in the configuration are used as they are.
 
 ## [0.3.13] - 2026-12-18
 

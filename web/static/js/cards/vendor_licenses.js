@@ -46,8 +46,10 @@
 		var activeTab = el._vlmTab || 'list';
 		var html = buildTabs(activeTab) + '<div class="vlm-tab-body">';
 		if (activeTab === 'list')   html += buildListTab(entries);
-		if (activeTab === 'issue')  html += buildIssueTab();
-		if (activeTab === 'revoke') html += buildRevokeTab(entries);
+		if (activeTab === 'issue')  html += buildIssueTab(el._vlmIssueAgent || '');
+		if (activeTab === 'revoke') html += buildRevokeTab(data || {}, el._vlmRevokeNotice || '');
+		el._vlmIssueAgent = '';
+		el._vlmRevokeNotice = '';
 		html += '</div>';
 		el.innerHTML = html;
 		setupEvents(el, data, entries);
@@ -89,11 +91,12 @@
 			+ '</table></div>';
 	}
 
-	function buildIssueTab() {
+	function buildIssueTab(agentID) {
 		return '<div class="vlm-form">'
+			+ '<p class="vlm-note">失効中の Agent ID を発行すると、失効を解除し、次の報告からまた受け付けます。</p>'
 			+ '<div class="vlm-form-row">'
 			+ '<label>Agent ID</label>'
-			+ '<input id="vlm-issue-agent" type="text" class="filter-input" placeholder="例: alpha-vps-host1">'
+			+ '<input id="vlm-issue-agent" type="text" class="filter-input" placeholder="例: alpha-vps-host1" value="' + esc(agentID) + '">'
 			+ '</div>'
 			+ '<div class="vlm-form-actions">'
 			+ '<button type="button" id="vlm-issue-btn" class="btn-primary btn-sm">発行</button>'
@@ -102,20 +105,15 @@
 			+ '</div>';
 	}
 
-	function buildRevokeTab(entries) {
-		// 発行済み Agent リストをセレクトに
-		var agentSet = {};
-		for (var i = 0; i < entries.length; i++) {
-			if (entries[i].action === 'issue' || entries[i].action === 'offline_issue') {
-				agentSet[entries[i].agent_id] = true;
-			}
-		}
-		var agentList = Object.keys(agentSet).sort();
+	function buildRevokeTab(data, notice) {
+		var agentList = data.revocable || [];
 		var opts = '<option value="">Agent を選択...</option>';
 		for (var j = 0; j < agentList.length; j++) {
 			opts += '<option value="' + esc(agentList[j]) + '">' + esc(agentList[j]) + '</option>';
 		}
 		return '<div class="vlm-form">'
+			+ '<p class="vlm-note">失効すると、この heartdesk は、その Agent からの報告（集約用の鍵で届くものも）を受け付けません。再起動しても続きます。見張りも止まり、「報告が止まっている」の警告はいつもどおり出ます。</p>'
+			+ '<p class="vlm-note">押し間違えたときは、［新規発行］で同じ Agent ID を発行すると、次の報告からまた受け付けます。鍵が漏れたときは、発行する前に secrets.toml の [agent_keys] と [aggregator_agent_keys] の鍵と、サーバー側の鍵を新しい値に替えてください（ライセンスキーは同じ値になります）。</p>'
 			+ '<div class="vlm-form-row">'
 			+ '<label>Agent ID</label>'
 			+ '<select id="vlm-revoke-agent" class="filter-select">' + opts + '</select>'
@@ -127,8 +125,28 @@
 			+ '<div class="vlm-form-actions">'
 			+ '<button type="button" id="vlm-revoke-btn" class="btn-secondary btn-sm vlm-btn-revoke">失効実行</button>'
 			+ '</div>'
-			+ '<div id="vlm-revoke-result"></div>'
+			+ '<div id="vlm-revoke-result">' + (notice ? '<p class="vlm-result-ok">' + esc(notice) + '</p>' : '') + '</div>'
+			+ buildRevokedList(data.revoked || [])
 			+ '</div>';
+	}
+
+	function buildRevokedList(revoked) {
+		if (!revoked.length) return '<p class="empty">失効中の Agent はありません</p>';
+		var rows = '';
+		for (var i = 0; i < revoked.length; i++) {
+			var a = revoked[i];
+			rows += '<tr>'
+				+ '<td class="mono">' + esc(a.agent_id) + '</td>'
+				+ '<td class="mono">' + esc(a.revoked_at) + '</td>'
+				+ '<td>' + esc(a.actor || '-') + '</td>'
+				+ '<td>' + esc(a.reason || '') + '</td>'
+				+ '<td><button type="button" class="btn-secondary btn-sm vlm-reissue" data-agent="' + esc(a.agent_id) + '">再発行して戻す</button></td>'
+				+ '</tr>';
+		}
+		return '<div class="table-scroll"><table class="log-table vlm-table">'
+			+ '<thead><tr><th>失効中の Agent</th><th>日時</th><th>操作者</th><th>理由</th><th></th></tr></thead>'
+			+ '<tbody>' + rows + '</tbody>'
+			+ '</table></div>';
 	}
 
 	function setupEvents(el, data, entries) {
@@ -163,6 +181,15 @@
 			});
 		}
 
+		// 「再発行して戻す」は、Agent ID を入れた新規発行の欄を開く（発行は、そこで押すまで行わない）。
+		el.querySelectorAll('.vlm-reissue').forEach(function(btn) {
+			btn.addEventListener('click', function() {
+				el._vlmTab = 'issue';
+				el._vlmIssueAgent = btn.dataset.agent;
+				render(el, data);
+			});
+		});
+
 		// 失効ボタン
 		var revokeBtn = el.querySelector('#vlm-revoke-btn');
 		if (revokeBtn) {
@@ -177,8 +204,10 @@
 					revokeBtn.disabled = true;
 					postAction('vendor_license_revoke', {agent_id: agentID, reason: reason}, function(res) {
 						revokeBtn.disabled = false;
-						showResult(el, '#vlm-revoke-result', res.ok, res.message || (res.ok ? '失効しました' : '失効に失敗しました'));
-						if (res.ok) { load(el); }
+						if (!res.ok) { showResult(el, '#vlm-revoke-result', false, res.message || '失効できませんでした'); return; }
+						// 読み直しで消えないように、結果の文は読み直したあとの画面に出す。
+						el._vlmRevokeNotice = res.message || '失効しました';
+						load(el);
 					});
 				});
 			});
@@ -186,7 +215,7 @@
 	}
 
 	function confirmRevoke(agentID) {
-		var msg = agentID + ' を失効させます。よろしいですか？';
+		var msg = agentID + ' からの報告を、今から受け付けなくします。このサーバーの見張りも止まります。よろしいですか？（戻すときは、同じ Agent ID を発行し直します）';
 		if (typeof window.confirmModal === 'function') return window.confirmModal(msg);
 		return Promise.resolve(confirm(msg));
 	}
@@ -201,6 +230,7 @@
 		var r = el.querySelector('#vlm-issue-result');
 		if (!r) return;
 		r.innerHTML = '<div class="vlm-key-result">'
+			+ (res.reinstated ? '<p class="vlm-result-ok">失効を解除しました。次の報告から受け付けます。</p>' : '')
 			+ '<p class="vlm-key-once-notice">⚠️ このキーは一度だけ表示されます。必ずコピーしてください。</p>'
 			+ '<div class="vlm-key-box"><code id="vlm-key-text">' + esc(res.license_key || '') + '</code></div>'
 			+ '<button type="button" id="vlm-key-copy" class="btn-secondary btn-sm" style="margin-top:6px">クリップボードにコピー</button>'

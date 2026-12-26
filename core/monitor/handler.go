@@ -120,7 +120,11 @@ func monitorCardIDsJS() template.JS {
 }
 
 func monitorCardAPIsJS() template.JS {
-	return template.JS(safeJSON(navmeta.MonitorAPIByCardID()))
+	apis := navmeta.MonitorAPIByCardID()
+	// 台帳では heartdesk のログイン履歴のカードと同じ統合 API を指すが、そちらは vendor_staff にしか見せない。
+	// 相手のカードが隠れていても読めるように、phpMyAdmin の分だけを返す API を使う。
+	apis[navmeta.CardSecPhpmyadminLogin] = "phpmyadmin_login_history"
+	return template.JS(safeJSON(apis))
 }
 
 var monitorNavDefaultsByID = map[string]monitorNavDefault{

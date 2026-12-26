@@ -19,7 +19,7 @@ type vendorTenantsAgentCell struct {
 	ReceivedAt string `json:"received_at"`
 	MinutesAgo int    `json:"minutes_ago"`
 	HasData    bool   `json:"has_data"`
-	Status     string `json:"status"` // "ok" | "warn" | "alert" | "unknown"
+	Status     string `json:"status"` // "ok" | "alert" | "unknown"（applyLastSeen）
 }
 
 type vendorTenantRow struct {
@@ -84,8 +84,9 @@ func buildVendorTenantsResp(appCfg *config.AppConfig) vendorTenantsResp {
 	for tenantID, cells := range tenantAgents {
 		for i, cell := range cells {
 			if seen := GetAgentLastSeenByID(cell.AgentID); seen != nil {
-				cells[i] = applyLastSeen(cell, seen)
+				cells[i] = applyLastSeen(cell, seen, appCfg)
 			}
+			cells[i].Label = markRevoked(cell.AgentID, cells[i].Label)
 		}
 		sort.Slice(cells, func(i, j int) bool {
 			return cells[i].AgentID < cells[j].AgentID
@@ -124,7 +125,9 @@ func agentCellFromConfig(agentID string, cfg config.AgentConfig) vendorTenantsAg
 	}
 }
 
-func applyLastSeen(cell vendorTenantsAgentCell, seen *AgentLastSeen) vendorTenantsAgentCell {
+// applyLastSeen は最後の報告の時刻と、報告が届いているか（ok）・止まっているか（alert）を詰める。
+// 「止まった」の線は、死活のカード・一覧・知らせと同じ agentReportSilent で決める。
+func applyLastSeen(cell vendorTenantsAgentCell, seen *AgentLastSeen, cfg *config.AppConfig) vendorTenantsAgentCell {
 	if seen.AgentLabel != "" && cell.Label == "" {
 		cell.Label = seen.AgentLabel
 	}
@@ -140,12 +143,8 @@ func applyLastSeen(cell vendorTenantsAgentCell, seen *AgentLastSeen) vendorTenan
 		cell.Status = "unknown"
 		return cell
 	}
-	switch {
-	case seen.MinutesAgo < 5:
-		cell.Status = "ok"
-	case seen.MinutesAgo < 30:
-		cell.Status = "warn"
-	default:
+	cell.Status = "ok"
+	if agentReportSilent(t, time.Now(), cfg.EffectiveAgentType(seen.AgentID, seen.AgentType), cfg) {
 		cell.Status = "alert"
 	}
 	return cell
@@ -155,9 +154,10 @@ func applyLastSeen(cell vendorTenantsAgentCell, seen *AgentLastSeen) vendorTenan
 func agentLastSeenSnapshot() []*AgentLastSeen {
 	agentLastSeenMu.RLock()
 	defer agentLastSeenMu.RUnlock()
+	now := time.Now()
 	out := make([]*AgentLastSeen, 0, len(agentLastSeen))
 	for _, v := range agentLastSeen {
-		cp := *v
+		cp := v.at(now)
 		out = append(out, &cp)
 	}
 	return out

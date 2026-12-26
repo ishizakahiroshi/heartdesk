@@ -41,7 +41,7 @@ func SetUserDenyActions(username string, deny []string) error {
 	if err := writeTOML(path, actionsUserSortedView(doc)); err != nil {
 		return err
 	}
-	ResetActionsCache()
+	actionsUserCache.expire()
 	return nil
 }
 
@@ -80,7 +80,7 @@ func SetUserHideCards(username string, hideCards []string, hideChildCards map[st
 	if err := writeTOML(path, cardsUserSortedView(doc)); err != nil {
 		return err
 	}
-	ResetCardsCache()
+	cardsUserCache.expire()
 	return nil
 }
 
@@ -102,7 +102,7 @@ func DeleteUserEntries(username string) error {
 			if err := writeTOML(actionsPath, actionsUserSortedView(actionsDoc)); err != nil {
 				return err
 			}
-			ResetActionsCache()
+			actionsUserCache.expire()
 		}
 	} else if !os.IsNotExist(err) {
 		return err
@@ -115,7 +115,7 @@ func DeleteUserEntries(username string) error {
 			if err := writeTOML(cardsPath, cardsUserSortedView(cardsDoc)); err != nil {
 				return err
 			}
-			ResetCardsCache()
+			cardsUserCache.expire()
 		}
 	} else if !os.IsNotExist(err) {
 		return err

@@ -70,7 +70,10 @@ func getVersions() map[string]string {
 		`echo '##mariadb##'; mariadb --version 2>/dev/null; ` +
 		`echo '##redis-server##'; redis-server --version 2>/dev/null; ` +
 		`echo '##fail2ban##'; fail2ban-client --version 2>/dev/null; ` +
-		`echo '##` + selfServiceName + `##'; go version '` + strings.ReplaceAll(heartdesk.Path("bin/"+selfServiceName), "'", "'\\''") + `' 2>/dev/null`
+		`echo '##` + selfServiceName + `##'; go version '` + strings.ReplaceAll(heartdesk.Path("bin/"+selfServiceName), "'", "'\\''") + `' 2>/dev/null; ` +
+		// 最後のコマンドの終了コードがシェル全体の結果になる。go が無いサーバーで、
+		// ほかのサービスの版まで捨てられないようにする。
+		`true`
 
 	result := make(map[string]string)
 	curKey := ""
@@ -299,17 +302,19 @@ func nextcloudOCCArgs(args ...string) []string {
 
 // GetSSL はSSL証明書の有効期限と Let's Encrypt 自動更新の状態を返す。
 // agentID が指定された場合は Agent が収集した ssl collector データを返す。
-// Agent 側で ssl collector が未有効・未受信の場合は Unavailable=true。
+// Agent 側で ssl collector が未有効・未受信・収集に失敗した場合は Unavailable=true。
+// 証明書の期限だけが読めないときは SSLFailed=true（残り 0 日とは読ませない）。
 func GetSSL(cfg *config.AppConfig, agentID ...string) SSLData {
 	if len(agentID) > 0 && agentID[0] != "" {
 		raw, ok := GetAgentLatestCollector(agentID[0], "ssl")
-		if !ok || len(raw) == 0 || string(raw) == "null" {
+		if !ok || !collectorObject(raw) {
 			return SSLData{Unavailable: true}
 		}
 		var d SSLData
 		if err := json.Unmarshal(raw, &d); err != nil {
 			return SSLData{Unavailable: true}
 		}
+		d.SSLFailed = d.SSLExpiry == "" || !collectorObject(raw, "ssl_days")
 		return d
 	}
 	sniDomain := ""
@@ -350,6 +355,7 @@ func GetSSL(cfg *config.AppConfig, agentID ...string) SSLData {
 			}
 		}
 	}
+	d.SSLFailed = d.SSLExpiry == ""
 
 	// certbot.timer の状態を確認
 	timerRaw := heartdesk.Run("systemctl status certbot.timer 2>/dev/null")
@@ -379,36 +385,40 @@ func GetSSL(cfg *config.AppConfig, agentID ...string) SSLData {
 	}
 
 	// Let's Encrypt ログを確認
-	leLog := heartdesk.Run("tail -50 /var/log/letsencrypt/letsencrypt.log 2>/dev/null")
-	hasFailure := false
-	for _, line := range strings.Split(leLog, "\n") {
-		lower := strings.ToLower(line)
-		switch {
-		case strings.Contains(lower, "no renewal failures"),
-			strings.Contains(lower, "not yet due"),
-			strings.Contains(lower, "certificate not yet due"):
-			d.LeStatus = "正常（更新不要）"
-			d.LeStatusClass = "ok"
-		case strings.Contains(lower, "success"),
-			strings.Contains(lower, "renewed"),
-			strings.Contains(lower, "congratulations"):
-			d.LeStatus = "更新成功"
-			d.LeStatusClass = "ok"
-		case strings.Contains(lower, "renewal fail"),
-			strings.Contains(lower, "error") && !strings.Contains(lower, "no renewal"):
-			hasFailure = true
-		}
-	}
-	if hasFailure && d.LeStatusClass != "ok" {
-		d.LeStatus = "失敗"
-		d.LeStatusClass = "danger"
-	}
+	applyRenewalLog(&d, heartdesk.Run("tail -50 /var/log/letsencrypt/letsencrypt.log 2>/dev/null"))
 
 	if d.LeLastDate == "" && d.SSLExpiry != "" {
 		d.LeLastDate = d.SSLExpiry
 	}
 
 	return d
+}
+
+// applyRenewalLog は letsencrypt.log の末尾から、証明書の自動更新の状態を決める。
+// ログは古い順に並ぶので、最後に現れた結果の行で決める。最後が失敗なら、タイマーが動いていても
+// （それが通常の運用状態）失敗として出す。heartpost の ssl collector と同じ判定。
+func applyRenewalLog(d *SSLData, leLog string) {
+	for _, line := range strings.Split(leLog, "\n") {
+		lower := strings.ToLower(line)
+		switch {
+		case strings.Contains(lower, "no renewal failures"),
+			strings.Contains(lower, "not yet due"):
+			d.LeStatus = "正常（更新不要）"
+			d.LeStatusClass = "ok"
+		// 失敗は成功より先に見る。certbot の失敗行（"could not be renewed"）は成功の語も含むため。
+		case strings.Contains(lower, "renewal fail"),
+			strings.Contains(lower, "renewals failed"),
+			strings.Contains(lower, "failed to renew"),
+			strings.Contains(lower, "error") && !strings.Contains(lower, "no renewal"):
+			d.LeStatus = "失敗"
+			d.LeStatusClass = "danger"
+		case strings.Contains(lower, "success"),
+			strings.Contains(lower, "renewed"),
+			strings.Contains(lower, "congratulations"):
+			d.LeStatus = "更新成功"
+			d.LeStatusClass = "ok"
+		}
+	}
 }
 
 func opensslCertEndDate(sniDomain, connectHost, connectPort string) string {

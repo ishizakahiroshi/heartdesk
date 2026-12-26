@@ -47,12 +47,17 @@ const actionFormMaxMemory = 1 << 20 // 1MB
 // 先に ParseForm が呼ばれて r.Form が非 nil になっていると再解析されない。
 // r.Form / r.PostForm を直接読む handler は必ずこの関数を通すこと。
 func parseActionForm(r *http.Request) error {
-	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err == nil && mt == "multipart/form-data" {
+	if isMultipartForm(r) {
 		// ParseMultipartForm は内部で ParseForm も呼び、multipart の値を
 		// r.PostForm と r.Form の両方へ積む。
 		return r.ParseMultipartForm(actionFormMaxMemory)
 	}
 	return r.ParseForm()
+}
+
+func isMultipartForm(r *http.Request) bool {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && mt == "multipart/form-data"
 }
 
 func (h *Handler) actionFail2banBan(w http.ResponseWriter, r *http.Request) {
@@ -393,6 +398,10 @@ func (h *Handler) actionRunSchedulerJob(w http.ResponseWriter, r *http.Request, 
 
 // APIServices は GET /api/monitor/services のハンドラ
 func (h *Handler) APIServices(w http.ResponseWriter, r *http.Request) {
+	// ?api=services と同じ条件（コンポーネントの有効・無効と、カードの非表示）で断る。
+	if !h.requireAPIComponent(w, r, "services") || !h.requireAPICard(w, r, "services") {
+		return
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	if err := json.NewEncoder(w).Encode(GetServices(h.appCfg)); err != nil {
 		log.Printf("ERROR: monitor: api/services encode error: %v", err)
@@ -429,18 +438,24 @@ func (h *Handler) actionUpdatePassword(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "未認証", http.StatusUnauthorized)
 		return
 	}
-	current := strings.TrimSpace(r.FormValue("current_password"))
-	next := strings.TrimSpace(r.FormValue("new_password"))
-	confirm := strings.TrimSpace(r.FormValue("confirm_password"))
+	// 前後の空白もパスワードの一部。削ると、入力したとおりのパスワードでログインできなくなる。
+	current := r.FormValue("current_password")
+	next := r.FormValue("new_password")
+	confirm := r.FormValue("confirm_password")
 	if len(next) < 8 {
 		writeActionError(w, "新しいパスワードは8文字以上で入力してください", http.StatusBadRequest)
+		return
+	}
+	if auth.PasswordTooLong(next) {
+		writeActionError(w, auth.PasswordTooLongMessage, http.StatusBadRequest)
 		return
 	}
 	if next != confirm {
 		writeActionError(w, "確認用パスワードが一致しません", http.StatusBadRequest)
 		return
 	}
-	if err := auth.VerifyCurrentPassword(username, current, auth.ClientIP(r)); err != nil {
+	verifiedHash, err := auth.VerifyCurrentPassword(username, current, auth.ClientIP(r))
+	if err != nil {
 		if errors.Is(err, auth.ErrCurrentPasswordLocked) {
 			writeActionError(w, auth.CurrentPasswordLockedMessage, http.StatusTooManyRequests)
 			return
@@ -448,18 +463,17 @@ func (h *Handler) actionUpdatePassword(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, "現在のパスワードが正しくありません", http.StatusBadRequest)
 		return
 	}
-	if err := auth.DefaultStore().UpdatePassword(username, next); err != nil {
+	// パスワード変更時は、他端末・他ブラウザの既存セッションを強制無効化する。自端末（現セッション）は
+	// 残し、操作中ユーザーをログアウトさせない。現セッション ID は書き換える前に
+	// Cookie から直接取り、middleware を介さない（middleware は username しか露出しない）。
+	keepID := ""
+	if sess, ok := auth.DefaultSessionManager().SessionFromRequest(r); ok {
+		keepID = sess.ID
+	}
+	if err := auth.DefaultSessionManager().ChangePassword(username, verifiedHash, next, keepID); err != nil {
 		writeActionError(w, "パスワード更新に失敗しました: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// パスワード変更時は、他端末・他ブラウザの既存セッションを強制無効化する。自端末（現セッション）は
-	// exceptID で残し、操作中ユーザーをログアウトさせない。現セッション ID は
-	// Cookie から直接取り、middleware を介さない（middleware は username しか露出しない）。
-	exceptID := ""
-	if sess, ok := auth.DefaultSessionManager().SessionFromRequest(r); ok {
-		exceptID = sess.ID
-	}
-	auth.DefaultSessionManager().DeleteByUsername(username, exceptID)
 	writeActionOK(w, "パスワードを更新しました")
 }
 

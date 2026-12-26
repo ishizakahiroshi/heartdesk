@@ -4,6 +4,8 @@ package middleware
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/url"
 
@@ -24,8 +26,7 @@ const (
 func RequireScreen(screen auth.Screen) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			sessionMgr := auth.DefaultSessionManager()
-			sess, ok := sessionMgr.SessionFromRequest(r)
+			sess, ok := auth.DefaultSessionManager().SessionFromRequest(r)
 			if !ok {
 				handleUnauthorized(w, r)
 				return
@@ -45,6 +46,8 @@ func RequireScreen(screen auth.Screen) func(http.Handler) http.Handler {
 				return
 			}
 
+			// 使い続けている間は、Cookie も期限が来る前に出し直す（壁掛けの監視画面が途中で止まらない）。
+			auth.RenewSessionCookies(w, r)
 			// ダブルサブミット法の CSRF トークンを保持（GET で初回発行）
 			auth.EnsureCSRFCookie(w, r)
 			// POST のみではなく、すべての state-changing method（POST/PUT/PATCH/DELETE）で
@@ -52,16 +55,49 @@ func RequireScreen(screen auth.Screen) func(http.Handler) http.Handler {
 			// 将来 PUT/DELETE 系エンドポイントが追加されても silent bypass しないよう
 			// safe method 以外を一律検証対象にする。
 			if !isSafeMethod(r.Method) {
+				// 本文が遅れて届く間にセッションが切れた（利用者が消された・権限が変わった）要求には、
+				// 本文を渡さない。後ろの処理は、本文を読むときにエラーを受け取る。
+				if r.Body != nil && r.Body != http.NoBody {
+					entry := r
+					r = r.WithContext(r.Context()) // 受け取った要求の Body は書き換えない
+					r.Body = sessionBody{ReadCloser: entry.Body, alive: func() bool {
+						now, ok := auth.DefaultSessionManager().SessionFromRequest(entry)
+						return ok && now.ID == sess.ID
+					}}
+				}
 				if err := auth.VerifyCSRF(r); err != nil {
 					http.Error(w, "403 Forbidden: CSRF token mismatch", http.StatusForbidden)
 					return
 				}
+				// CSRF の照合は、トークンが URL にあると、本文を読めなくても通る。本文を待つ間に
+				// セッションが切れていないかを、ここでも確かめる。
+				if now, ok := auth.DefaultSessionManager().SessionFromRequest(r); !ok || now.ID != sess.ID {
+					handleUnauthorized(w, r)
+					return
+				}
 			}
 
-			ctx := buildContext(r.Context(), screen, sess.Role, sess.Username, auth.ClientIP(r))
+			ctx := buildContext(auth.WithSession(r.Context(), sess), screen, sess.Role, sess.Username, auth.ClientIP(r))
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// errSessionEnded は、本文が届く前にセッションが切れたことを表す。
+var errSessionEnded = errors.New("session ended while the request body was arriving")
+
+// sessionBody は、読むたびにセッションがまだ有効かを確かめる要求の本文。切れていたら中身を渡さない。
+type sessionBody struct {
+	io.ReadCloser
+	alive func() bool
+}
+
+func (b sessionBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if (n > 0 || err == io.EOF) && !b.alive() {
+		return 0, errSessionEnded
+	}
+	return n, err
 }
 
 func handleUnauthorized(w http.ResponseWriter, r *http.Request) {

@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,6 +56,10 @@ func GetResources(agentID ...string) ResourcesData {
 	d.MemAvail = s.MemAvail
 	d.SwapTotal = s.Swap.Total
 	d.SwapFree = s.SwapFree
+	// /proc を読めないときと、読み始めた 1 回目（CPU は 2 回読んで初めて分かる）は「取れていない」。
+	d.CPUUnavailable = !s.CPUOK
+	d.MemUnavailable = s.Memory.Total == 0
+	d.LoadUnavailable = !s.LoadOK
 
 	// ---- ディスク (df -h /) ----
 	dfOut := strings.TrimSpace(heartdesk.Run("df -h / 2>/dev/null"))
@@ -105,10 +110,11 @@ func humanBytes(b int64) string {
 // リソース系カード
 // =============================================================================
 
+// resourcePoint の cpu・mem は、欄の無い報告では nil（0% と見分けるため）。
 type resourcePoint struct {
 	ts   time.Time
-	cpu  float64
-	mem  float64
+	cpu  *float64
+	mem  *float64
 	disk float64
 }
 
@@ -123,10 +129,22 @@ const reportTailGrace = 15 * time.Minute
 // Agent reports can contain large unrelated collectors; copying all of them
 // for every history point creates avoidable memory pressure.
 type reportSystemRecord struct {
+	ReceivedAt string `json:"received_at"`
 	ReportedAt string `json:"reported_at"`
 	Collectors struct {
 		System json.RawMessage `json:"system"`
 	} `json:"collectors"`
+}
+
+// appendedBefore reports whether the line was appended before from, so that every line
+// above it in the file is older still. Lines are appended on receipt, and an agent can
+// deliver a report hours after it was made: only the time of receipt is in file order.
+func (r reportSystemRecord) appendedBefore(from, reported time.Time) bool {
+	at, err := time.Parse(time.RFC3339, r.ReceivedAt)
+	if err != nil {
+		at = reported
+	}
+	return at.Before(from.Add(-reportTailGrace))
 }
 
 // scanReportFileTail calls fn for each line of f, newest first, reading
@@ -267,7 +285,7 @@ func readResourcePoints(agentID string) ([]resourcePoint, bool) {
 			incomplete = true
 			return true
 		}
-		if ts.Before(cutoff.Add(-reportTailGrace)) {
+		if rec.appendedBefore(cutoff, ts) {
 			return false
 		}
 		if ts.Before(cutoff) {
@@ -304,10 +322,9 @@ func readResourcePoints(agentID string) ([]resourcePoint, bool) {
 	if !found {
 		return nil, scanIncomplete
 	}
-	// Tail scan visits newest first; restore chronological order.
-	for i, j := 0, len(points)-1; i < j; i, j = i+1, j-1 {
-		points[i], points[j] = points[j], points[i]
-	}
+	// Tail scan visits the last received first; restore chronological order.
+	slices.Reverse(points)
+	slices.SortStableFunc(points, func(a, b resourcePoint) int { return a.ts.Compare(b.ts) })
 	return points, incomplete || scanIncomplete
 }
 
@@ -320,7 +337,19 @@ func GetResourceGraph(agentID string) ResourceGraphData {
 
 	type acc struct {
 		sumCPU, sumMem, sumDisk float64
-		cnt                     int
+		cntCPU, cntMem, cnt     int
+	}
+	addPoint := func(a *acc, p resourcePoint) {
+		if p.cpu != nil {
+			a.sumCPU += *p.cpu
+			a.cntCPU++
+		}
+		if p.mem != nil {
+			a.sumMem += *p.mem
+			a.cntMem++
+		}
+		a.sumDisk += p.disk
+		a.cnt++
 	}
 	hourAcc := map[string]*acc{}
 	dayAcc := map[string]*acc{}
@@ -331,19 +360,13 @@ func GetResourceGraph(agentID string) ResourceGraphData {
 			if hourAcc[hk] == nil {
 				hourAcc[hk] = &acc{}
 			}
-			hourAcc[hk].sumCPU += p.cpu
-			hourAcc[hk].sumMem += p.mem
-			hourAcc[hk].sumDisk += p.disk
-			hourAcc[hk].cnt++
+			addPoint(hourAcc[hk], p)
 		}
 		dk := p.ts.Format("2006-01-02")
 		if dayAcc[dk] == nil {
 			dayAcc[dk] = &acc{}
 		}
-		dayAcc[dk].sumCPU += p.cpu
-		dayAcc[dk].sumMem += p.mem
-		dayAcc[dk].sumDisk += p.disk
-		dayAcc[dk].cnt++
+		addPoint(dayAcc[dk], p)
 	}
 
 	ptrRound := func(v, cnt float64) *float64 {
@@ -364,8 +387,8 @@ func GetResourceGraph(agentID string) ResourceGraphData {
 		h24Keys[23-i] = hk
 		if a, ok := hourAcc[hk]; ok && a.cnt > 0 {
 			h24[hk] = ResourcePoint{
-				CPU:  ptrRound(a.sumCPU, float64(a.cnt)),
-				Mem:  ptrRound(a.sumMem, float64(a.cnt)),
+				CPU:  ptrRound(a.sumCPU, float64(a.cntCPU)),
+				Mem:  ptrRound(a.sumMem, float64(a.cntMem)),
 				Disk: ptrRound(a.sumDisk, float64(a.cnt)),
 			}
 		} else {
@@ -381,8 +404,8 @@ func GetResourceGraph(agentID string) ResourceGraphData {
 		d7Keys[6-i] = dk
 		if a, ok := dayAcc[dk]; ok && a.cnt > 0 {
 			d7[dk] = ResourcePoint{
-				CPU:  ptrRound(a.sumCPU, float64(a.cnt)),
-				Mem:  ptrRound(a.sumMem, float64(a.cnt)),
+				CPU:  ptrRound(a.sumCPU, float64(a.cntCPU)),
+				Mem:  ptrRound(a.sumMem, float64(a.cntMem)),
 				Disk: ptrRound(a.sumDisk, float64(a.cnt)),
 			}
 		} else {
@@ -729,7 +752,7 @@ func loadGraphReportsJSONL(agentID string, from, to time.Time) []graphReport {
 		if err != nil {
 			return true
 		}
-		if ts.Before(from.Add(-reportTailGrace)) {
+		if rec.appendedBefore(from, ts) {
 			return false
 		}
 		if ts.Before(from) || ts.After(to) {
@@ -742,10 +765,9 @@ func loadGraphReportsJSONL(agentID string, from, to time.Time) []graphReport {
 		out = append(out, graphReport{ts: ts.In(heartdesk.JST()), sys: sys})
 		return true
 	})
-	// Tail scan visits newest first; restore chronological order.
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
+	// Tail scan visits the last received first; restore chronological order.
+	slices.Reverse(out)
+	slices.SortStableFunc(out, func(a, b graphReport) int { return a.ts.Compare(b.ts) })
 	return out
 }
 
@@ -870,10 +892,15 @@ func buildMetricSeries(reports []graphReport, bucketSec int) []MetricSeries {
 
 	for _, e := range enr {
 		k := bucketKey(e.ts)
-		addAcc(load1Acc, k, e.sys.Load.Load1)
-		addAcc(load5Acc, k, e.sys.Load.Load5)
-		addAcc(load15Acc, k, e.sys.Load.Load15)
-		addAcc(cpuPctAcc, k, e.sys.CPU.UsagePercent)
+		// 欄の無い報告は足さない（平均と線を 0 へ引っぱらない）。
+		if l := e.sys.Load; l.Load1 != nil && l.Load5 != nil && l.Load15 != nil {
+			addAcc(load1Acc, k, *l.Load1)
+			addAcc(load5Acc, k, *l.Load5)
+			addAcc(load15Acc, k, *l.Load15)
+		}
+		if v := e.sys.CPU.UsagePercent; v != nil {
+			addAcc(cpuPctAcc, k, *v)
+		}
 
 		ct := e.sys.CPUTimes
 		if ct.UserPct+ct.SystemPct+ct.IdlePct > 0 {
@@ -888,9 +915,11 @@ func buildMetricSeries(reports []graphReport, bucketSec int) []MetricSeries {
 			addAcc(cpuStealAcc, k, ct.StealPct)
 		}
 
-		addAcc(memUsedAcc, k, float64(e.sys.Memory.UsedKB*1024))
-		addAcc(memAvailAcc, k, float64(e.sys.Memory.AvailableKB*1024))
-		addAcc(memTotalAcc, k, float64(e.sys.Memory.TotalKB*1024))
+		if e.sys.Memory.TotalKB > 0 {
+			addAcc(memUsedAcc, k, float64(e.sys.Memory.UsedKB*1024))
+			addAcc(memAvailAcc, k, float64(e.sys.Memory.AvailableKB*1024))
+			addAcc(memTotalAcc, k, float64(e.sys.Memory.TotalKB*1024))
+		}
 		addAcc(swapUsedAcc, k, float64(e.sys.Swap.UsedKB*1024))
 		addAcc(swapTotalAcc, k, float64(e.sys.Swap.TotalKB*1024))
 

@@ -55,6 +55,8 @@ type CardExtension struct {
 
 type Extensions struct {
 	Cards                  []CardExtension
+	Attention              []AttentionSource
+	Pages                  []HomePage
 	APIs, Actions, Exports []Endpoint
 }
 
@@ -116,7 +118,7 @@ func ValidateExtensions(ext Extensions) error {
 			}
 		}
 	}
-	return nil
+	return validateHomeExtensions(ext, cards)
 }
 
 func builtinAPICollision(api string) bool {
@@ -314,7 +316,7 @@ func (h *Handler) dispatchExtension(w http.ResponseWriter, r *http.Request, e En
 						return
 					}
 				}
-				h.dispatchAPI(w, r, e.AliasFor)
+				h.serveReadAPI(w, r, e.AliasFor)
 			case "export":
 				if targetID := exportCardIDByKey[e.AliasFor]; targetID != "" {
 					if _, allowed := h.authorizeExtension(w, r, cardEndpoint(targetID)); !allowed {

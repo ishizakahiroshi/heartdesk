@@ -12,6 +12,9 @@ import (
 type vendorLicensesResp struct {
 	Entries []vendorLicenseEntry `json:"entries"`
 	Total   int                  `json:"total"`
+	// Revoked は失効中の Agent、Revocable は失効できる Agent（画面の「失効」の欄に出す）。
+	Revoked   []vendorRevokedAgent `json:"revoked"`
+	Revocable []string             `json:"revocable"`
 }
 
 type vendorLicenseEntry struct {
@@ -25,7 +28,7 @@ type vendorLicenseEntry struct {
 	Reason    string `json:"reason"`
 }
 
-func GetVendorLicenses(r *http.Request, _ *config.AppConfig) interface{} {
+func GetVendorLicenses(r *http.Request, appCfg *config.AppConfig) interface{} {
 	if auth.Role(middleware.GetRole(r.Context())) != auth.RoleVendorStaff {
 		return map[string]string{"error": "forbidden"}
 	}
@@ -65,5 +68,5 @@ func GetVendorLicenses(r *http.Request, _ *config.AppConfig) interface{} {
 		})
 	}
 
-	return vendorLicensesResp{Entries: result, Total: len(result)}
+	return vendorLicensesResp{Entries: result, Total: len(result), Revoked: revokedAgentRows(), Revocable: revocableAgentIDs(src, appCfg)}
 }

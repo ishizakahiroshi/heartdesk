@@ -136,6 +136,24 @@ func (h *Handler) dispatchAPI(w http.ResponseWriter, r *http.Request, api string
 		_ = json.NewEncoder(w).Encode(GetInventory(rawAgentID))
 		return
 	}
+	// The change log also always refers to reported agents. Card ACL, agent_id format and
+	// tenant boundary were checked above, in the same places as inventory.
+	if api == "state_changes" || api == "state_current" {
+		h.serveStateAPI(w, r, api, rawAgentID)
+		return
+	}
+	if api == "egress_peers" {
+		h.serveEgressAPI(w, r, rawAgentID)
+		return
+	}
+	if api == "lan_watch" {
+		h.serveLanAPI(w, r, rawAgentID)
+		return
+	}
+	if api == "attention" {
+		h.serveAttentionAPI(w, r)
+		return
+	}
 	if endpoint, ok := endpointByName(extensionRegistry.APIs, api); ok {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
@@ -337,6 +355,8 @@ func resolveCardIDForAPI(api string) (cardID string, mapped bool) {
 	switch api {
 	case "inventory":
 		return navmeta.CardSecUpdates, true
+	case "state_current":
+		return navmeta.CardSecStateChanges, true
 	case "backups", "disk":
 		return navmeta.CardSecDatabase, true
 	case "r2_metrics":
@@ -361,7 +381,7 @@ func resolveCardIDForAPI(api string) (cardID string, mapped bool) {
 		return navmeta.CardSecIPMgmt, true
 	case "nginx_url_detail":
 		return navmeta.CardSecNginxLog, true
-	case "agent_overview", "agent_memo", "scheduler_states", "wall_summary", "wall_detail", "wall_settings":
+	case "agent_overview", "agent_memo", "attention", "scheduler_states", "wall_summary", "wall_detail", "wall_settings":
 		return "", true
 	case "user_mgmt_catalog":
 		return navmeta.CardSecUserMgmt, true
@@ -390,19 +410,22 @@ func (h *Handler) requireAPIComponent(w http.ResponseWriter, r *http.Request, ap
 
 func (h *Handler) requireAPICard(w http.ResponseWriter, r *http.Request, api string) bool {
 	// カード ACL。未マップ API は合成 ID で fail-open しない。
-	if sess, ok := auth.DefaultSessionManager().SessionFromRequest(r); ok {
-		cardID, mapped := resolveCardIDForAPI(api)
-		if !mapped {
-			// 明示マップ外は vendor 専用 API 以外を拒否（未知キーのすり抜け防止）。
-			// switch / map に存在するサブ API は resolveCardIDForAPI 側で親カードへマップする。
-			if !isVendorAPI(api) {
-				http.Error(w, "forbidden", http.StatusForbidden)
-				return false
-			}
-		} else if cardID != "" && normalizeCardModes(sess.CardModes)[cardID] == "hidden" {
+	sess, ok := auth.DefaultSessionManager().SessionFromRequest(r)
+	if !ok {
+		http.Error(w, `{"error":"login required"}`, http.StatusUnauthorized)
+		return false
+	}
+	cardID, mapped := resolveCardIDForAPI(api)
+	if !mapped {
+		// 明示マップ外は vendor 専用 API 以外を拒否（未知キーのすり抜け防止）。
+		// switch / map に存在するサブ API は resolveCardIDForAPI 側で親カードへマップする。
+		if !isVendorAPI(api) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return false
 		}
+	} else if cardID != "" && normalizeCardModes(sess.CardModes)[cardID] == "hidden" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return false
 	}
 
 	return true

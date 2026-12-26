@@ -3138,8 +3138,6 @@ tr.authz-edit-panel-row > td {
 }
 .vtn-status-ok .vtn-dot,
 .vtn-status-ok.vtn-dot { background: #27ae60; }
-.vtn-status-warn .vtn-dot,
-.vtn-status-warn.vtn-dot { background: #f39c12; }
 .vtn-status-alert .vtn-dot,
 .vtn-status-alert.vtn-dot { background: #e74c3c; }
 .vtn-status-unknown .vtn-dot,
@@ -3159,7 +3157,6 @@ tr.authz-edit-panel-row > td {
 .vag-table td { font-size: 0.82rem; }
 .vag-status { display: inline-block; padding: 1px 7px; border-radius: 3px; font-size: 0.78rem; font-weight: 600; }
 .vag-status-ok { background: rgba(39,174,96,.15); color: #27ae60; }
-.vag-status-warn { background: rgba(243,156,18,.15); color: #f39c12; }
 .vag-status-alert { background: rgba(231,76,60,.15); color: #e74c3c; }
 .vag-status-unknown { background: var(--bg-input); color: var(--text-secondary); }
 .vag-build { display: inline-block; padding: 1px 7px; border-radius: 3px; font-size: 0.78rem; font-weight: 600; }
@@ -3191,6 +3188,7 @@ tr.authz-edit-panel-row > td {
 .vlm-form-actions { display: flex; gap: 8px; margin-bottom: 8px; }
 .vlm-btn-revoke { color: #e74c3c !important; border-color: #e74c3c !important; }
 .vlm-result-ok { color: #27ae60; font-size: 0.85rem; }
+.card p.vlm-note { color: var(--text-secondary); font-size: 0.8rem; margin: 0 0 8px; }
 .vlm-key-result { margin-top: 10px; padding: 10px; background: var(--bg-input); border-radius: 5px; border: 1px solid var(--border-color); }
 .vlm-key-once-notice { color: #f39c12; font-size: 0.82rem; font-weight: 600; margin-bottom: 6px; }
 .vlm-key-box { background: var(--bg-primary); padding: 8px 10px; border-radius: 4px; border: 1px solid var(--border-color); word-break: break-all; }
@@ -3255,6 +3253,15 @@ tr.authz-edit-panel-row > td {
 .vcc-source,
 .vcc-hint { font-size: 0.82rem; color: var(--text-secondary); }
 .vcc-pkg { font-size: 0.8rem; line-height: 1.5; }
+
+/* ---- sec-state-changes (stc-*) ---- */
+.stc-table td { overflow-wrap: anywhere; }
+.stc-value { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.76rem; color: var(--text-secondary); }
+.stc-stranger { color: #f44336; }
+.stc-current { margin-top: 12px; }
+.stc-current > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.stc-section { margin: 4px 0 4px 8px; }
+.stc-section > summary { cursor: pointer; padding: 4px 0; }
 
 /* SSL 手動更新ボタンの状態色を意味色トークン/状態クラスへ集約（JS の inline hex を置換）。 */
 :root,

@@ -38,6 +38,12 @@ type aptState struct {
 	MaintenanceLeft bool    `json:"maintenance_left_on"`
 }
 
+// maintenanceAlreadyOn は、occ maintenance:mode --on の出力から、前から入っていたかを読む。
+// 前から入っていても終了コードは 0 で、文だけが変わる（enabled / already enabled）。
+func maintenanceAlreadyOn(output string) bool {
+	return strings.Contains(output, "Maintenance mode already enabled")
+}
+
 // apt 管理ジョブの状態ファイル・ログの置き場所。HEARTDESK_BASE_DIR 基準（未設定なら /var/lib/heartdesk 配下）。
 func defaultAptStateDir() string  { return heartdesk.PathOrDefault("data/json") }
 func defaultAptStatePath() string { return heartdesk.PathOrDefault("data/json/apt_update_state.json") }
@@ -61,17 +67,20 @@ func RunAptUpgradeManaged(ctx context.Context, _ *config.SchedulerConfig, mode s
 		return fmt.Errorf("apt log dir create failed: %w", err)
 	}
 
+	prev := readState(statePath)
+
 	// Unix 系では flock で多重起動防止。非 Unix 環境では no-op。
 	unlock, err := filelock.Acquire(lockPath)
 	if err != nil {
 		if errors.Is(err, filelock.ErrLocked) {
 			now := time.Now().Format(time.RFC3339)
 			writeState(statePath, aptState{
-				Status:    "already_running",
-				Mode:      mode,
-				StartedAt: now,
-				LogPath:   "",
-				Summary:   "apt managed job is already running",
+				Status:          "already_running",
+				Mode:            mode,
+				StartedAt:       now,
+				LogPath:         "",
+				Summary:         "apt managed job is already running",
+				MaintenanceLeft: prev.MaintenanceLeft,
 			})
 			return nil
 		}
@@ -111,10 +120,11 @@ func RunAptUpgradeManaged(ctx context.Context, _ *config.SchedulerConfig, mode s
 	summary := extractAptSummary(logPath)
 	exitCode := rc
 
+	var offErr error
 	if rc == 0 {
 		if hasOCC {
-			// 失敗の内容は occRun が logF に残す。状態ファイルの扱いは従来どおり。
-			_ = occRun(logF, "maintenance:mode", "--off")
+			// 失敗の内容は occRun が logF に残す。
+			offErr = occRun(logF, "maintenance:mode", "--off")
 		}
 		writeState(statePath, aptState{
 			Status:          "success",
@@ -124,9 +134,13 @@ func RunAptUpgradeManaged(ctx context.Context, _ *config.SchedulerConfig, mode s
 			ExitCode:        &exitCode,
 			LogPath:         logPath,
 			Summary:         summary,
-			MaintenanceLeft: false,
+			MaintenanceLeft: offErr != nil,
 		})
 	} else {
+		left := failure != nil && failure.MaintenanceLeft
+		if failure != nil && failure.OCCFailed {
+			left = prev.MaintenanceLeft // occ が答えないので、前の回に分かっていたことを残す
+		}
 		writeState(statePath, aptState{
 			Status:          "failed",
 			Mode:            mode,
@@ -135,7 +149,7 @@ func RunAptUpgradeManaged(ctx context.Context, _ *config.SchedulerConfig, mode s
 			ExitCode:        &exitCode,
 			LogPath:         logPath,
 			Summary:         summary,
-			MaintenanceLeft: hasOCC,
+			MaintenanceLeft: left,
 		})
 	}
 	logLine(fmt.Sprintf("=== finished: %s (rc=%d) ===", finishedAt, rc))
@@ -148,6 +162,9 @@ func RunAptUpgradeManaged(ctx context.Context, _ *config.SchedulerConfig, mode s
 		}
 		return fmt.Errorf("apt %s failed with exit code %d", mode, rc)
 	}
+	if offErr != nil {
+		return fmt.Errorf("apt %s succeeded but Nextcloud is still in maintenance mode: %w", mode, offErr)
+	}
 	return nil
 }
 
@@ -155,6 +172,10 @@ func RunAptUpgradeManaged(ctx context.Context, _ *config.SchedulerConfig, mode s
 type aptStepFailure struct {
 	Step string
 	Tail string
+	// MaintenanceLeft は、Nextcloud がメンテナンス表示のまま残っているかを表す。
+	MaintenanceLeft bool
+	// OCCFailed は、最初の maintenance:mode --on が失敗し、いまの表示が分からないことを表す。
+	OCCFailed bool
 }
 
 func (f aptStepFailure) String() string {
@@ -192,16 +213,24 @@ func aptGetCommand(args ...string) (string, []string) {
 
 // runAptSteps は maintenance:mode（occ がある場合のみ）→ apt-get update → apt-get <mode> を実行する。
 // 失敗したときは終了コードと、どの手順がなぜ失敗したか（出力の末尾つき）を返す。
+// apt-get update の失敗では、この回はまだ何も入れ替えていないので、この回が入れた maintenance:mode を戻す。
+// 前から入っていた分は戻さない（前の回の入れ替えが途中のままか、人が入れている）。
+// apt-get <mode> の途中の失敗では、入れ替えが途中のことがあるので戻さない。
 func runAptSteps(ctx context.Context, logF io.Writer, mode string, withOCC bool) (int, *aptStepFailure) {
 	logLine := func(s string) { _, _ = fmt.Fprintln(logF, s) }
+	wasOn := false
 	if withOCC {
-		if rc, f := runStep(ctx, logF, "occ maintenance:mode --on", occCommand, "maintenance:mode", "--on"); rc != 0 {
+		out := &tailBuffer{max: aptFailureTailBytes}
+		if rc, f := runStep(ctx, io.MultiWriter(logF, out), "occ maintenance:mode --on", occCommand, "maintenance:mode", "--on"); rc != 0 {
+			f.OCCFailed = true
 			return 1, f
 		}
+		wasOn = maintenanceAlreadyOn(out.String())
 	} else {
 		logLine(fmt.Sprintf("occ not found at %s: skip maintenance:mode (Nextcloud なし)", occScriptPath))
 	}
 	if rc, f := runStep(ctx, logF, "apt-get update", aptGetCommand, "update"); rc != 0 {
+		f.MaintenanceLeft = withOCC && (wasOn || occRun(logF, "maintenance:mode", "--off") != nil)
 		return rc, f
 	}
 	rc, f := runStep(ctx, logF, "apt-get "+mode, aptGetCommand,
@@ -209,6 +238,9 @@ func runAptSteps(ctx context.Context, logF io.Writer, mode string, withOCC bool)
 		"-o", "Dpkg::Options::=--force-confdef",
 		"-y", mode,
 	)
+	if f != nil {
+		f.MaintenanceLeft = withOCC
+	}
 	return rc, f
 }
 
@@ -284,6 +316,15 @@ func extractAptSummary(logPath string) string {
 		}
 	}
 	return ""
+}
+
+// readState は前の回の状態を読む。無い・読めないときは空を返す。
+func readState(path string) aptState {
+	var s aptState
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(raw, &s)
+	}
+	return s
 }
 
 func writeState(path string, s aptState) {

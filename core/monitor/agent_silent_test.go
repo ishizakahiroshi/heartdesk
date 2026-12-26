@@ -133,7 +133,7 @@ func TestAgentLivenessForAlertsReadsStoredReports(t *testing.T) {
 		return nil
 	}
 
-	got, err := agentLivenessForAlerts(cfg, latest)
+	got, err := agentLivenessForAlerts(cfg, latest, noBootTime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,8 +168,21 @@ func TestAgentLivenessForAlertsReadsStoredReports(t *testing.T) {
 		t.Errorf("alpha-broken = %+v, want a zero last_seen for an unreadable time", a)
 	}
 
-	if got, err := agentLivenessForAlerts(nil, latest); got != nil || err != nil {
+	if got, err := agentLivenessForAlerts(nil, latest, noBootTime); got != nil || err != nil {
 		t.Errorf("nil config = %v, %v; want nil, nil", got, err)
+	}
+}
+
+// ふだん電源を切る機械（intermittent）は、報告が止まっても知らせない。
+func TestIntermittentAgentIsNotJudged(t *testing.T) {
+	t.Setenv("HEARTDESK_BASE_DIR", t.TempDir())
+	const id = "alpha-vps-pc"
+	for _, intermittent := range []bool{true, false} {
+		cfg := &config.AppConfig{Agents: map[string]config.AgentConfig{id: {AgentID: id, Intermittent: intermittent}}}
+		live, err := agentLivenessForAlerts(cfg, func(string) *agentReportRecord { return nil }, noBootTime)
+		if err != nil || len(live) != 1 || (live[0].Threshold == 0) != intermittent {
+			t.Errorf("intermittent=%v: %+v %v", intermittent, live, err)
+		}
 	}
 }
 
@@ -195,7 +208,7 @@ func TestDefaultEnabledRulesMatchAlerts(t *testing.T) {
 	}
 }
 
-// 設定に書いていない agent_silent は、画面に「有効」で出る。資源しきい値のほかのルールは出ない。
+// 設定に書いていない agent_silent は、画面に「有効」で出る。ほかのルールは今までどおり。
 func TestLoadAlertRulesShowsAgentSilentEnabledWhenUnsaved(t *testing.T) {
 	cfg := newPersistConfig(t) // memory_high と account_lockout だけが保存されている
 
@@ -203,12 +216,12 @@ func TestLoadAlertRulesShowsAgentSilentEnabledWhenUnsaved(t *testing.T) {
 	if r, ok := f.Rules["agent_silent"]; !ok || !r.Enabled || !r.NotifyRecovery {
 		t.Fatalf("unsaved agent_silent = %+v (present=%v), want enabled with recovery notice", r, ok)
 	}
-	// 資源しきい値の指標も、判定側と同じく初めから有効。
-	if r := f.Rules["disk_high"]; !r.Enabled || !r.NotifyRecovery || r.SustainSec != 900 {
-		t.Fatalf("unsaved disk_high = %+v, want enabled as in the evaluator", r)
-	}
-	if _, ok := f.Rules["inventory_changed"]; ok {
+	if _, ok := f.Rules["nc_mass_access"]; ok {
 		t.Fatal("other unsaved rules must not appear as saved")
+	}
+	// CPU・メモリ・ディスクなどのしきい値も、初めから有効（判定する側と同じ）。
+	if r, ok := f.Rules["disk_high"]; !ok || !r.Enabled || !r.NotifyRecovery || r.Threshold != 92 || r.SustainSec != 900 {
+		t.Fatalf("unsaved disk_high = %+v (present=%v), want enabled with its default threshold", r, ok)
 	}
 	if !f.Rules["memory_high"].Enabled {
 		t.Fatal("saved rules must be kept")
@@ -263,22 +276,4 @@ func TestSaveAlertRulesKeepsOrTurnsOffAgentSilent(t *testing.T) {
 		t.Fatalf("after turning it off: agent_silent = %+v (present=%v), want saved as off", r, ok)
 	}
 	assertSMTPAndLockoutKept(t, cfg)
-}
-
-// 電源を切るのがふだんの機械は、報告が止まっても知らせの材料に入れない。
-func TestAgentLivenessForAlertsSkipsIntermittentAgents(t *testing.T) {
-	cfg := &config.AppConfig{Agents: map[string]config.AgentConfig{
-		"alpha-pc":  {AgentID: "alpha-pc", AgentType: "vps", Intermittent: true},
-		"alpha-vps": {AgentID: "alpha-vps", AgentType: "vps"},
-	}}
-	seen := time.Now().Add(-time.Hour).Format(time.RFC3339)
-	got, err := agentLivenessForAlerts(cfg, func(id string) *agentReportRecord {
-		return &agentReportRecord{AgentID: id, AgentType: "vps", ReceivedAt: seen}
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || got[0].AgentID != "alpha-vps" {
-		t.Errorf("liveness = %+v, want only alpha-vps", got)
-	}
 }

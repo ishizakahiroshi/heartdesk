@@ -11,6 +11,7 @@ import (
 	"github.com/ishizakahiroshi/heartdesk/internal/config"
 	"github.com/ishizakahiroshi/heartdesk/internal/middleware"
 	"github.com/ishizakahiroshi/heartdesk/internal/navmeta"
+	"github.com/ishizakahiroshi/heartdesk/internal/routing"
 )
 
 type apiCardRender struct {
@@ -20,7 +21,7 @@ type apiCardRender struct {
 
 // ssrCardByID は Card ID → SSR データ取得関数のマップ（server-detail 画面で使用）
 var ssrCardByID = map[string]apiCardRender{
-	navmeta.CardSecAgentStatus:       {data: func(cfg *config.AppConfig) interface{} { return GetAgentStatusForConfig(cfg) }},
+	navmeta.CardSecAgentStatus:       {},
 	navmeta.CardSecUpdates:           {},
 	navmeta.CardSecRealtimeMonitor:   {},
 	navmeta.CardSecNotificationRules: {data: func(cfg *config.AppConfig) interface{} { return GetNotificationRulesCardData(cfg) }},
@@ -61,6 +62,10 @@ func buildServerDetailCards(h *Handler, visibleCards []navmeta.MonitorCardMeta, 
 			continue
 		}
 		switch card.ID {
+		case navmeta.CardSecAgentStatus:
+			if len(requests) > 0 && requests[0] != nil {
+				data = agentStatusForRequest(h.appCfg, requests[0])
+			}
 		case navmeta.CardSecStorageForecast:
 			data = GetStorageForecast(reportAgentID)
 		case navmeta.CardSecUpdates:
@@ -79,6 +84,24 @@ func buildServerDetailCards(h *Handler, visibleCards []navmeta.MonitorCardMeta, 
 		cards[card.ID] = h.renderCard(navmeta.TemplateNameFromID(card.ID), data)
 	}
 	return cards
+}
+
+// agentStatusForRequest は、セッションのテナントの agent だけの死活を返す（vendor_staff は全件）。
+// 集約した Monitor で、ほかのテナントのサーバーの ID・名前・最終報告時刻を見せないため。
+// tenants.toml が無い構成ではセッションのテナントが常に空で、分けるテナントも無いので、絞らずに全件を返す。
+func agentStatusForRequest(cfg *config.AppConfig, r *http.Request) []AgentLastSeen {
+	rows := []AgentLastSeen{}
+	sess, ok := auth.DefaultSessionManager().SessionFromRequest(r)
+	if !ok {
+		return rows
+	}
+	singleTenant := len(routing.AllTenants()) == 0
+	for _, row := range GetAgentStatusForConfig(cfg) {
+		if singleTenant || checkAgentTenantBoundary(sess.Role, sess.TenantID, row.AgentID) {
+			rows = append(rows, row)
+		}
+	}
+	return rows
 }
 
 // renderCard はテンプレート名を指定してカードHTMLを生成し template.HTML を返す
@@ -105,12 +128,14 @@ func (h *Handler) APICard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// セッションのCardModesで hidden なら返さない
-	if sess, hasSess := auth.DefaultSessionManager().SessionFromRequest(r); hasSess {
-		cardModes := normalizeCardModes(sess.CardModes)
-		if cardModes[cardMeta.ID] == "hidden" {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
+	sess, ok := auth.DefaultSessionManager().SessionFromRequest(r)
+	if !ok {
+		http.Error(w, "login required", http.StatusUnauthorized)
+		return
+	}
+	if normalizeCardModes(sess.CardModes)[cardMeta.ID] == "hidden" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
 	}
 	var data interface{}
 	agentID := strings.TrimSpace(r.URL.Query().Get("agent"))
@@ -166,7 +191,7 @@ func (h *Handler) APICard(w http.ResponseWriter, r *http.Request) {
 		data = GetStorageForecast(reportAgentID)
 	default:
 		if cardMeta.ID == navmeta.CardSecAgentStatus {
-			data = GetAgentStatusForConfig(h.appCfg)
+			data = agentStatusForRequest(h.appCfg, r)
 		} else if cardMeta.ID == navmeta.CardSecNotificationRules {
 			data = GetNotificationRulesCardData(h.appCfg)
 		} else if cardMeta.ID == navmeta.CardSecDatabase {

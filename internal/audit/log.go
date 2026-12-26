@@ -34,6 +34,11 @@ const (
 	logFilePrefix    = "audit_log.jsonl."
 	defaultListLimit = 200
 	maxListLimit     = 5000
+	// maxFieldRunes は 1 項目に残す長さの上限。認証前の入力（URL の ? 以降など）がそのまま入るので、
+	// 1 行が読み手の上限を超えないように切り詰める。
+	maxFieldRunes = 2048
+	// maxLineBytes は 1 行として読む長さの上限。超える行はその行だけを飛ばす。
+	maxLineBytes = 1024 * 1024
 )
 
 type Event struct {
@@ -108,6 +113,7 @@ func Append(rec Event) {
 	}
 	rec.Result = normalizeResult(rec.Result)
 	rec.Metadata = normalizeMetadata(rec.Metadata)
+	truncateFields(&rec)
 
 	b, err := json.Marshal(rec)
 	if err != nil {
@@ -133,6 +139,30 @@ func Append(rec Event) {
 	if _, err := f.Write(b); err != nil {
 		log.Printf("audit: write %s failed: %v", path, err)
 	}
+}
+
+func truncateFields(rec *Event) {
+	for _, p := range []*string{&rec.Event, &rec.User, &rec.Role, &rec.IP, &rec.Method, &rec.Path, &rec.Query, &rec.Message} {
+		*p = truncate(*p)
+	}
+	for k, v := range rec.Metadata {
+		rec.Metadata[k] = truncate(v)
+	}
+}
+
+// truncate は maxFieldRunes を超える分を切り落とし、切ったことが分かるように「…」を付ける。
+func truncate(s string) string {
+	if len(s) <= maxFieldRunes {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if n == maxFieldRunes {
+			return s[:i] + "…"
+		}
+		n++
+	}
+	return s
 }
 
 // writeTargetPath は現在書き込むべき audit_log.jsonl.YYYY-MM-DD 絶対パスを返す。
@@ -282,24 +312,39 @@ func readMatching(fpath, user, event, result, query string, from, to *time.Time,
 	}
 	defer f.Close()
 
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
+	br := bufio.NewReaderSize(f, 64*1024)
+	for {
+		line, readErr := readLine(br)
 		var rec Event
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			continue
+		if len(line) > 0 && json.Unmarshal(line, &rec) == nil && match(rec, user, event, result, query, from, to) {
+			*out = append(*out, rec)
 		}
-		if !match(rec, user, event, result, query, from, to) {
-			continue
+		if readErr == io.EOF {
+			return nil
 		}
-		*out = append(*out, rec)
+		if readErr != nil {
+			return readErr
+		}
 	}
-	return sc.Err()
+}
+
+// readLine は改行までの 1 行を返す。maxLineBytes を超える行は中身を捨てて空で返し、
+// 続きの行から読めるようにする（1 行のために監査ログの全体が読めなくなるのを防ぐ）。
+func readLine(br *bufio.Reader) ([]byte, error) {
+	var line []byte
+	tooLong := false
+	for {
+		chunk, isPrefix, err := br.ReadLine()
+		if len(line)+len(chunk) > maxLineBytes {
+			tooLong, line = true, nil
+		}
+		if !tooLong {
+			line = append(line, chunk...)
+		}
+		if err != nil || !isPrefix {
+			return line, err
+		}
+	}
 }
 
 // WriteCSV は監査ログを CSV で書き出す。先頭に BOM を付け、全セルを数式インジェクション対策に通す。

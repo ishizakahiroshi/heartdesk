@@ -383,19 +383,19 @@ func TestVerifyCurrentPasswordLockout(t *testing.T) {
 	useNCSessionTestDefaults(t, map[string]User{"alice": alice})
 	lm := useLockoutTestManager(t)
 
-	if err := VerifyCurrentPassword("alice", "wrong-guess", "192.0.2.1"); err == nil || errors.Is(err, ErrCurrentPasswordLocked) {
+	if _, err := VerifyCurrentPassword("alice", "wrong-guess", "192.0.2.1"); err == nil || errors.Is(err, ErrCurrentPasswordLocked) {
 		t.Fatalf("first wrong guess: err = %v, want a plain mismatch", err)
 	}
-	if err := VerifyCurrentPassword("alice", "synthetic-pass-1", "192.0.2.1"); err != nil {
+	if _, err := VerifyCurrentPassword("alice", "synthetic-pass-1", "192.0.2.1"); err != nil {
 		t.Fatalf("correct password: %v", err)
 	}
 	if lm.IsLocked("alice", "192.0.2.1", time.Now()) {
 		t.Fatal("should not be locked")
 	}
 	for i := 0; i < defaultLockoutThreshold; i++ {
-		_ = VerifyCurrentPassword("alice", "wrong-guess", "192.0.2.1")
+		_, _ = VerifyCurrentPassword("alice", "wrong-guess", "192.0.2.1")
 	}
-	if err := VerifyCurrentPassword("alice", "synthetic-pass-1", "192.0.2.1"); !errors.Is(err, ErrCurrentPasswordLocked) {
+	if _, err := VerifyCurrentPassword("alice", "synthetic-pass-1", "192.0.2.1"); !errors.Is(err, ErrCurrentPasswordLocked) {
 		t.Fatalf("after the limit: err = %v, want ErrCurrentPasswordLocked", err)
 	}
 }

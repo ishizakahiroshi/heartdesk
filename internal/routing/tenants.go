@@ -1,6 +1,8 @@
 package routing
 
 import (
+	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -62,23 +64,38 @@ func AllTenants() []TenantConfig {
 }
 
 func loadTenants() []TenantConfig {
+	tenants, err := readTenants()
+	if err != nil {
+		log.Printf("routing: %v", err)
+	}
+	return tenants
+}
+
+// ValidateTenantsFile は起動時に tenants.toml が読めるかを確かめる。ファイルが無いのは正常
+// （単一テナント環境等）。在るのに読めない・壊れているときはエラーを返す（起動を止めるため）。
+func ValidateTenantsFile() error {
+	_, err := readTenants()
+	return err
+}
+
+func readTenants() ([]TenantConfig, error) {
 	dir := strings.TrimSpace(heartdesk.Env("HEARTDESK_CONFIG_DIR"))
 	if dir == "" {
 		dir = heartdesk.PathOrDefault("config")
 	}
-	path := filepath.Join(dir, "tenants.toml")
-
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(filepath.Join(dir, "tenants.toml"))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
 	if err != nil {
-		// ファイルなしは想定内（単一テナント環境等）
-		return nil
+		return nil, fmt.Errorf("tenants.toml を読めません: %w", err)
 	}
 
 	var tf tenantsFile
 	if _, err := toml.Decode(string(data), &tf); err != nil {
-		return nil
+		return nil, fmt.Errorf("tenants.toml の書き方に誤りがあります: %w", err)
 	}
-	return tf.Tenants
+	return tf.Tenants, nil
 }
 
 // GetTenantBySlug はスラッグでテナントを検索する。見つからなければ nil を返す。

@@ -31,27 +31,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			h.dispatchAction(w, r, api)
 		} else {
-			h.dispatchAPI(w, r, api)
+			h.serveReadAPI(w, r, api)
 		}
 		return
 	}
 	// ?r2_metrics=1 → PHP互換の旧エンドポイント（shared.js が ?r2_metrics=1 で呼び出す）
 	// ?api=r2_metrics と同じ component/card/agent/tenant ゲート。
 	if r.URL.Query().Has("r2_metrics") {
-		if !h.requireAPIComponent(w, r, "r2_metrics") {
-			return
-		}
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		if !h.requireAPICard(w, r, "r2_metrics") {
-			return
-		}
-		agentID := strings.TrimSpace(r.URL.Query().Get("agent"))
-		if agentID != "" && !isValidAgentID(agentID) {
-			http.Error(w, `{"error":"invalid agent"}`, http.StatusBadRequest)
-			return
-		}
-		if agentID != "" && !enforceAgentTenantBoundary(r, agentID) {
-			http.Error(w, `{"error":"forbidden agent"}`, http.StatusForbidden)
+		agentID, ok := h.authorizeCardAPI(w, r, "r2_metrics")
+		if !ok {
 			return
 		}
 		if h.appCfg.IsLocalAgent(agentID) {
@@ -62,12 +50,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// ?view=home → いま手を打つことだけを出すホーム
 	// ?view=agents_overview → 全サーバー概要画面
 	// ?view=server_detail → サーバー詳細画面
 	// ?view=server_doc|security_doc → docs/infra の設計書ビュー
 	if view := r.URL.Query().Get("view"); view != "" {
 		if view == "wall" {
 			h.renderWallView(w, r)
+			return
+		}
+		if view == viewHome {
+			h.renderHome(w, r)
 			return
 		}
 		if view == "agents_overview" {
@@ -108,10 +101,56 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Handler) Monitor(w http.ResponseWriter, r *http.Request) {
-	if h.appCfg != nil && h.appCfg.UI.DefaultAgent != "" {
-		http.Redirect(w, r, h.routes.MonitorBase+"/?view=server_detail&agent="+h.appCfg.UI.DefaultAgent, http.StatusFound)
+// authorizeCardAPI は、カードに紐づく GET API の component → カード → ?agent= の形式 → テナント境界を、
+// dispatchAPI と同じ順で確かめる。断ったときは応答を書いて ok=false を返す。
+func (h *Handler) authorizeCardAPI(w http.ResponseWriter, r *http.Request, api string) (agentID string, ok bool) {
+	if !h.requireAPIComponent(w, r, api) {
+		return "", false
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if !h.requireAPICard(w, r, api) {
+		return "", false
+	}
+	agentID = strings.TrimSpace(r.URL.Query().Get("agent"))
+	if agentID != "" && !isValidAgentID(agentID) {
+		http.Error(w, `{"error":"invalid agent"}`, http.StatusBadRequest)
+		return "", false
+	}
+	if agentID != "" && !enforceAgentTenantBoundary(r, agentID) {
+		http.Error(w, `{"error":"forbidden agent"}`, http.StatusForbidden)
+		return "", false
+	}
+	return agentID, true
+}
+
+// serveReadAPI は、セッションによって見せる範囲を絞る GET API をここで判定してから dispatchAPI へ渡す。
+// 拡張の別名（AliasFor）からも、同じ判定を通るようにここを呼ぶ。
+func (h *Handler) serveReadAPI(w http.ResponseWriter, r *http.Request, api string) {
+	// ntfy の宛先と知っている端末の一覧を含むので、保存（wall_settings_save）と同じく vendor_staff だけが読める。
+	if api == "wall_settings" {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		if requireVendorStaff(w, r) {
+			return
+		}
+	}
+	// カード（agentStatusForRequest）と同じく、テナントの利用者には自分のテナントの agent だけを返す。
+	if api == "agent_status" {
+		if _, ok := h.authorizeCardAPI(w, r, api); !ok {
+			return
+		}
+		if err := json.NewEncoder(w).Encode(agentStatusForRequest(h.appCfg, r)); err != nil {
+			log.Printf("ERROR: monitor: api/%s encode error: %v", api, err)
+		}
 		return
 	}
-	http.Redirect(w, r, h.routes.MonitorBase+"/?view=agents_overview", http.StatusFound)
+	h.dispatchAPI(w, r, api)
+}
+
+// Monitor は入口（/monitor/）。[ui] default_view のホームを開ける人はホームへ、ほかの人は今までの入口へ送る。
+func (h *Handler) Monitor(w http.ResponseWriter, r *http.Request) {
+	if h.appCfg != nil && h.appCfg.UI.DefaultView == viewHome && mayOpenHome(r) {
+		http.Redirect(w, r, h.routes.MonitorBase+"/?view="+viewHome, http.StatusFound)
+		return
+	}
+	http.Redirect(w, r, h.oldEntrance(), http.StatusFound)
 }

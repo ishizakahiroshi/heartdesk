@@ -70,6 +70,45 @@ func TestResourceHistorySkipsUnchangedOldFilesAndRejectsCorruption(t *testing.T)
 	}
 }
 
+// 何時間も遅れて届いた報告が間にはさまっても、その前の記録を読み落とさず、時刻の順に並べる。
+func TestResourceHistoryReadsPastLateReports(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("HEARTDESK_BASE_DIR", base)
+	dir := filepath.Join(base, "data", "json", "agent_reports")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Second)
+	var body strings.Builder
+	add := func(received, reported time.Duration, cpu int) {
+		fmt.Fprintf(&body, `{"received_at":%q,"reported_at":%q,"collectors":{"system":{"cpu":{"usage_percent":%d},"disk":[{"mount_point":"/","usage_percent":25}]}}}`+"\n",
+			now.Add(-received).Format(time.RFC3339), now.Add(-reported).Format(time.RFC3339), cpu)
+	}
+	add(9*24*time.Hour, 9*24*time.Hour, 1) // 見る範囲より前に受け取った
+	add(50*time.Minute, 50*time.Minute, 2)
+	add(20*time.Minute, 8*24*time.Hour, 3) // 範囲より前の値が、今ごろ届いた
+	add(15*time.Minute, 55*time.Minute, 4) // 範囲の中の値が、遅れて届いた
+	add(time.Minute, time.Minute, 5)
+	if err := os.WriteFile(filepath.Join(dir, "report_alpha-vps-host_202611.jsonl"), []byte(body.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	points, incomplete := readResourcePoints("alpha-vps-host")
+	got := []float64{}
+	for _, p := range points {
+		got = append(got, *p.cpu)
+	}
+	if fmt.Sprint(got) != "[4 2 5]" || incomplete {
+		t.Errorf("seven days: %v incomplete=%v", got, incomplete)
+	}
+	got = nil
+	for _, r := range loadGraphReportsJSONL("alpha-vps-host", now.Add(-time.Hour), now) {
+		got = append(got, *r.sys.CPU.UsagePercent)
+	}
+	if fmt.Sprint(got) != "[4 2 5]" {
+		t.Errorf("one hour: %v", got)
+	}
+}
+
 func BenchmarkResourceHistory(b *testing.B) {
 	base := b.TempDir()
 	b.Setenv("HEARTDESK_BASE_DIR", base)
@@ -171,8 +210,8 @@ func TestGraphReportsTailStopsAtWindow(t *testing.T) {
 		t.Fatalf("got %d reports, want 3 recent ones", len(got))
 	}
 	for i, want := range []float64{10, 20, 30} {
-		if got[i].sys.CPU.UsagePercent != want {
-			t.Fatalf("report %d cpu=%v want %v (chronological order)", i, got[i].sys.CPU.UsagePercent, want)
+		if *got[i].sys.CPU.UsagePercent != want {
+			t.Fatalf("report %d cpu=%v want %v (chronological order)", i, *got[i].sys.CPU.UsagePercent, want)
 		}
 	}
 	points, incomplete := readResourcePoints("alpha-vps-host")

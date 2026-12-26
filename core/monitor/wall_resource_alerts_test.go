@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,5 +97,78 @@ func TestEvaluateResourceThresholdsOnReport(t *testing.T) {
 	EvaluateWallAlertsOnReport(cfg, cool)
 	if len(sent) != 2 || !strings.Contains(sent[1], "復帰") {
 		t.Fatalf("expected recovery notice, got %v", sent)
+	}
+}
+
+// resourceBench は、しきい値の知らせを試す置き場を作り、送られた知らせの列を返す。
+func resourceBench(t *testing.T, now *time.Time) *[]string {
+	t.Helper()
+	t.Setenv("HEARTDESK_BASE_DIR", t.TempDir())
+	s := DefaultWallSettings()
+	s.NtfyEnabled, s.NtfyURL, s.NtfyTopic = true, "http://127.0.0.1:2586", "watch-demo"
+	if err := SaveWallSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	sent := &[]string{}
+	origSend, origNow := wallNtfySendOverride, wallAlertNowFn
+	wallNtfySendOverride = func(_ WallSettings, title, _, _, _ string) error { *sent = append(*sent, title); return nil }
+	wallAlertNowFn = func() time.Time { return *now }
+	t.Cleanup(func() { wallNtfySendOverride, wallAlertNowFn = origSend, origNow })
+	return sent
+}
+
+// 届かなかったしきい値の知らせは、次の報告の時に送り直す（1 回失敗しただけで無くさない）。
+func TestResourceAlertIsKeptUntilDelivered(t *testing.T) {
+	now := time.Date(2026, 12, 17, 0, 0, 0, 0, heartdesk.JST())
+	sent := resourceBench(t, &now)
+	deliver := wallNtfySendOverride
+	wallNtfySendOverride = func(WallSettings, string, string, string, string) error { return errors.New("down") }
+	hot := resourceReportRecord("host-1", 95, 50, 50)
+	EvaluateWallAlertsOnReport(&config.AppConfig{}, hot)
+	now = now.Add(16 * time.Minute)
+	EvaluateWallAlertsOnReport(&config.AppConfig{}, hot)
+	if n := len(loadWallAlertStateUnlocked().Queue); n != 1 || len(*sent) != 0 {
+		t.Fatalf("queued %d, sent %v", n, *sent)
+	}
+	wallNtfySendOverride = deliver
+	EvaluateWallAlertsOnReport(&config.AppConfig{}, hot)
+	if len(*sent) != 1 || !strings.Contains((*sent)[0], "CPU高騰") {
+		t.Fatalf("sent %v", *sent)
+	}
+}
+
+// 遅れて届いた古い値で、「超えた」「戻った」を知らせない。
+func TestResourceAlertIgnoresLateReports(t *testing.T) {
+	now := time.Date(2026, 12, 17, 0, 0, 0, 0, heartdesk.JST())
+	sent := resourceBench(t, &now)
+	const id = "host-late"
+	report := func(cpu float64, at time.Time) {
+		rec := resourceReportRecord(id, cpu, 50, 50)
+		rec.ReceivedAt, rec.ReportedAt = now.Format(time.RFC3339), at.Format(time.RFC3339)
+		agentLastSeenMu.Lock()
+		mergeLatestCollectorsLocked(id, rec.Collectors, newCollectorStamp(rec.ReceivedAt, rec.ReportedAt))
+		agentLastSeenMu.Unlock()
+		EvaluateWallAlertsOnReport(&config.AppConfig{}, rec)
+	}
+	t.Cleanup(func() {
+		agentLastSeenMu.Lock()
+		delete(agentLatestCollectors, id)
+		delete(agentLatestStamps, id)
+		agentLastSeenMu.Unlock()
+	})
+	report(95, now)
+	now = now.Add(16 * time.Minute)
+	report(95, now)
+	if len(*sent) != 1 {
+		t.Fatalf("sent %v, want the alert", *sent)
+	}
+	report(10, now.Add(-time.Hour)) // 1 時間前の、低かった時の値が今ごろ届く
+	if len(*sent) != 1 || !loadWallAlertStateUnlocked().ResourceBreaches[id+"|cpu_percent"].Active {
+		t.Fatalf("a late value ended the alert: %v", *sent)
+	}
+	now = now.Add(time.Minute)
+	report(10, now)
+	if len(*sent) != 2 {
+		t.Fatalf("sent %v, want the recovery", *sent)
 	}
 }

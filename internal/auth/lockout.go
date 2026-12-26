@@ -138,6 +138,21 @@ func (m *LockoutManager) IsLocked(username, ip string, now time.Time) bool {
 	return false
 }
 
+// IsUserLocked は、どの IP から来てもログインできない状態（利用者の名前だけで数えたロック）かを返す。
+// 利用者管理の画面のように、相手の IP が無い所で使う。
+func (m *LockoutManager) IsUserLocked(username string, now time.Time) bool {
+	key := userLockoutKey(username)
+	if key == "" {
+		return false
+	}
+	known := m.isKnownUser(username)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	table := m.tableFor(known)
+	// IP を取れなかった失敗は、IP が空の複合キーで数えられている。
+	return lockedLocked(table, key, now) || lockedLocked(table, lockoutKey(username, ""), now)
+}
+
 // lockedLocked は単一キーのロック状態を判定する（m.mu 保持下で呼ぶこと）。
 func lockedLocked(table map[string]lockoutState, key string, now time.Time) bool {
 	if key == "" {
@@ -333,7 +348,16 @@ func lockoutKeys(username, ip string) []string {
 	}
 	if u != "" && ipv != "" {
 		// ユーザー単独フォールバック（IP がある場合のみ複合キーと別に追加）。
-		keys = append(keys, u+"\x00\x00user")
+		keys = append(keys, userLockoutKey(username))
 	}
 	return keys
+}
+
+// userLockoutKey は IP によらないユーザー単独キーを返す。username が空なら空文字。
+func userLockoutKey(username string) string {
+	u := strings.TrimSpace(strings.ToLower(username))
+	if u == "" {
+		return ""
+	}
+	return u + "\x00\x00user"
 }

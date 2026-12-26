@@ -19,6 +19,58 @@ strict_license = false
 # vps_alert_min = 15
 # rental_alert_min = 15
 
+# Optional, at most 32. Watches something that cannot run an agent by the age of a file it
+# writes. Only the modification time is read. The wall shows one line per file, and
+# agent_silent is sent when the file is too old and when it is written again.
+# [[watch_files]]
+# id = "hourly-export"
+# label = "hourly export"
+# path = "/var/lib/watch-stamps/hourly-export"
+# # Default is 180.
+# stale_after_minutes = 180
+# # One more sentence for the alert.
+# hint = "The exporter may have stopped."
+
+# Optional, only when two monitors receive the same reports. The scheduler checks the other
+# monitor once a minute and sends one alert when it stops and one when it returns.
+# Without [peer] nothing is checked.
+# [peer]
+# name = "monitor-b"
+# # Use /healthz/duty. With the plain /healthz the standby never holds its alerts.
+# healthz_url = "https://monitor-b.example.com/healthz/duty"
+# # Failures in a row before the other monitor counts as down. Default is 3.
+# fail_after = 3
+
+# Optional, only for agents that send the egress collector. For this many days after the first
+# egress report of a server that is counting, heartdesk only learns whom it talks to. Default is 7; 0 means no
+# learning.
+# [egress]
+# learn_days = 7
+
+# Optional. A user on a server whose job is to visit many web sites. Its new peers outside on port 80
+# or 443 are recorded but not reported. "user" is the name shown in the card for outgoing traffic.
+# Write all entries in one configuration file.
+# [[egress.web_crawlers]]
+# agent_id = "example-vps-web1"
+# user = "crawler"
+
+# Optional, only for agents that send the lan_watch collector (a server that watches a home
+# network). For this many days after the first lan_watch report of a server that is counting,
+# devices that are not in its list are only recorded. Default is 7; 0 means no learning.
+# [lan_watch]
+# learn_days = 7
+
+# [alerts]
+# # "always" (default): this monitor sends every alert.
+# # "peer_down": the standby. Alerts about the agents are held while the other monitor is on
+# # duty (it is up, "always", evaluating, and has a destination); otherwise the last 10 minutes
+# # of them are sent, and later ones are sent directly. Needs [peer].
+# notify_when = "always"
+# # Also send mail and LINE (rule agent_resource_high) when a monitored server stays over the
+# # threshold of these rules. Default is none. If [line] rules is written below, the rule must
+# # be in it; otherwise a standby monitor stops holding and every alert arrives twice.
+# agent_resources = ["memory_high", "disk_high"]
+
 # One table per monitored server. The table name must equal agent_id, and agent_id must be
 # "<tenant_id>-<name>": the part before the first "-" is the tenant ID (lowercase letters,
 # digits and "_" only). The default tenant ID is "default".
@@ -32,7 +84,33 @@ agent_label = "example web server"
 # actions run commands on this machine instead of using reports. Leave it unset (false) for every
 # monitored server: their cards are built from the reports the agent sends.
 # is_primary = true
+# Set to true for a machine that is normally switched off, such as a desktop PC. While it is
+# silent it is shown as stopped, and no alert is sent.
+# intermittent = true
+# Only with intermittent = true: other agents on the same machine. While one of them keeps
+# reporting, the machine is on, and silence of this agent is shown in red and alerted. One of
+# them must report more often than every 10 minutes (the 5-minute timer of heartpost is enough).
+# The other machine must stay on, not be started only to send a report.
+# awake_with = ["default-vm-01"]
+# Optional. A short name for this server. GET /monitor/?api=attention uses it as the name.
+# short_name = "web"
+# Optional. Checks that are not made on this server on purpose, each with the reason. Names:
+# services, memory, disk, disk_full, load, updates, reboot, cert, backup, jobs.
+# GET /monitor/?api=attention uses all of them except disk_full and jobs, which are so far only read
+# and checked; without an entry here, a value that does not arrive for 36 hours becomes something to
+# deal with. No screen and no alert uses this setting.
+# not_measured = { backup = "made by the hosting provider", cert = "no web site" }
+# Optional. Name patterns of packages that count as security updates although their repository
+# does not mark them as such. Used by GET /monitor/?api=attention; no alert uses it.
+# security_packages = ["php8.*"]
 
 [ui]
 # Agent shown first. Must be one of the [agent."..."] tables above.
 default_agent = "default-web-01"
+# Optional. "home" opens the new home screen (?view=home) first, for vendor_staff only.
+# default_view = "home"
+
+# Optional: which alerts go to LINE. The destination and the token are in secrets.toml, under
+# [line]; without them nothing is sent. Without "rules" these fourteen are sent.
+# [line]
+# rules = ["access_changed", "state_changed_unattended", "state_gap", "peer_monitor_down", "agent_silent", "egress_new_peer", "egress_volume", "egress_scan", "egress_gap", "lan_sweep", "lan_knock", "lan_new_device", "lan_gap", "agent_resource_high"]

@@ -68,10 +68,10 @@ func i64p(v int64) *int64     { return &v }
 func buildWallServerMetrics(sys systemCollectorResult) *WallServerMetrics {
 	m := &WallServerMetrics{}
 	// Windows には load average が無い。0 と出すと、測った値に見える。
-	if sys.Host.OSName != "Windows" {
-		m.Load1 = f64p(round2(sys.Load.Load1))
-		m.Load5 = f64p(round2(sys.Load.Load5))
-		m.Load15 = f64p(round2(sys.Load.Load15))
+	if l := sys.Load; sys.Host.OSName != "Windows" && l.Load1 != nil && l.Load5 != nil && l.Load15 != nil {
+		m.Load1 = f64p(round2(*l.Load1))
+		m.Load5 = f64p(round2(*l.Load5))
+		m.Load15 = f64p(round2(*l.Load15))
 	}
 	if sys.Memory.TotalKB > 0 {
 		m.MemUsedKB = i64p(sys.Memory.UsedKB)
@@ -235,40 +235,20 @@ func loadSiblingMetrics(now time.Time) *WallSiblingMetrics {
 // cpuPackageTempC extracts the CPU package temperature from a system
 // collector report. ok is false when the agent reported no thermal data
 // (older agents, hosts without sensors) — callers must not fake a zero.
-func cpuPackageTempC(sys systemCollectorResult) (float64, bool) {
-	if sys.Thermal == nil {
-		return 0, false
-	}
-	if sys.Thermal.CPUPackageTempC != nil {
-		return *sys.Thermal.CPUPackageTempC, true
-	}
-	// Fall back to the package thermal zone when the agent only
-	// reported raw zones.
-	for _, z := range sys.Thermal.Zones {
-		if z.Type == "x86_pkg_temp" {
-			return z.TempC, true
-		}
-	}
-	return 0, false
-}
+func cpuPackageTempC(sys systemCollectorResult) (float64, bool) { return sys.PackageTemp() }
 
 // buildTemp24h extracts the CPU temperature series from stored reports.
 // Reports without thermal data contribute no point (never a fake zero),
 // so hosts that only recently gained temperature collection show a
 // partial line instead of a cliff to 0°C.
-func buildTemp24h(reports []graphReport) []WallSparkPoint {
+func buildTemp24h(reports []graphReport, now time.Time) []WallSparkPoint {
 	out := make([]WallSparkPoint, 0, len(reports))
 	for _, rep := range reports {
 		temp, ok := cpuPackageTempC(rep.sys)
 		if !ok {
 			continue
 		}
-		tLoc := rep.ts.In(heartdesk.JST())
-		out = append(out, WallSparkPoint{
-			TS:     tLoc.Format("15:04"),
-			Minute: tLoc.Hour()*60 + tLoc.Minute(),
-			Value:  round1(temp),
-		})
+		out = append(out, newWallSparkPoint(rep.ts, now, temp))
 	}
 	return out
 }

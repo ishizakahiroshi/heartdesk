@@ -124,7 +124,8 @@ func NormalizeScreen(raw string) string {
 }
 
 // DefaultAccessScreens は role の既定 access_screens を返す。
-// 用途は UI での「新規ユーザー作成時のヒント値」のみ。認証・認可の判定では一切使わない。
+// 用途は UI での「新規ユーザー作成時のヒント値」と、利用者管理の「ロール既定にリセット」で書き込む値。
+// 認証・認可の判定では一切使わない。
 // users.toml の access_screens は明示指定が唯一の真実で、省略/空配列はどちらも「全画面不可」。
 func DefaultAccessScreens(role string) []string {
 	screens, ok := defaultAccessScreens[Role(role)]

@@ -22,9 +22,9 @@ func TestDisableTOTPWithCodeConcurrentAttemptsStayWithinLimit(t *testing.T) {
 	}
 
 	// 照合の直前で少し待たせ、要求どうしが重なる時間を作る。
-	old := totpDisableBeforeVerifyHook
-	totpDisableBeforeVerifyHook = func() { time.Sleep(20 * time.Millisecond) }
-	t.Cleanup(func() { totpDisableBeforeVerifyHook = old })
+	old := credentialBeforeVerifyHook
+	credentialBeforeVerifyHook = func() { time.Sleep(20 * time.Millisecond) }
+	t.Cleanup(func() { credentialBeforeVerifyHook = old })
 
 	const attempts = 4 * defaultLockoutThreshold
 	var (

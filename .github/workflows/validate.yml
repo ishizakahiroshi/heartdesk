@@ -1,7 +1,6 @@
 # Go CI. Template: github-actions assets/ci-go.yml.
 # web/ is go:embed of static HTML/JS/CSS, not a frontend build — no frontend job.
-# 2026-10-21: This is a private repo, so commits made locally are checked locally. On GitHub this runs only for PRs from the external AI (bot account ishizakahiroshi-bot) and for manual runs.
-# 2026-12-15: it also runs on pushes to main (see on.push below).
+# Runs for every pull request, for pushes to main and for manual runs.
 name: Validate
 
 on:
@@ -17,7 +16,6 @@ permissions:
 jobs:
   go-check:
     name: Go (${{ matrix.os }})
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -39,7 +37,6 @@ jobs:
         run: go mod verify
 
   go-mod-tidy:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,7 +50,6 @@ jobs:
         run: git diff --exit-code -- go.mod go.sum
 
   govulncheck:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,7 +61,6 @@ jobs:
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   claude-md:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event.pull_request.user.login == 'ishizakahiroshi-bot'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

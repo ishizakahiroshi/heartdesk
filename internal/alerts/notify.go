@@ -12,6 +12,7 @@ import (
 	"net/smtp"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,6 +57,8 @@ type Notifier interface {
 var (
 	notifiersMu sync.RWMutex
 	notifiers   []Notifier
+	// line は、heartdesk が自分で持つ LINE への通知経路。設定が無ければ何もしない。
+	line Notifier = newLineNotifier()
 )
 
 // RegisterNotifier は追加の通知経路を登録する。起動時（Run を呼ぶ前）に呼ぶ。
@@ -71,7 +74,7 @@ func RegisterNotifier(n Notifier) {
 func registeredNotifiers() []Notifier {
 	notifiersMu.RLock()
 	defer notifiersMu.RUnlock()
-	return append([]Notifier(nil), notifiers...)
+	return append([]Notifier{line}, notifiers...)
 }
 
 // prepareNotifiers は登録済みの通知経路へ今回の設定を渡す。
@@ -93,12 +96,7 @@ func sendAlert(rules AlertRules, ruleID, message string) bool {
 }
 
 func sendAlertResult(rules AlertRules, ruleID, message string) DeliveryResult {
-	result := sendAlertMailResult(rules, ruleID, message)
-	for _, n := range registeredNotifiers() {
-		next := n.Notify(ruleID, message)
-		result.Attempted = result.Attempted || next.Attempted
-		result.Delivered = result.Delivered || (next.Attempted && next.Delivered)
-	}
+	_, result := post(rules, plainLetter(ruleID, message), map[string]bool{})
 	return result
 }
 
@@ -128,25 +126,45 @@ func sendAlertMail(rules AlertRules, ruleID, message string) bool {
 // A partial recipient success counts as delivered to avoid retrying that path
 // indefinitely. Rule and recipient filtering is shared with the mail-only path.
 func sendAlertMailResult(rules AlertRules, ruleID, message string) DeliveryResult {
-	if len(rules.SMTP) == 0 {
-		log.Printf("alerts: SMTP not configured, skip mail for %s: %s", ruleID, message)
-		return DeliveryResult{}
+	p := &posting{letter: plainLetter(ruleID, message), failed: map[string]bool{}, tried: map[string]bool{}, arrived: map[string]bool{}}
+	p.mail(rules)
+	return DeliveryResult{Attempted: p.tried[ruleID], Delivered: p.arrived[ruleID]}
+}
+
+func plainLetter(ruleID, message string) letter {
+	return letter{rules: []string{ruleID}, text: func([]string) string { return message }}
+}
+
+// mail は、宛先ごとに、その人が受け取るルールの分だけを書いて 1 通ずつ送る。
+func (p *posting) mail(rules AlertRules) {
+	missing := ""
+	switch {
+	case len(rules.SMTP) == 0:
+		missing = "SMTP not configured"
+	case len(rules.Recipients) == 0:
+		missing = "no recipients configured"
 	}
-	if len(rules.Recipients) == 0 {
-		log.Printf("alerts: no recipients configured, skip mail for %s: %s", ruleID, message)
-		return DeliveryResult{}
+	if missing != "" {
+		text := ""
+		if p.digest == nil { // まとめた観測は評価のたびに来ることがあるので、本文までは残さない
+			text = ": " + p.text(p.rules)
+		}
+		log.Printf("alerts: %s, skip mail for %s%s", missing, p.rules[0], text)
+		return
 	}
-	subject := "【アラート】" + ruleID
-	result := DeliveryResult{}
-	for _, r := range mailRecipients(rules, ruleID) {
-		result.Attempted = true
-		if err := mailSendFn(rules.SMTP, r.Email, subject, message); err != nil {
-			log.Printf("alerts: send mail to %s failed: %v", r.Email, err)
+	for _, r := range rules.Recipients {
+		want := slices.DeleteFunc(slices.Clone(p.rules), func(id string) bool { return !r.wants(id) })
+		if strings.TrimSpace(r.Email) == "" || len(want) == 0 {
 			continue
 		}
-		result.Delivered = true
+		p.to("mail "+r.Email, want, func(ruleID, message string) DeliveryResult {
+			if err := mailSendFn(rules.SMTP, r.Email, "【アラート】"+ruleID, message); err != nil {
+				log.Printf("alerts: send mail to %s failed: %v", r.Email, err)
+				return DeliveryResult{Attempted: true}
+			}
+			return DeliveryResult{Attempted: true, Delivered: true}
+		})
 	}
-	return result
 }
 
 // sendMail は net/smtp で 1 通送信する。

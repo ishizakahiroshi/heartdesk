@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	vendorconsole "github.com/ishizakahiroshi/heartdesk/core/vendor_console"
+	"github.com/ishizakahiroshi/heartdesk/internal"
 	"github.com/ishizakahiroshi/heartdesk/internal/auth"
 	"github.com/ishizakahiroshi/heartdesk/internal/license"
 	"github.com/ishizakahiroshi/heartdesk/internal/middleware"
@@ -49,6 +51,8 @@ func (h *Handler) actionVendorLicenseIssue(w http.ResponseWriter, r *http.Reques
 	if u := middleware.GetUser(r.Context()); u != "" {
 		actor = u
 	}
+	licenseActionMu.Lock()
+	defer licenseActionMu.Unlock()
 	entry := store.LedgerEntry{
 		Action:    "issue",
 		TenantID:  tenantID,
@@ -61,11 +65,18 @@ func (h *Handler) actionVendorLicenseIssue(w http.ResponseWriter, r *http.Reques
 		writeActionError(w, "台帳書き込みエラー: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	reinstated, err := reinstateAgent(agentID)
+	if err != nil {
+		log.Printf("ERROR: vendor_license_issue: end revocation agent=%s: %v", agentID, err)
+		writeActionError(w, "失効を解除できませんでした（報告は止まったままです）。もう一度発行してください: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
 
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"ok":          true,
-		"message":     agentID + " のライセンスキーを発行しました（このキーは一度だけ表示されます）",
+		"message":     agentID + " のライセンスキーを発行しました（このキーは一度だけ表示されます）" + reinstated,
+		"reinstated":  reinstated != "",
 		"license_key": licenseKey,
 	})
 }
@@ -81,10 +92,12 @@ func (h *Handler) actionVendorLicenseRevoke(w http.ResponseWriter, r *http.Reque
 		writeActionError(w, "agent_id が指定されていません", http.StatusBadRequest)
 		return
 	}
-	tenantID := ""
-	if idx := strings.Index(agentID, "-"); idx > 0 {
-		tenantID = agentID[:idx]
+	// 発行と同じ形で確かめる。発行できない形の ID を失効させると、画面から戻せない。
+	if !isValidAgentID(agentID) {
+		writeActionError(w, "不正な agent_id 形式（<tenant_id>-<name> が必要）", http.StatusBadRequest)
+		return
 	}
+	tenantID := agentID[:strings.Index(agentID, "-")]
 
 	lst, ok := currentLedgerStore()
 	if !ok {
@@ -96,6 +109,15 @@ func (h *Handler) actionVendorLicenseRevoke(w http.ResponseWriter, r *http.Reque
 	if u := middleware.GetUser(r.Context()); u != "" {
 		actor = u
 	}
+	licenseActionMu.Lock()
+	defer licenseActionMu.Unlock()
+	// 先に受け付けを止める（鍵が漏れたときに、台帳へ書けないことで止まらないのを避ける）。
+	if err := setAgentRevoked(agentID, &revokedAgent{RevokedAt: time.Now().In(heartdesk.JST()).Format(time.RFC3339), Actor: actor, Reason: reason}); err != nil {
+		log.Printf("ERROR: vendor_license_revoke: save agent=%s: %v", agentID, err)
+		writeActionError(w, "失効を保存できませんでした（報告はまだ受け付けています）: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	log.Printf("INFO: vendor_license_revoke: agent=%s actor=%s", agentID, actor)
 	if err := lst.AppendLedger(r.Context(), tenantID, store.LedgerEntry{
 		Action:   "revoke",
 		TenantID: tenantID,
@@ -104,11 +126,11 @@ func (h *Handler) actionVendorLicenseRevoke(w http.ResponseWriter, r *http.Reque
 		Reason:   ledgerPtr(reason),
 	}); err != nil {
 		log.Printf("ERROR: vendor_license_revoke: ledger append: %v", err)
-		writeActionError(w, "台帳書き込みエラー: "+err.Error(), http.StatusInternalServerError)
+		writeActionError(w, agentID+" からの報告は止めましたが、台帳に記録できませんでした: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	writeActionOK(w, agentID+" を失効させました")
+	writeActionOK(w, revokedMessage(agentID, h.appCfg))
 }
 
 func (h *Handler) actionVendorLicenseOfflineGenerate(w http.ResponseWriter, r *http.Request) {
@@ -180,16 +202,24 @@ func (h *Handler) actionVendorLicenseOfflineGenerate(w http.ResponseWriter, r *h
 		JTI:      ledgerPtr(of.Claims.JTI),
 		KID:      ledgerPtr(of.Header.Kid),
 	}
+	licenseActionMu.Lock()
+	defer licenseActionMu.Unlock()
 	if err := lst.AppendLedger(r.Context(), tenantID, entry); err != nil {
 		log.Printf("ERROR: vendor_license_offline_generate: ledger append: %v", err)
 		writeActionError(w, "台帳書き込みエラー: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	reinstated, err := reinstateAgent(agentID)
+	if err != nil {
+		log.Printf("ERROR: vendor_license_offline_generate: end revocation agent=%s: %v", agentID, err)
+		writeActionError(w, "失効を解除できませんでした（報告は止まったままです）。もう一度発行してください: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"ok":       true,
-		"message":  agentID + " のオフラインライセンスを発行しました",
+		"message":  agentID + " のオフラインライセンスを発行しました" + reinstated,
 		"data":     base64.StdEncoding.EncodeToString(fileData),
 		"filename": "license_" + agentID + license.CurrentIdentity().OfflineFilenameExtension,
 	})

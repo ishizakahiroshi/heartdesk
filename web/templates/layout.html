@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="{{.StaticBase}}/css/shared.css?v={{.AssetVersion}}">
 <script>
 var HD_APP_BASE   = {{.AppBase | js}};
+var HD_ADMIN_UNLOCK_PATH = {{.AdminUnlockPath | js}};
 var HD_IDENTITY = {{.Identity}};
 var HD_CARD_ALIASES = {{if .CardAliases}}{{.CardAliases}}{{else}}{}{{end}};
 var HD_STORAGE_NAMESPACE = HD_IDENTITY.StorageNamespace || "heartdesk";
@@ -102,7 +103,8 @@ document.addEventListener('DOMContentLoaded', function() {
 	</div>
 	<div class="sidenav-list">
 		<div class="sidenav-group-title">サーバー</div>
-		<a href="?view=agents_overview" class="sidenav-link" target="_self">🖥️ 全サーバー概要</a>
+		{{if eq .CurrentRole "vendor_staff"}}<a href="?view=home" class="sidenav-link" target="_self">新しい画面を試す</a>
+		{{end}}<a href="?view=agents_overview" class="sidenav-link" target="_self">🖥️ 全サーバー概要</a>
 		{{if eq .CurrentRole "vendor_staff"}}
 		<div class="sidenav-group-title">ベンダー</div>
 		<a href="?view=vendor_console" class="sidenav-link" target="_self">🏢 ベンダーコンソール</a>
@@ -199,6 +201,11 @@ document.addEventListener('DOMContentLoaded', function() {
 						<button type="button" class="user-dropdown-item" id="editProfileBtn" role="menuitem">
 							<span class="user-dropdown-icon">✏️</span>ユーザー情報編集
 						</button>
+						{{if eq .CurrentRole "vendor_staff"}}
+						<a class="user-dropdown-item" href="{{.MonitorBase}}/?view=home" role="menuitem">
+							<span class="user-dropdown-icon">🖥️</span>新しい画面を試す
+						</a>
+						{{end}}
 						{{if .AdminAuditLogPath}}
 						<a class="user-dropdown-item" href="{{.MonitorBase}}/?view=audit_log" role="menuitem">
 							<span class="user-dropdown-icon">🧾</span>監査ログ

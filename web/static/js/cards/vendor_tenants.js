@@ -83,9 +83,8 @@
 
 		// 凡例
 		html += '<div class="vtn-legend">'
-			+ '<span class="vtn-legend-item"><span class="vtn-dot vtn-status-ok"></span> 5分以内</span>'
-			+ '<span class="vtn-legend-item"><span class="vtn-dot vtn-status-warn"></span> 5〜30分</span>'
-			+ '<span class="vtn-legend-item"><span class="vtn-dot vtn-status-alert"></span> 30分以上</span>'
+			+ '<span class="vtn-legend-item"><span class="vtn-dot vtn-status-ok"></span> 報告が届いている</span>'
+			+ '<span class="vtn-legend-item"><span class="vtn-dot vtn-status-alert"></span> 報告が止まっている</span>'
 			+ '<span class="vtn-legend-item"><span class="vtn-dot vtn-status-unknown"></span> 未受信</span>'
 			+ '</div>';
 

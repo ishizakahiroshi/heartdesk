@@ -6,12 +6,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -21,13 +23,14 @@ import (
 
 	"github.com/ishizakahiroshi/heartdesk/app"
 	"github.com/ishizakahiroshi/heartdesk/internal/alerts"
+	"github.com/ishizakahiroshi/heartdesk/internal/scheduler"
 	"github.com/ishizakahiroshi/heartpost/agentsig"
 )
 
 // Every scenario has its own process because the public contract deliberately
 // permits one runtime per process, including after Close or initialization error.
 func TestRuntimeIsolatedScenarios(t *testing.T) {
-	for _, scenario := range []string{"lifecycle", "failure", "preflight", "scheduler", "nil-license", "report", "revocation", "gates", "template-collision", "route-collision", "prepare-failure"} {
+	for _, scenario := range []string{"lifecycle", "failure", "preflight", "scheduler", "nil-license", "report", "revocation", "gates", "template-collision", "route-collision", "prepare-failure", "line"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
@@ -39,6 +42,10 @@ func TestRuntimeIsolatedScenarios(t *testing.T) {
 		})
 	}
 }
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func testOptions(t *testing.T) app.Options {
 	t.Setenv("HEARTDESK_USERS_TOML", "")
@@ -57,6 +64,49 @@ func TestRuntimeScenario(t *testing.T) {
 	}
 	opts := testOptions(t)
 	switch scenario {
+	case "line":
+		// 設定ファイルに書いた [line] が、定時の判定から LINE への送信まで届く。
+		files := map[string]string{
+			"config/config.toml":  "[agent.\"alpha-vps-one\"]\nagent_id = \"alpha-vps-one\"\nagent_type = \"vps\"\nagent_label = \"example one\"\n",
+			"config/secrets.toml": "[line]\nto = \"U-made-up\"\nchannel_access_token = \"made-up-token\"\n",
+		}
+		last := time.Now().Add(-time.Hour)
+		files["data/json/agent_reports/report_alpha-vps-one_"+last.Format("200601")+".jsonl"] = `{"agent_id":"alpha-vps-one","agent_type":"vps","received_at":"` + last.Format(time.RFC3339) + `","collectors":{}}` + "\n"
+		for name, body := range files {
+			name = filepath.Join(opts.BaseDir, filepath.FromSlash(name))
+			if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(name, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		opts.Config, opts.ConfigDir, opts.SchedulerOnly = nil, filepath.Join(opts.BaseDir, "config"), true
+		var sent []string
+		http.DefaultTransport = roundTrip(func(r *http.Request) (*http.Response, error) {
+			body, _ := io.ReadAll(r.Body)
+			sent = append(sent, r.URL.String()+" "+r.Header.Get("Authorization")+" "+string(body))
+			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}")), Request: r}, nil
+		})
+		rt, err := app.New(opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rt.Close()
+		if err := rt.Prepare(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		job, err := scheduler.GetJobDef("alerts")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := job.Handler(context.Background(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if len(sent) != 1 || !strings.HasPrefix(sent[0], "https://api.line.me/v2/bot/message/push Bearer made-up-token ") ||
+			!strings.Contains(sent[0], `"to":"U-made-up"`) || !strings.Contains(sent[0], "example one") {
+			t.Fatalf("sent %d: %q", len(sent), sent)
+		}
 	case "prepare-failure":
 		opts.Config.Database.DSN = filepath.Join(opts.BaseDir, "nonexistent", "database.db")
 		rt, err := app.New(opts)
@@ -308,6 +358,11 @@ func TestRuntimeScenario(t *testing.T) {
 		if !alerts.AgentLivenessSourceRegistered() {
 			t.Fatal("agent liveness source is not registered; agent_silent would never be evaluated")
 		}
+		for _, ruleID := range []string{"access_changed", "state_changed_unattended", "state_gap", "egress_new_peer", "egress_volume", "egress_scan", "egress_gap", "lan_sweep", "lan_knock", "lan_new_device", "lan_gap", "agent_resource_high"} {
+			if !alerts.EventSourceRegistered(ruleID) {
+				t.Fatalf("no event source is registered for %s; it would never be evaluated", ruleID)
+			}
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() { done <- rt.RunScheduler(ctx) }()
@@ -464,6 +519,10 @@ func TestRuntimeScenario(t *testing.T) {
 		rt.Handler().ServeHTTP(w, r)
 		if w.Code != 200 {
 			t.Fatal(w.Code)
+		}
+		// もう 1 台の中央が見る口。認証は要らず、起動ごとの印が入っている。
+		if w := request("GET", "/healthz/duty", nil, false); w.Code != 200 || !regexp.MustCompile(`"instance":"[0-9a-f]{32}"`).MatchString(w.Body.String()) {
+			t.Fatalf("/healthz/duty = %d %s", w.Code, w.Body.String())
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)

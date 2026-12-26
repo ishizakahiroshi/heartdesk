@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -40,6 +41,18 @@ func extractSecurityFile() string  { return filepath.Join(extractBaseDir(), "sec
 func extractLockoutFile() string   { return filepath.Join(extractBaseDir(), "lockout_events.jsonl") }
 func extractHeartbeatFile() string { return filepath.Join(extractBaseDir(), "extract_last.csv") }
 func extractNC4xxDir() string      { return heartdesk.PathOrDefault("data/json/nc4xx") }
+
+// ErrNothingToDo は、この構成には仕事の材料（読む物・要る設定）が無いとき。
+//
+// extract では、Nextcloud の記録もその置き場も無く、前に読めたことも無いときだけ。あるのに読めない・前は読めていた物が無くなった
+// ときは、失敗のまま返す。
+var ErrNothingToDo = errors.New("nothing to do")
+
+// missing は、path が無いと分かったか（読めないだけなら false）。
+func missing(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, os.ErrNotExist)
+}
 
 type extractState struct {
 	Inode       uint64 `json:"inode"`
@@ -84,6 +97,9 @@ func extractNextcloudEventsAt(ctx context.Context, cfg *config.SchedulerConfig, 
 
 	fh, err := os.Open(sourceLog)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) && missing(filepath.Dir(sourceLog)) && missing(stateFile) {
+			return fmt.Errorf("%w: no Nextcloud on this server: %s", ErrNothingToDo, sourceLog)
+		}
 		return fmt.Errorf("failed to open source log: %s: %w", sourceLog, err)
 	}
 	defer fh.Close()

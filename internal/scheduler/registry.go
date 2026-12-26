@@ -2,17 +2,13 @@ package scheduler
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ishizakahiroshi/heartdesk/internal"
 	"github.com/ishizakahiroshi/heartdesk/internal/config"
-	"github.com/ishizakahiroshi/heartdesk/internal/filelock"
 	schedulerdaemon "github.com/ishizakahiroshi/heartdesk/internal/scheduler/daemon"
 	"github.com/ishizakahiroshi/heartdesk/internal/scheduler/ondemand"
 )
@@ -22,78 +18,42 @@ func defaultStateFilePath() string {
 	return heartdesk.PathOrDefault("data/json/scheduler_state.json")
 }
 
+// appStateFile は、このプロセスのスケジューラが使う置き場（registryMu で守る）。
+var appStateFile string
+
+// UseStateFile は、スケジューラが実際に使う置き場を決める。画面の側（SnapshotStates・ReadPlannedJobs・手動の実行）も、同じ所を読み
+// 書きする。path が空なら、初めの置き場。app.New が、設定か、組み込むアプリが渡した物で呼ぶ。
+func UseStateFile(path string) {
+	if path = strings.TrimSpace(path); path == "" {
+		path = defaultStateFilePath()
+	}
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	appStateFile = path
+}
+
 func resolveStateFilePath(configured string) string {
 	if v := strings.TrimSpace(heartdesk.Env("SCHED_STATE_FILE")); v != "" {
 		return v
 	}
-	if configured != "" {
+	registryMu.RLock()
+	defer registryMu.RUnlock()
+	switch {
+	case appStateFile != "":
+		return appStateFile
+	case configured != "":
 		return configured
 	}
 	return defaultStateFilePath()
-}
-
-type persistedState struct {
-	JobID        string    `json:"job_id"`
-	LastStarted  time.Time `json:"last_started"`
-	LastFinished time.Time `json:"last_finished"`
-	LastDuration int64     `json:"last_duration_ns"`
-	LastError    string    `json:"last_error"`
-	Running      bool      `json:"running"`
-}
-
-func loadStateFile(path string) map[string]RuntimeState {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	var items map[string]persistedState
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return nil
-	}
-	out := make(map[string]RuntimeState, len(items))
-	for id, p := range items {
-		out[id] = RuntimeState{
-			JobID:        p.JobID,
-			LastStarted:  p.LastStarted,
-			LastFinished: p.LastFinished,
-			LastDuration: time.Duration(p.LastDuration),
-			LastError:    p.LastError,
-			Running:      p.Running,
-		}
-	}
-	return out
-}
-
-func saveStateFile(path string, states map[string]RuntimeState) error {
-	items := make(map[string]persistedState, len(states))
-	for id, st := range states {
-		items[id] = persistedState{
-			JobID:        st.JobID,
-			LastStarted:  st.LastStarted,
-			LastFinished: st.LastFinished,
-			LastDuration: int64(st.LastDuration),
-			LastError:    st.LastError,
-			Running:      st.Running,
-		}
-	}
-	buf, err := json.MarshalIndent(items, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, buf, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }
 
 const (
 	CategoryDaemon   = "daemon"
 	CategoryOnDemand = "ondemand"
 )
+
+// ErrNothingToDo は、この構成には仕事の材料が無いときに、Handler が（%w で包んで）返す。失敗の回数に数えない。
+var ErrNothingToDo = schedulerdaemon.ErrNothingToDo
 
 type Handler func(ctx context.Context, cfg *config.SchedulerConfig) error
 
@@ -245,14 +205,35 @@ func RegisterJob(def *JobDef) {
 	jobDefs[cloned.ID] = &cloned
 }
 
+// peerCheckJobID は、もう 1 台の中央を見るジョブ。[peer] を書いた構成でだけ NewScheduler が足す
+// （書かない構成では、ジョブの一覧も今までと同じ）。
+const peerCheckJobID = "peer_check"
+
+func peerCheckJob() *JobDef {
+	return &JobDef{
+		ID:                  peerCheckJobID,
+		Label:               peerCheckJobID,
+		Summary:             "もう 1 台の中央が動いているかの確認",
+		Category:            CategoryDaemon,
+		Interval:            1 * time.Minute,
+		Handler:             schedulerdaemon.CheckPeer,
+		DefaultCronSchedule: "* * * * *",
+		RunOnStartup:        true,
+	}
+}
+
 var extractJobID = "heartdesk_extract"
 
 // ValidateJobPlan checks the effective registry after a built-in rename, before
 // either the rename or any application job registration can change shared state.
-func ValidateJobPlan(extractID string, extras []JobDef) error {
+// peerCheck is whether [peer] is configured: only then is the peer_check ID taken.
+func ValidateJobPlan(extractID string, extras []JobDef, peerCheck bool) error {
 	registryMu.RLock()
 	defer registryMu.RUnlock()
 	ids := map[string]bool{}
+	if peerCheck {
+		ids[peerCheckJobID] = true
+	}
 	for id := range jobDefs {
 		ids[id] = true
 	}
@@ -322,16 +303,6 @@ func initialRuntimeStates(jobs map[string]*JobDef) map[string]RuntimeState {
 	return out
 }
 
-func (s *Scheduler) snapshotState(id string) RuntimeState {
-	s.stateMu.RLock()
-	defer s.stateMu.RUnlock()
-	st, ok := s.jobState[id]
-	if !ok {
-		return RuntimeState{JobID: id}
-	}
-	return st
-}
-
 // SnapshotStates はジョブの実行状態を返す。
 // 別プロセス（heartdesk 本体）から呼ばれた場合は、scheduler が書き出した state ファイルをマージして返す。
 func SnapshotStates() map[string]RuntimeState {
@@ -342,7 +313,7 @@ func (s *Scheduler) SnapshotStates() map[string]RuntimeState {
 	s.stateMu.RLock()
 	out := make(map[string]RuntimeState, len(s.jobState))
 	for id, st := range s.jobState {
-		out[id] = st
+		out[id] = st.runtime(id)
 	}
 	s.stateMu.RUnlock()
 	return snapshotStatesFrom(s.stateFile, out)
@@ -365,32 +336,6 @@ func snapshotStatesFrom(stateFile string, out map[string]RuntimeState) map[strin
 		}
 	}
 	return out
-}
-
-func (s *Scheduler) setState(id string, state RuntimeState) {
-	s.stateMu.Lock()
-	s.jobState[id] = state
-	s.stateMu.Unlock()
-
-	// 全 jobState スナップショットを丸ごと
-	// 書き戻すと、monitor プロセス（jobState がゼロ値起点）が daemon の記録した
-	// 他ジョブの LastFinished/LastError を消してしまう。これを防ぐため
-	// 「ファイルから現状ロード → 該当ジョブのみ更新 → 保存」の read-modify-write にする。
-	// プロセス跨ぎの後勝ち消失は state ファイルの flock で直列化して避ける。
-	s.stateFileSaveMu.Lock()
-	defer s.stateFileSaveMu.Unlock()
-
-	if unlock, lerr := filelock.Acquire(s.stateFile + ".lock"); lerr == nil {
-		defer unlock()
-	}
-	// ErrLocked（他プロセスが書込中）等でも read-modify-write 自体は安全に行えるため続行する。
-
-	merged := loadStateFile(s.stateFile)
-	if merged == nil {
-		merged = map[string]RuntimeState{}
-	}
-	merged[id] = state
-	_ = saveStateFile(s.stateFile, merged)
 }
 
 func buildAPIRunMap(configured map[string]string) map[string]string {

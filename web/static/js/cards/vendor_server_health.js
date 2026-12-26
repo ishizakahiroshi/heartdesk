@@ -98,12 +98,14 @@
 
 	function sslCell(row) {
 		if (row.ssl_unavailable) return cell('absent', '届いていない');
+		if (row.ssl_failed) return cell('unk', '分からない', '証明書を読めなかった');
 		if (row.report_stale) return cell('unk', '分からない', '報告が古い');
 		var st = row.ssl_days <= 7 ? 'down' : (row.ssl_days <= 30 ? 'warn' : 'ok');
 		return cell(st, 'あと ' + row.ssl_days + ' 日', row.ssl_expiry);
 	}
 
 	function attackCell(row) {
+		if (row.fail2ban_failed) return cell('unk', '分からない', '遮断の状態を取れなかった');
 		if (!row.has_fail2ban) return cell('absent', '届いていない');
 		if (row.report_stale) return cell('unk', '分からない', '報告が古い');
 		return cell('ok', 'いま遮断中 ' + row.ban_active);
@@ -113,6 +115,8 @@
 		switch (row.backup_state) {
 		case 'absent':
 			return cell('absent', '届いていない');
+		case 'failed':
+			return cell('unk', '分からない', 'バックアップの一覧を読めなかった');
 		case 'empty':
 			return cell('warn', 'ファイルが無い');
 		case 'stale':
@@ -154,7 +158,7 @@
 			+ '<small>入手先は部品の版の文字からの見立て</small>'
 			+ (row.containers_unavailable ? '<small>Docker のコンテナを読めなかった（中の部品は見ていない）</small>' : '')
 			+ '</div>');
-		parts.push('<div><b>証明書</b>' + (row.ssl_unavailable ? '届いていない' : esc(row.ssl_expiry || '') + '（あと ' + esc(String(row.ssl_days)) + ' 日）') + '</div>');
+		parts.push('<div><b>証明書</b>' + (row.ssl_unavailable || row.ssl_failed ? esc(sslCell(row).text) : esc(row.ssl_expiry || '') + '（あと ' + esc(String(row.ssl_days)) + ' 日）') + '</div>');
 		parts.push('<div><b>バックアップ</b>' + (row.backup_latest ? '最新のファイル ' + esc(row.backup_latest) : esc(backupCell(row).text)) + '</div>');
 		return '<div class="vsh-detail">' + parts.join('') + '</div>';
 	}

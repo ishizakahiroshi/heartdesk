@@ -102,6 +102,9 @@ func saveAgentEventStreams(record agentReportRecord) error {
 		}
 
 		for kind, records := range byKind {
+			if kind == "activity" || kind == "ssh" {
+				records = dropUnnamedLogouts(record.AgentID, records)
+			}
 			if len(records) == 0 {
 				continue
 			}

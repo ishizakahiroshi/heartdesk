@@ -119,6 +119,12 @@ func GetInventory(agentID string) InventoryView {
 	if err != nil {
 		return InventoryView{AgentID: agentID, Status: "history_error", Sections: []InventorySection{}, Changes: []InventoryChange{}}
 	}
+	if len(rows) == 0 {
+		// 構成情報を毎回は送らない Agent では、読む量の上限の中に 1 通も無いことがある。
+		if raw, found, err := latestCollectorFromStore(agentID, "inventory"); err == nil && found {
+			rows = append(rows, raw)
+		}
+	}
 	view := inventoryView(agentID, rows, time.Now())
 	view.HistoryLimited = limited
 	return view

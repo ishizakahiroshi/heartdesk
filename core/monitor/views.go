@@ -608,7 +608,7 @@ func (h *Handler) renderServerDetail(w http.ResponseWriter, r *http.Request) {
 		cfg = &config.AppConfig{}
 	}
 
-	visibleCards := navmeta.VisibleCards(agentID, "monitor", cfg)
+	visibleCards, cardModules := serverCards(agentID, cfg)
 
 	csrfToken := auth.EnsureCSRFCookie(w, r)
 	session, _ := auth.DefaultSessionManager().SessionFromRequest(r)
@@ -666,7 +666,7 @@ func (h *Handler) renderServerDetail(w http.ResponseWriter, r *http.Request) {
 		CardViewModes:             jsonMapJS(cardModes),
 		ChildCardViewModes:        jsonNestedMapJS(childCardModes),
 		CardMeta:                  monitorCardMetaJS(cfg, visibleCards),
-		CardJSModules:             navmeta.VisibleJSModules(agentID, "monitor", cfg),
+		CardJSModules:             cardModules,
 		SystemInfo:                h.systemInfo,
 		AgentID:                   seen.AgentID,
 		AgentLabel:                seen.AgentLabel,

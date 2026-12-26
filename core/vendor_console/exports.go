@@ -11,20 +11,13 @@ import (
 )
 
 // GenerateLicenseKey は HMAC ライセンスキーを生成して返す。
-// vendorSec が未設定の場合は空文字を返す。署名計算は license.ComputeLicenseSig に
-// 委譲し、license.Verify と同一ロジックを経由させる。
-func GenerateLicenseKey(cfg *config.AppConfig, agentID, tenantID string) string {
-	vendorSec := ""
-	if cfg != nil {
-		vendorSec = cfg.VendorLicense.LicenseKey
-		if vendorSec == "" {
-			vendorSec = cfg.AgentKeys[agentID]
-		}
-	}
-	if vendorSec == "" {
+// 署名は、/api/license/verify が検証に使うのと同じ vendorSecret（ビルド時に入れる値）で行う。
+// vendorSecret が無い場合は空文字を返す。cfg は使わない（呼び出し側との互換のために残している）。
+func GenerateLicenseKey(_ *config.AppConfig, agentID, tenantID string) string {
+	sig, ok := license.ComputeVendorLicenseSig(tenantID, agentID)
+	if !ok {
 		return ""
 	}
-	sig := license.ComputeLicenseSig(vendorSec, tenantID, agentID)
 	return tenantID + "." + agentID + "." + sig
 }
 

@@ -303,8 +303,17 @@ func TestLoadAlertRules_AgentSilentIsOnUnlessSavedOff(t *testing.T) {
 	if r := missing.Rules[RuleAgentSilent]; !r.Enabled || !r.NotifyRecovery {
 		t.Fatalf("no rules file: agent_silent = %+v, want enabled with recovery notice", r)
 	}
-	if len(missing.Rules) != 1 {
-		t.Fatalf("no rules file: only agent_silent may be on by default, got %v", missing.Rules)
+	// 書いていなくても動くルールは、ここに並べた物だけ（増えたら、画面の側の既定とあわせて意図して足す）。
+	wantOn := map[string]bool{RuleAgentSilent: true, RulePeerMonitorDown: true, RuleAgentResourceHigh: true, "access_changed": true, "state_changed_unattended": true, "state_gap": true,
+		"egress_new_peer": true, "egress_volume": true, "egress_scan": true, "egress_gap": true,
+		"lan_sweep": true, "lan_knock": true, "lan_new_device": true, "lan_gap": true}
+	if len(missing.Rules) != len(wantOn) {
+		t.Fatalf("no rules file: only %v may be on by default, got %v", wantOn, missing.Rules)
+	}
+	for id, rule := range missing.Rules {
+		if !wantOn[id] || !rule.Enabled {
+			t.Fatalf("no rules file: only %v may be on by default, got %v", wantOn, missing.Rules)
+		}
 	}
 
 	write := func(name, body string) string {

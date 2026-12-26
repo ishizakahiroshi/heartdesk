@@ -15,6 +15,14 @@ func TestReportObserverCannotMutateSharedTenantConfiguration(t *testing.T) {
 		AgentKeys:           map[string]string{"alpha-web": "synthetic-local-key"},
 		AggregatorAgentKeys: map[string]string{"alpha-web": "synthetic-aggregate-key"},
 		AgentAllowedIPs:     map[string][]string{"alpha-web": {"203.0.113.10"}},
+		Agents: map[string]config.AgentConfig{"alpha-web": {
+			ShortName: "web", NotMeasured: map[string]string{"backup": "made elsewhere"}, SecurityPackages: []string{"php8.*"},
+		}},
+	}
+	agentSettingsKept := func(c *config.AppConfig) bool {
+		agent := c.Agents["alpha-web"]
+		return agent.ShortName == "web" && agent.NotMeasured["backup"] == "made elsewhere" &&
+			len(agent.SecurityPackages) == 1 && agent.SecurityPackages[0] == "php8.*"
 	}
 	cfg.AgentReport.StrictLicense = &strict
 	hits := 0
@@ -23,20 +31,22 @@ func TestReportObserverCannotMutateSharedTenantConfiguration(t *testing.T) {
 		if received.AgentKeys["alpha-web"] != "synthetic-local-key" ||
 			received.AggregatorAgentKeys["alpha-web"] != "synthetic-aggregate-key" ||
 			received.AgentAllowedIPs["alpha-web"][0] != "203.0.113.10" ||
-			!agentReportStrict(received) {
+			!agentSettingsKept(received) || !agentReportStrict(received) {
 			t.Fatal("a previous hook changed the next report's configuration")
 		}
 		received.AgentKeys["alpha-web"] = "changed"
 		received.AggregatorAgentKeys["alpha-web"] = "changed"
 		received.AgentAllowedIPs["alpha-web"][0] = "198.51.100.20"
+		received.Agents["alpha-web"].NotMeasured["backup"] = "changed"
+		received.Agents["alpha-web"].SecurityPackages[0] = "changed"
 		*received.AgentReport.StrictLicense = false
 	}
 	AfterAgentReportSaved(cfg, AgentReport{AgentID: "alpha-web"})
 	AfterAgentReportSaved(cfg, AgentReport{AgentID: "alpha-web"})
 	if hits != 2 || cfg.AgentKeys["alpha-web"] != "synthetic-local-key" ||
 		cfg.AggregatorAgentKeys["alpha-web"] != "synthetic-aggregate-key" ||
-		cfg.AgentAllowedIPs["alpha-web"][0] != "203.0.113.10" || !strict {
-		t.Fatal("hook mutated shared signing keys, IP restrictions or license mode")
+		cfg.AgentAllowedIPs["alpha-web"][0] != "203.0.113.10" || !agentSettingsKept(cfg) || !strict {
+		t.Fatal("hook mutated shared signing keys, IP restrictions, agent settings or license mode")
 	}
 }
 

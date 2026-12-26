@@ -15,6 +15,7 @@ var reSamplerNetIface = regexp.MustCompile(`^\s*(eth0|ens\d+|enp\d+s\d+)\s*:\s*(
 type resourceSample struct {
 	CPURaw     *CPURaw
 	CPUPct     float64
+	CPUOK      bool // 2 回目の読み取りが済み、CPUPct が測った値か
 	Memory     MemStat
 	MemFree    int64
 	MemBuffers int64
@@ -24,6 +25,7 @@ type resourceSample struct {
 	SwapFree   int64
 	Network    NetStat
 	Load       LoadStat
+	LoadOK     bool // /proc/loadavg を読めたか
 	Timestamp  int64
 }
 
@@ -87,15 +89,15 @@ func (s *resourceSampler) updateOnce() {
 		swapUsed = 0
 	}
 	swapPct := pct(swapUsed, swapTotal)
-	load := readLoadSnapshot()
+	load, loadOK := readLoadSnapshot()
 	net := readNetSnapshot()
 	now := time.Now().Unix()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	cpuPct := s.sample.CPUPct
-	if s.prevRaw != nil {
+	cpuPct, cpuOK := 0.0, s.prevRaw != nil
+	if cpuOK {
 		cpuPct = cpuUsageDiffPct(*s.prevRaw, *raw)
 	}
 	cp := *raw
@@ -104,6 +106,7 @@ func (s *resourceSampler) updateOnce() {
 	s.sample = resourceSample{
 		CPURaw: &cur,
 		CPUPct: cpuPct,
+		CPUOK:  cpuOK,
 		Memory: MemStat{
 			Total: memTotal,
 			Used:  memUsed,
@@ -121,6 +124,7 @@ func (s *resourceSampler) updateOnce() {
 		SwapFree:  swapFree,
 		Network:   net,
 		Load:      load,
+		LoadOK:    loadOK,
 		Timestamp: now,
 	}
 	s.inited = true
@@ -189,19 +193,21 @@ func readMemSnapshot() (memTotal, memFree, memBuffers, memCached, memAvail, swap
 	return
 }
 
-func readLoadSnapshot() LoadStat {
+// readLoadSnapshot は負荷と、読めたかどうかを返す。
+func readLoadSnapshot() (LoadStat, bool) {
 	load := LoadStat{}
 	la, err := os.ReadFile("/proc/loadavg")
 	if err != nil {
-		return load
+		return load, false
 	}
 	parts := strings.Fields(string(la))
-	if len(parts) >= 3 {
-		load.Min1, _ = strconv.ParseFloat(parts[0], 64)
-		load.Min5, _ = strconv.ParseFloat(parts[1], 64)
-		load.Min15, _ = strconv.ParseFloat(parts[2], 64)
+	if len(parts) < 3 {
+		return load, false
 	}
-	return load
+	load.Min1, _ = strconv.ParseFloat(parts[0], 64)
+	load.Min5, _ = strconv.ParseFloat(parts[1], 64)
+	load.Min15, _ = strconv.ParseFloat(parts[2], 64)
+	return load, true
 }
 
 func readNetSnapshot() NetStat {

@@ -39,6 +39,9 @@ const (
 	CardSecUserMgmt          = "sec-user-mgmt"
 	CardSecAgentStatus       = "sec-agent-status"
 	CardSecSSL               = "sec-ssl"
+	CardSecStateChanges      = "sec-state-changes"
+	CardSecEgress            = "sec-egress"
+	CardSecLanWatch          = "sec-lan-watch"
 
 	// Vendor Console カード（vendor screen 専用）
 	CardVendorDashboard       = "vendor-dashboard"
@@ -110,6 +113,9 @@ var monitorCardRegistry = []MonitorCardMeta{
 	{Key: "VENDOR_LICENSE_ROTATION", ID: CardVendorLicenseRotation, API: "vendor_license_rotation", JSModule: "cards/vendor_license_rotation.js", Renderer: "VendorLicenseRotation"},
 	{Key: "VENDOR_NC_OVERVIEW", ID: CardVendorNcOverview, API: "vendor_nc_overview", JSModule: "cards/vendor_nc_overview.js", Renderer: "VendorNcOverview"},
 	{Key: "SSL", ID: CardSecSSL, API: "ssl", JSModule: "cards/ssl.js", Renderer: "SSL"},
+	{Key: "STATE_CHANGES", ID: CardSecStateChanges, API: "state_changes", JSModule: "cards/state_changes.js", Renderer: "StateChanges"},
+	{Key: "EGRESS", ID: CardSecEgress, API: "egress_peers", JSModule: "cards/egress.js", Renderer: "Egress"},
+	{Key: "LAN_WATCH", ID: CardSecLanWatch, API: "lan_watch", JSModule: "cards/lan_watch.js", Renderer: "LanWatch"},
 	{Key: "VENDOR_SERVER_HEALTH", ID: CardVendorServerHealth, API: "vendor_server_health", JSModule: "cards/vendor_server_health.js", Renderer: "VendorServerHealth"},
 	{Key: "VENDOR_CVE_CHECK", ID: CardVendorCVECheck, API: "vendor_cve_check", JSModule: "cards/vendor_cve_check.js", Renderer: "VendorCVECheck"},
 }
@@ -134,6 +140,9 @@ var defaultCardNav = map[string]cardNav{
 	CardSecCronStatus:        {Group: "監視・運用", Order: 90},
 	CardSecNotificationRules: {Group: "監視・運用", Order: 100},
 	CardSecSSL:               {Group: "監視・運用", Order: 110},
+	CardSecStateChanges:      {Group: "監視・運用", Order: 35},
+	CardSecEgress:            {Group: "監視・運用", Order: 36},
+	CardSecLanWatch:          {Group: "監視・運用", Order: 37},
 
 	CardSecDatabase:        {Group: "ストレージ・バックアップ", Order: 210},
 	CardSecR2:              {Group: "ストレージ・バックアップ", Order: 220},
@@ -256,6 +265,9 @@ var sharedLabelByID = map[string]string{
 	CardVendorLicenseRotation: "🔄 署名鍵ローテーション",
 	CardVendorNcOverview:      "🌐 Nextcloud 運用監視",
 	CardSecSSL:                "🔒 SSL 証明書",
+	CardSecStateChanges:       "🧾 サーバーの設定の変化",
+	CardSecEgress:             "📤 外へ出た通信",
+	CardSecLanWatch:           "🏠 家の網",
 	CardVendorServerHealth:    "🌡️ サーバー健全性",
 	CardVendorCVECheck:        "🛡️ CVE で当たる台を調べる",
 }
@@ -329,6 +341,9 @@ var cardScreens = map[string][]string{
 	CardVendorServerHealth:    {"vendor"},
 	CardVendorCVECheck:        {"vendor"},
 	CardSecSSL:                {"monitor"},
+	CardSecStateChanges:       {"monitor"},
+	CardSecEgress:             {"monitor"},
+	CardSecLanWatch:           {"monitor"},
 	CardSecStorageForecast:    {"monitor"},
 	CardSecCPUTop:             {"monitor"},
 	CardSecMemTop:             {"monitor"},
@@ -348,6 +363,9 @@ var cardScreens = map[string][]string{
 var cardRequiredCapabilities = map[string][]string{
 	CardSecServices:          {"snapshot.services"},
 	CardSecUpdates:           {"snapshot.updates"},
+	CardSecStateChanges:      {"snapshot.updates"},
+	CardSecEgress:            {"snapshot.updates"},
+	CardSecLanWatch:          {"snapshot.updates"},
 	CardSecRealtimeMonitor:   {"snapshot.resources"},
 	CardSecResources:         {"snapshot.resources"},
 	CardSecResourceGraph:     {"snapshot.resources"},

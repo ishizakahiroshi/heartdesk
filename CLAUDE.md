@@ -27,7 +27,7 @@ heartdesk は、複数のサーバーを 1 つの画面で見る Go 製のダッ
 
 | 項目 | 内容 |
 |---|---|
-| 言語 | Go 1.25（`go.mod`）。cgo なし |
+| 言語 | Go 1.26（`go.mod`）。cgo なし |
 | 保存 | SQLite（`modernc.org/sqlite`）と JSON・CSV |
 | 画面 | HTML テンプレートと素の JS・CSS（`web/`。バイナリに埋め込む） |
 | 依存 | heartpost（署名と報告の形式）、`BurntSushi/toml`、`goldmark`、`maxminddb-golang`、`x/crypto` |

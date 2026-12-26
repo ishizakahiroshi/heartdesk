@@ -102,6 +102,18 @@ func (m *LoginChallengeManager) Get(id string) (loginChallenge, bool) {
 	return entry, true
 }
 
+// upgradePasswordHash は、待っているログインの控えのハッシュを、同じパスワードの新しい形式に合わせる。
+func (m *LoginChallengeManager) upgradePasswordHash(username, oldHash, newHash string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, entry := range m.challenges {
+		if strings.EqualFold(entry.User.Username, username) && entry.User.PasswordHash == oldHash {
+			entry.User.PasswordHash = newHash
+			m.challenges[id] = entry
+		}
+	}
+}
+
 func (m *LoginChallengeManager) Delete(id string) {
 	key := strings.TrimSpace(id)
 	if key == "" {

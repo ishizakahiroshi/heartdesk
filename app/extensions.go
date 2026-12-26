@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ishizakahiroshi/heartdesk/core/monitor"
+	"github.com/ishizakahiroshi/heartdesk/internal/attention"
 	"github.com/ishizakahiroshi/heartdesk/internal/auth"
 	"github.com/ishizakahiroshi/heartdesk/internal/authz"
 	"github.com/ishizakahiroshi/heartdesk/internal/middleware"
@@ -17,6 +18,25 @@ import (
 type Extensions = monitor.Extensions
 type Endpoint = monitor.Endpoint
 type Card = monitor.CardExtension
+
+// AttentionSource adds a check to "what needs attention now"; HomePage adds a page to the home screen.
+type AttentionSource = monitor.AttentionSource
+type AttentionFinding = attention.Finding
+type AttentionCompany = attention.Company
+type AttentionAction = attention.Action
+type HomePage = monitor.HomePage
+
+// States and urgencies of an AttentionFinding.
+const (
+	AttentionUnknown = attention.Unknown
+	AttentionOK      = attention.OK
+	AttentionOff     = attention.Off
+	AttentionAct     = attention.Act
+	AttentionToday   = attention.Today
+	AttentionSoon    = attention.Soon
+	AttentionLater   = attention.Later
+)
+
 type CardMeta = navmeta.MonitorCardMeta
 type RequestContext = monitor.RequestContext
 type AgentReport = monitor.AgentReport
@@ -142,7 +162,7 @@ func attachRoutes(mux *http.ServeMux, rt *Runtime, routes []Route) error {
 }
 
 func standardRoutePatterns(c RoutingConfig) []string {
-	return []string{c.StaticBase + "/", c.MonitorBase + "/", c.MonitorBase, c.MonitorAPIBase + "/services", "/healthz", "/api/agent/report", "/api/license/verify", "/api/license/heartbeat", c.LoginPath, c.LoginPath + "/nc", c.LogoutPath, c.SettingsPasswordPath, c.Settings2FAPath, c.Settings2FAResetPath, c.AdminAuditLogPath, c.AdminUnlockPath}
+	return []string{c.StaticBase + "/", c.MonitorBase + "/", c.MonitorBase, c.MonitorAPIBase + "/services", "/healthz", "/healthz/duty", "/api/agent/report", "/api/license/verify", "/api/license/heartbeat", c.LoginPath, c.LoginPath + "/nc", c.LogoutPath, c.SettingsPasswordPath, c.Settings2FAPath, c.Settings2FAResetPath, c.AdminAuditLogPath, c.AdminUnlockPath}
 }
 
 func SessionFromRequest(r *http.Request) (Session, bool) {
@@ -183,6 +203,8 @@ func cloneExtensions(original Extensions) Extensions {
 		}
 		return dst
 	}
+	ext.Attention = append([]AttentionSource(nil), original.Attention...)
+	ext.Pages = append([]HomePage(nil), original.Pages...)
 	ext.APIs = copyEndpoints(original.APIs)
 	ext.Actions = copyEndpoints(original.Actions)
 	ext.Exports = copyEndpoints(original.Exports)

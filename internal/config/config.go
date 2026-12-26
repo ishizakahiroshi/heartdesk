@@ -59,10 +59,12 @@ type SchedulerConfig struct {
 	UpdateGeoIPDBInterval   time.Duration
 	APIRunMap               map[string]string
 	DisabledJobs            map[string]bool
-	R2AccountID             string
-	R2APIToken              string
-	R2Buckets               []string
-	R2Bucket                string
+	// NoAuditAggregated は、監査ログの集約を使わない構成か（audit_aggregated_cleanup を動かさない）。
+	NoAuditAggregated bool
+	R2AccountID       string
+	R2APIToken        string
+	R2Buckets         []string
+	R2Bucket          string
 	// ハートビートパス（空なら daemon 内デフォルト使用）
 	CollectHeartbeatPath string
 	BackupHeartbeatPath  string
@@ -75,6 +77,8 @@ type SchedulerConfig struct {
 	BaseDir                  string
 	StateFile                string
 	VendorPurgeIntervalHours int
+	// PeerCheck は、もう 1 台の中央を見るジョブ（peer_check）を動かすか（[peer] healthz_url があるとき）。
+	PeerCheck bool
 	// スコアエンジン設定
 	ScoreStaticWhitelist string
 	ScoreConfigPath      string

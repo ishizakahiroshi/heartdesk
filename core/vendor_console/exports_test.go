@@ -10,29 +10,25 @@ import (
 	"github.com/ishizakahiroshi/heartdesk/internal/license"
 )
 
-func TestGenerateLicenseKeyUsesConfiguredSecret(t *testing.T) {
+// 発行する鍵は、検証と同じ vendorSecret で署名する。設定ファイルの鍵では署名しない。
+func TestGenerateLicenseKeyUsesTheVendorSecret(t *testing.T) {
 	var cfg config.AppConfig
-	cfg.VendorLicense.LicenseKey = "vendor-secret"
+	cfg.VendorLicense.LicenseKey = "alpha.alpha-monitor.synthetic"
 	cfg.AgentKeys = map[string]string{"alpha-vps-host1": "agent-secret"}
 
+	// license.Configure は 1 プロセスに 1 回だけなので、-count で繰り返したときは 2 回目から飛ばす。
+	if _, configured := license.ComputeVendorLicenseSig("alpha", "alpha-vps-host1"); !configured {
+		if got := GenerateLicenseKey(&cfg, "alpha-vps-host1", "alpha"); got != "" {
+			t.Fatalf("GenerateLicenseKey() without vendorSecret = %q, want empty", got)
+		}
+		if err := license.Configure(license.Config{VendorSecret: "synthetic-vendor-secret"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	got := GenerateLicenseKey(&cfg, "alpha-vps-host1", "alpha")
-	want := "alpha.alpha-vps-host1." + license.ComputeLicenseSig("vendor-secret", "alpha", "alpha-vps-host1")
+	want := "alpha.alpha-vps-host1." + license.ComputeLicenseSig("synthetic-vendor-secret", "alpha", "alpha-vps-host1")
 	if got != want {
 		t.Fatalf("GenerateLicenseKey() = %q, want %q", got, want)
-	}
-}
-
-func TestGenerateLicenseKeyFallsBackToAgentSecret(t *testing.T) {
-	var cfg config.AppConfig
-	cfg.AgentKeys = map[string]string{"alpha-vps-host1": "agent-secret"}
-
-	got := GenerateLicenseKey(&cfg, "alpha-vps-host1", "alpha")
-	want := "alpha.alpha-vps-host1." + license.ComputeLicenseSig("agent-secret", "alpha", "alpha-vps-host1")
-	if got != want {
-		t.Fatalf("GenerateLicenseKey() = %q, want %q", got, want)
-	}
-	if got := GenerateLicenseKey(&cfg, "alpha-vps-missing", "alpha"); got != "" {
-		t.Fatalf("GenerateLicenseKey() without matching key = %q, want empty", got)
 	}
 }
 

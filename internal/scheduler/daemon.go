@@ -20,9 +20,12 @@ type Scheduler struct {
 	logger          *log.Logger
 	stateFile       string
 	apiRunMap       map[string]string
-	jobState        map[string]RuntimeState
+	jobState        map[string]persistedState
 	stateMu         sync.RWMutex
 	stateFileSaveMu sync.Mutex
+	plan            map[string]jobPlan         // Run が書いた計画（stateFileSaveMu で守る）
+	saveFailed      bool                       // 状態のファイルに、最後に書けなかったか（stateFileSaveMu で守る）
+	pending         map[string][]pendingChange // まだファイルに書けていない変更（stateFileSaveMu で守る）
 }
 
 func NewScheduler(cfg *config.SchedulerConfig, logger *log.Logger) *Scheduler {
@@ -46,7 +49,10 @@ func NewScheduler(cfg *config.SchedulerConfig, logger *log.Logger) *Scheduler {
 		cloned := *def
 		s.jobs[def.ID] = &cloned
 	}
-	s.jobState = initialRuntimeStates(s.jobs)
+	s.jobState = make(map[string]persistedState, len(s.jobs))
+	for id := range s.jobs {
+		s.jobState[id] = persistedState{JobID: id}
+	}
 	if cfg != nil {
 		if job, ok := s.jobs["collect_resources"]; ok && cfg.CollectInterval > 0 {
 			job.Interval = cfg.CollectInterval
@@ -85,6 +91,16 @@ func NewScheduler(cfg *config.SchedulerConfig, logger *log.Logger) *Scheduler {
 		if !geoIPUpdateConfigured(cfg) {
 			delete(s.jobs, "update_geoip_db")
 		}
+		if !r2Configured(cfg) {
+			delete(s.jobs, "collect_r2_metrics")
+		}
+		if cfg.NoAuditAggregated {
+			delete(s.jobs, "audit_aggregated_cleanup")
+		}
+		if cfg.PeerCheck {
+			s.jobs[peerCheckJobID] = peerCheckJob()
+			s.jobState[peerCheckJobID] = persistedState{JobID: peerCheckJobID}
+		}
 		for id := range cfg.DisabledJobs {
 			delete(s.jobs, id)
 		}
@@ -99,7 +115,14 @@ func geoIPUpdateConfigured(cfg *config.SchedulerConfig) bool {
 	return strings.TrimSpace(cfg.GeoIPDBPath) != "" || strings.TrimSpace(cfg.GeoIPToken) != ""
 }
 
+// r2Configured は、R2 の使用量を集めるのに要る設定がそろっているかを返す。account_id とバケットだけの構成（控えを送るだけ）では
+// 集めない。
+func r2Configured(cfg *config.SchedulerConfig) bool {
+	return strings.TrimSpace(cfg.R2AccountID) != "" && strings.TrimSpace(cfg.R2APIToken) != ""
+}
+
 func (s *Scheduler) Run(ctx context.Context) error {
+	s.writePlan(time.Now())
 	var wg sync.WaitGroup
 	for _, job := range s.daemonJobs() {
 		wg.Add(1)
@@ -207,26 +230,20 @@ func (s *Scheduler) execute(ctx context.Context, def *JobDef) (err error) {
 	defer unlock()
 
 	start := time.Now()
-	st := s.snapshotState(def.ID)
-	st.Running = true
-	st.LastStarted = start
-	s.setState(def.ID, st)
+	s.record(def.ID, quickly, start, func(st *persistedState) { st.begin(start) })
 
 	// defer は LIFO。状態保存を先に登録（最後に実行）し、recover を後に登録（最初に実行）する。
 	// これにより panic → recover で err へ反映 → 状態保存が確定済み err を 1 回だけ書く順序になる。
 	defer func() {
 		finish := time.Now()
-		st := s.snapshotState(def.ID)
-		st.Running = false
-		st.LastFinished = finish
-		st.LastDuration = finish.Sub(start)
-		if err != nil {
-			st.LastError = err.Error()
-		} else {
-			st.LastError = ""
-		}
-		s.setState(def.ID, st)
-		s.logger.Printf("[scheduler] state saved: %s LastFinished=%v LastError=%q", def.ID, st.LastFinished, st.LastError)
+		failed, stopped := err, ctx.Err() != nil // あとで当てることがあるので、いまの値で決めておく
+		s.record(def.ID, surely, start, func(st *persistedState) {
+			st.finish(start, finish, failed, stopped)
+			if s.plan != nil && st.Interrupted { // 手動の実行をやめただけなら、数えない
+				st.miss(start)
+			}
+		})
+		s.logger.Printf("[scheduler] state saved: %s LastFinished=%v LastError=%q", def.ID, finish, errorText(err))
 	}()
 
 	defer func() {
@@ -244,4 +261,11 @@ func (s *Scheduler) execute(ctx context.Context, def *JobDef) (err error) {
 	}
 	s.logger.Printf("[scheduler] run done: %s", def.ID)
 	return nil
+}
+
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
