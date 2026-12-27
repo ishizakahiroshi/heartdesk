@@ -2,7 +2,9 @@ package ondemand
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -56,8 +58,6 @@ func maintenanceOff(ctx context.Context, logw io.Writer) error {
 
 // BackupMariaDB は backup_mariadb.sh 相当の処理を Go で実行する。
 func BackupMariaDB(ctx context.Context, cfg *config.SchedulerConfig) error {
-	now := time.Now()
-	stamp := now.Format("20060102_1504")
 	backupDir := defaultBackupDir
 	logPath := defaultBackupLogPath()
 	heartbeatPath := heartdesk.Path(defaultHeartbeatPath)
@@ -108,8 +108,7 @@ func BackupMariaDB(ctx context.Context, cfg *config.SchedulerConfig) error {
 		return fmt.Errorf("zstd not found: %w", err)
 	}
 
-	backupFile := filepath.Join(backupDir, "mariadb_full_"+stamp+".sql.zst")
-	configBackup := filepath.Join(backupDir, "config_"+stamp+".php")
+	var backupFile, configTarget, configForUpload string
 
 	maintenanceOn := false
 	defer func() {
@@ -138,18 +137,14 @@ func BackupMariaDB(ctx context.Context, cfg *config.SchedulerConfig) error {
 		if attempt > 0 {
 			logLine("WARN", fmt.Sprintf("バックアップ失敗のためリトライします（%d/%d）", attempt, maxRetries))
 		}
-		if err := runDumpZstd(ctx, logf, backupFile); err != nil {
+		backupFile, configTarget = backupPaths(backupDir, time.Now())
+		fileSize, err = writeNewBackup(backupFile, func(out *os.File) error {
+			return runDumpZstd(ctx, logf, out)
+		})
+		if err != nil {
 			logLine("ERROR", "mariadb-dump または zstd の実行に失敗しました: "+err.Error())
-			_ = os.Remove(backupFile)
 			continue
 		}
-		fi, err := os.Stat(backupFile)
-		if err != nil || fi.Size() <= 0 {
-			logLine("ERROR", "バックアップファイルが0バイトです。失敗とみなします。")
-			_ = os.Remove(backupFile)
-			continue
-		}
-		fileSize = fi.Size()
 		logLine("", fmt.Sprintf("データベースダンプ完了: %s (%s)", backupFile, humanBytes(fileSize)))
 		ok = true
 		break
@@ -162,19 +157,19 @@ func BackupMariaDB(ctx context.Context, cfg *config.SchedulerConfig) error {
 
 	configPath := stringEnv("SCHED_BACKUP_CONFIG_PATH", defaultConfigPHP)
 	if fi, err := os.Stat(configPath); err == nil && !fi.IsDir() {
-		if err := runToLog(ctx, logf, "sudo", "-n", "cp", configPath, configBackup); err != nil {
+		if _, err := writeNewBackup(configTarget, func(out *os.File) error {
+			return runToLog(ctx, logf, "sudo", "-n", "cp", configPath, out.Name())
+		}); err != nil {
 			logLine("ERROR", "config.php バックアップに失敗しました: "+err.Error())
 		} else {
-			if user := strings.TrimSpace(os.Getenv("USER")); user != "" {
-				_ = runToLog(ctx, logf, "sudo", "-n", "chown", user+":"+user, configBackup)
-			}
-			logLine("", "config.php バックアップ完了: "+configBackup)
+			configForUpload = configTarget
+			logLine("", "config.php バックアップ完了: "+configTarget)
 		}
 	} else {
 		logLine("WARN", "config.php が見つかりません: "+configPath)
 	}
 
-	uploadToR2(ctx, logf, backupFile, configBackup, logLine, cfg)
+	uploadToR2(ctx, logf, backupFile, configForUpload, logLine, cfg)
 	cleanupLocalBackups(backupDir, logLine)
 	cleanupR2Backups(ctx, logf, logLine, cfg)
 
@@ -185,13 +180,37 @@ func BackupMariaDB(ctx context.Context, cfg *config.SchedulerConfig) error {
 	return nil
 }
 
-func runDumpZstd(ctx context.Context, logw io.Writer, outPath string) error {
-	out, err := os.Create(outPath)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
+func backupPaths(dir string, now time.Time) (string, string) {
+	stamp := now.Format("20060102_1504") + "_" + rand.Text()
+	return filepath.Join(dir, "mariadb_full_"+stamp+".sql.zst"), filepath.Join(dir, "config_"+stamp+".php")
+}
 
+// writeNewBackup は今回作成したファイルだけを失敗時に削除する。
+func writeNewBackup(path string, write func(*os.File) error) (int64, error) {
+	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	err = write(out)
+	if err == nil {
+		err = out.Sync()
+	}
+	info, statErr := out.Stat()
+	err = errors.Join(err, statErr, out.Close())
+	current, pathErr := os.Lstat(path)
+	if statErr != nil || pathErr != nil || !os.SameFile(info, current) {
+		return 0, errors.Join(err, pathErr, fmt.Errorf("backup file changed: %s", path))
+	}
+	if err == nil && info.Size() == 0 {
+		err = fmt.Errorf("empty backup: %s", path)
+	}
+	if err != nil {
+		return 0, errors.Join(err, os.Remove(path))
+	}
+	return info.Size(), nil
+}
+
+func runDumpZstd(ctx context.Context, logw io.Writer, out *os.File) error {
 	dumpCmd := exec.CommandContext(ctx, "sudo", "-n", "/usr/bin/mariadb-dump",
 		"--all-databases", "--single-transaction", "--routines", "--triggers", "--events")
 	zstdCmd := exec.CommandContext(ctx, "zstd", "-T0")
@@ -260,7 +279,7 @@ func uploadToR2(ctx context.Context, logw io.Writer, backupFile, configBackup st
 		logLine("", "R2アップロード完了（DB）")
 	}
 
-	if fi, err := os.Stat(configBackup); err == nil && !fi.IsDir() {
+	if configBackup != "" {
 		logLine("", "R2へconfig.phpをアップロード中...")
 		argsCfg := append([]string{"s3", "cp", configBackup, base + "/config/" + filepath.Base(configBackup)}, common...)
 		if err := runToLog(ctx, logw, awsCmd, argsCfg...); err != nil {
