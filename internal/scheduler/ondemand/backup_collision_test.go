@@ -4,7 +4,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -75,15 +77,33 @@ func TestWriteNewBackupRemovesFailedOutput(t *testing.T) {
 func TestWriteNewBackupPreservesReplacement(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "backup.sql.zst")
 	failed := errors.New("dump failed")
-	_, err := writeNewBackup(path, func(*os.File) error {
-		if err := os.Rename(path, path+".moved"); err != nil {
+	var renameErr error
+	_, err := writeNewBackup(path, func(out *os.File) error {
+		if _, err := out.WriteString("partial"); err != nil {
 			return err
+		}
+		renameErr = os.Rename(path, path+".moved")
+		if renameErr != nil {
+			return renameErr
 		}
 		if err := os.WriteFile(path, []byte("other"), 0o600); err != nil {
 			return err
 		}
 		return failed
 	})
+	// Windows may deny renaming an open file. The partial backup must still be removed.
+	const sharingViolation = syscall.Errno(32) // ERROR_SHARING_VIOLATION
+	if runtime.GOOS == "windows" && errors.Is(renameErr, sharingViolation) {
+		if !errors.Is(err, renameErr) {
+			t.Fatalf("rename error not preserved: %v", err)
+		}
+		for _, name := range []string{path, path + ".moved"} {
+			if _, statErr := os.Lstat(name); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("expected %s to be absent, got %v", name, statErr)
+			}
+		}
+		return
+	}
 	if !errors.Is(err, failed) {
 		t.Fatalf("unexpected error: %v", err)
 	}
