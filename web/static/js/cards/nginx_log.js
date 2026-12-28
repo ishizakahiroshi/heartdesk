@@ -36,14 +36,19 @@
 			var ip = nr.ip;
 			if (!ip) continue;
 			if (!grouped[ip]) {
-				grouped[ip] = { ip: ip, flag: flags[ip] || '', total: 0, statuses: {}, status_codes: {}, ports: {}, first_time: nr.time, last_time: '' };
+				grouped[ip] = { ip: ip, flag: flags[ip] || '', total: 0, statuses: {}, status_codes: {}, ports: {}, first_time: '', last_time: '' };
 			}
 			var g = grouped[ip];
 			g.total++;
 			g.statuses[nr.status] = (g.statuses[nr.status] || 0) + 1;
 			g.status_codes[nr.status] = 1;
 			if (nr.port) g.ports[nr.port] = (g.ports[nr.port] || 0) + 1;
-			g.last_time = nr.time;
+			// 新着順の応答に遅着分が混ざっても、時刻で初回と最終を決める。
+			var at = Date.parse(nr.time);
+			if (!isNaN(at)) {
+				if (!g.first_time || at < Date.parse(g.first_time)) g.first_time = nr.time;
+				if (!g.last_time || at > Date.parse(g.last_time)) g.last_time = nr.time;
+			}
 		}
 		var summaryRows = Object.keys(grouped).map(function(k) { return grouped[k]; });
 		summaryRows.sort(function(a, b) { return b.total - a.total; });

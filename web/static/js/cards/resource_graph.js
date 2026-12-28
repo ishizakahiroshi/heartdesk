@@ -1,5 +1,5 @@
 // heartdesk カード: リソースメトリクスグラフ (sec-resource-graph)
-// 依存: shared.js の escHtml / getAppBase / HD_AGENT_ID、card_runtime.js の CardRegistry
+// 依存: shared.js の escHtml / loadSection、card_runtime.js の CardRegistry
 
 (function() {
 	'use strict';
@@ -13,15 +13,8 @@
 	var COLORS = ['#4fc3f7', '#81c784', '#ffb74d', '#e57373', '#ba68c8',
 	              '#4dd0e1', '#aed581', '#ff8a65', '#f48fb1', '#80cbc4'];
 
-	var currentRange = '1d';
-	var currentAgentID = null;
-
 	// ローカル esc は廃止し正準 escHtml に統一。
 	var esc = (typeof window !== 'undefined' && window.escHtml) ? window.escHtml : function(s) { return String(s == null ? '' : s); };
-
-	function base() {
-		return typeof getAppBase === 'function' ? getAppBase() : '/monitor';
-	}
 
 	function fmtBytes(v) {
 		if (v == null) return '-';
@@ -219,18 +212,19 @@
 	}
 
 	function render(el, data) {
-		if (!data || data.empty) {
-			el.innerHTML = '<p class="empty">データ収集中です。しばらくお待ちください。</p>';
-			return;
-		}
-
+		var currentRange = (data && data.range) || '1d';
 		var html = '<div class="rg-range-bar">';
 		RANGES.forEach(function(r) {
 			var cls = 'rg-range-btn' + (r === currentRange ? ' rg-range-active' : '');
 			html += '<button class="' + cls + '" data-range="' + r + '">' + RANGE_LABELS[r] + '</button>';
 		});
 		html += '</div>';
-		html += '<div class="rg-gentime">生成: ' + esc(data.generated_at || '') + '</div>';
+		if (!data || data.empty) {
+			html += '<p class="empty">データ収集中です。しばらくお待ちください。</p>';
+			data = { series: [] };
+		} else {
+			html += '<div class="rg-gentime">生成: ' + esc(data.generated_at || '') + '</div>';
+		}
 
 		var metas = [];
 		data.series.forEach(function(s, si) {
@@ -269,30 +263,17 @@
 
 		el.querySelectorAll('.rg-range-btn').forEach(function(btn) {
 			btn.addEventListener('click', function() {
-				currentRange = btn.getAttribute('data-range');
-				fetchData(el, currentAgentID);
+				var range = btn.getAttribute('data-range');
+				var rc = el.closest('section.card[id]')._refreshConfig;
+				loadSection(rc.apiName, rc.sectionId, render, { extraParams: 'range=' + encodeURIComponent(range) });
 			});
 		});
-	}
-
-	// ローカル doFetch を fetchData に改名し、エラー class を section-error に統一。
-	// range クエリ付き API のため loadJsonCard ではなく専用 fetch を維持する。
-	function fetchData(el, agentID) {
-		currentAgentID = agentID;
-		el.innerHTML = '<p class="section-loading">読み込み中...</p>';
-		var url = base() + '/?api=resource_graph&range=' + encodeURIComponent(currentRange);
-		if (agentID) url += '&agent=' + encodeURIComponent(agentID);
-		fetch(url)
-			.then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-			.then(function(data) { render(el, data); })
-			.catch(function(e) { el.innerHTML = '<p class="section-error">読み込みに失敗しました: ' + esc(e.message) + '</p>'; });
 	}
 
 	CardRegistry.register('ResourceGraph', {
 		cardKey: 'RESOURCE_GRAPH',
 		fallbackId: 'sec-resource-graph',
 		apiFallback: 'resource_graph',
-		render: function(el, data) { render(el, data); },
-		init: function(el, agentID) { fetchData(el, agentID); }
+		render: render
 	});
 })();

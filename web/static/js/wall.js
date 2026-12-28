@@ -161,7 +161,18 @@
   // 最初の画面で隠れているのは、設定を読めない人（vendor_staff 以外）。画面を切り替えても出さない。
   const settingsAllowed = !el.settingsBtn.hidden;
 
+  // A slow refresh may finish after the next one. Accept it until a newer
+  // result arrives, even when every request takes longer than the interval.
+  let issued = 0;
+  let settled = 0;
+  function acceptUpdate(id) {
+    if (id < settled) return false;
+    settled = id;
+    return true;
+  }
+
   function setView(nextView, agentId, opener) {
+    settled = ++issued; // Invalidate responses from the previous view.
     const wasDetail = state.view === 'detail';
     state.view = nextView;
     state.detailAgentId = agentId || '';
@@ -367,7 +378,6 @@
   function renderOverview(data) {
     state.summary = data;
     state.lastSuccessTime = data.updated_time || '';
-    el.netBanner.hidden = true;
     el.updated.textContent = (data.updated_time || '--:--') + ' 更新';
     renderHeadline(data);
 
@@ -595,8 +605,7 @@
       if (ev.event === 'ssh_login' && ev.device_role !== 'machine' && (!latest || ev.minute_of_day >= latest.minute_of_day)) latest = ev;
     });
     if (!latest) return '';
-    const now = new Date();
-    const ageMin = (now.getHours() * 60 + now.getMinutes()) - latest.minute_of_day;
+    const ageMin = state.summary.now_minute - latest.minute_of_day; // Both in JST.
     if (ageMin < 0 || ageMin > 15) return '';
     const icon = latest.known_device ? (latest.device_icon || '👤') : '⚠️';
     const color = latest.known_device ? (latest.device_color || 'blue') : 'red';
@@ -646,7 +655,7 @@
     servers.forEach((s, sIdx) => (s.today_events || []).forEach((ev, eIdx) => {
       if ((ev.event === 'ssh_login' && ev.device_role !== 'machine') || ev.event === 'sudo') all.push({ s, sIdx, ev, eIdx });
     }));
-    all.sort((a, b) => b.ev.minute_of_day - a.ev.minute_of_day);
+    all.sort((a, b) => b.ev.minute_of_day - a.ev.minute_of_day || (b.ev.ts || '').localeCompare(a.ev.ts || ''));
     const rows = [];
     for (const x of all) {
       const key = [x.sIdx, x.ev.event, x.ev.user, eventWho(x.ev), x.ev.known_device].join('|');
@@ -710,6 +719,7 @@
   // The 15-second refresh keeps what is on screen until the new data is in,
   // so the sheet does not blink or lose its scroll position.
   async function loadDetail(agentId, first) {
+    const id = ++issued;
     if (first) {
       const known = state.summary && (state.summary.servers || []).find((x) => x.agent_id === agentId);
       el.detailTitle.textContent = known ? known.label : '読み込み中...';
@@ -718,10 +728,10 @@
     }
     try {
       const data = await apiGet('wall_detail', { agent: agentId });
-      if (state.view === 'detail' && state.detailAgentId === agentId) renderDetail(data);
+      if (acceptUpdate(id)) renderDetail(data);
     } catch (err) {
-      if (state.view !== 'detail' || state.detailAgentId !== agentId) return;
-      if (first) el.detailActive.innerHTML = '<div class="wall-text-bad">読み込めませんでした: ' + esc(err.message) + '</div>';
+      if (!acceptUpdate(id)) return;
+      if (!el.detailStatusBar.innerHTML) el.detailActive.innerHTML = '<div class="wall-text-bad">読み込めませんでした: ' + esc(err.message) + '</div>';
       else toast('更新できませんでした: ' + err.message);
     }
   }
@@ -946,10 +956,14 @@
 
   async function refreshOverview() {
     if (state.view !== 'overview') return;
+    const id = ++issued;
     try {
       const data = await apiGet('wall_summary');
+      if (!acceptUpdate(id)) return;
       renderOverview(data);
+      el.netBanner.hidden = true;
     } catch (err) {
+      if (!acceptUpdate(id)) return;
       el.netLast.textContent = state.lastSuccessTime || '--:--';
       el.netBanner.hidden = false;
     }

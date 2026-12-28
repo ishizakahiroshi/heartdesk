@@ -154,11 +154,12 @@
 			+ '</div>');
 		var rts = row.runtimes || [];
 		parts.push('<div><b>主な部品の版と入手先</b>'
-			+ (rts.length ? '<ul>' + rts.map(function(rt) { return '<li>' + esc(runtimeText(rt)) + '</li>'; }).join('') + '</ul>' : '見つからない')
+			+ (rts.length && !row.report_stale && row.inventory_state !== 'stale'
+				? '<ul>' + rts.map(function(rt) { return '<li>' + esc(runtimeText(rt)) + '</li>'; }).join('') + '</ul>' : esc(runtimesCell(row).text))
 			+ '<small>入手先は部品の版の文字からの見立て</small>'
 			+ (row.containers_unavailable ? '<small>Docker のコンテナを読めなかった（中の部品は見ていない）</small>' : '')
 			+ '</div>');
-		parts.push('<div><b>証明書</b>' + (row.ssl_unavailable || row.ssl_failed ? esc(sslCell(row).text) : esc(row.ssl_expiry || '') + '（あと ' + esc(String(row.ssl_days)) + ' 日）') + '</div>');
+		parts.push('<div><b>証明書</b>' + (row.ssl_unavailable || row.ssl_failed || row.report_stale ? esc(sslCell(row).text) : esc(row.ssl_expiry || '') + '（あと ' + esc(String(row.ssl_days)) + ' 日）') + '</div>');
 		parts.push('<div><b>バックアップ</b>' + (row.backup_latest ? '最新のファイル ' + esc(row.backup_latest) : esc(backupCell(row).text)) + '</div>');
 		return '<div class="vsh-detail">' + parts.join('') + '</div>';
 	}

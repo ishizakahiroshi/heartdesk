@@ -374,38 +374,58 @@ window.monitorApiURL = monitorApiURL;
 // sectionId : ルート要素の id
 // renderFn  : function(content, data) — DOM 書き換えを担当
 // ========================================
-function loadSection(apiName, sectionId, renderFn) {
+function loadSection(apiName, sectionId, renderFn, options) {
+	options = options || {};
 	var section = document.getElementById(sectionId);
 	if (!section) return;
 	var content = section.classList.contains('async-content') ? section : section.querySelector('.async-content');
 	if (!content) return;
+	// 初回と更新で同じ欠測表示を使い、同じ応答を待つ欄も読み込み終了にする。
+	function showMessage(html) {
+		[sectionId].concat(options.related || []).forEach(function(id) {
+			var el = id === sectionId ? content : document.getElementById(id);
+			if (!el) return;
+			el.classList.remove('section-loading');
+			el.innerHTML = html;
+		});
+	}
+	function render(target, data) {
+		if (data && data.unavailable) {
+			showMessage('<p class="unavailable-msg">このサーバーでは取得できません</p>');
+			return;
+		}
+		renderFn(target, data);
+		addRowNumbers(target);
+		if (typeof touchLastUpdated === 'function') touchLastUpdated();
+	}
 	// 親カードに更新設定を保存（card_refresh.js の refreshCard() から参照）
 	// async-ssl 等のサブカード loadSection がメインカードの _refreshConfig を上書きしないよう、
 	// 既に別セクション向けの設定がある場合はスキップする。
 	var card = section.closest('section.card[id]');
 	if (card) {
 		if (!card._refreshConfig || card._refreshConfig.sectionId === sectionId) {
-			card._refreshConfig = { apiName: apiName, sectionId: sectionId, renderFn: renderFn };
+			card._refreshConfig = { apiName: apiName, sectionId: sectionId, renderFn: render, extraParams: options.extraParams };
 		}
 	}
 	content.innerHTML = '<p class="section-loading">読み込み中...</p>';
 	var url = monitorApiURL(apiName);
+	if (options.extraParams) url += '&' + options.extraParams;
+	var request = {};
+	content._sectionRequest = request;
+	function current() {
+		return content._sectionRequest === request && document.getElementById(sectionId) === section;
+	}
 	fetch(url)
 		.then(function(r) {
 			if (!r.ok) throw new Error('HTTP ' + r.status);
 			return r.json();
 		})
 		.then(function(data) {
-			if (data && data.unavailable) {
-				content.innerHTML = '<p class="unavailable-msg">このサーバーでは取得できません</p>';
-				return;
-			}
-			renderFn(content, data);
-			addRowNumbers(content);
-			if (typeof touchLastUpdated === 'function') touchLastUpdated();
+			if (current()) render(content, data);
 		})
 		.catch(function(err) {
-			content.innerHTML = '<p class="section-error">読み込みに失敗しました: ' + escapeHtml(err.message) + '</p>';
+			if (!current()) return;
+			showMessage('<p class="section-error">読み込みに失敗しました: ' + escapeHtml(err.message) + '</p>');
 		});
 }
 
@@ -1372,17 +1392,11 @@ function captureFilterState(container) {
 			if (Array.isArray(arr) && arr.length > 0) state[key] = arr;
 		} catch(e) {}
 	});
-	// WL/WLM/WLA/BAN/既知チェックボックス（falseのみ保存：デフォルトが true のため）
-	var wlCb  = container.querySelector('.wl-include-cb');
-	var wlmCb = container.querySelector('.wlm-include-cb');
-	var wlaCb = container.querySelector('.wla-include-cb');
-	var banCb = container.querySelector('.ban-include-cb');
-	var knownCb = container.querySelector('.known-include-cb');
-	if (wlCb  && !wlCb.checked)  state.__wl  = false;
-	if (wlmCb && !wlmCb.checked) state.__wlm = false;
-	if (wlaCb && !wlaCb.checked) state.__wla = false;
-	if (banCb && !banCb.checked) state.__ban = false;
-	if (knownCb && !knownCb.checked) state.__known = false;
+	// 初期値がオフのカードでも、含めるように変えた条件を保存する。
+	['wl', 'wlm', 'wla', 'ban', 'known'].forEach(function(key) {
+		var cb = container.querySelector('.' + key + '-include-cb');
+		if (cb) state['__' + key] = cb.checked;
+	});
 	return state;
 }
 
@@ -1418,17 +1432,14 @@ function restoreFilterState(container, savedState) {
 			needApply = true;
 		}
 	});
-	// WL/WLM/WLA/BAN/既知チェックボックス
-	var wlCb  = container.querySelector('.wl-include-cb');
-	var wlmCb = container.querySelector('.wlm-include-cb');
-	var wlaCb = container.querySelector('.wla-include-cb');
-	var banCb = container.querySelector('.ban-include-cb');
-	var knownCb = container.querySelector('.known-include-cb');
-	if (wlCb  && savedState.__wl  === false) { wlCb.checked  = false; wlCb.dispatchEvent(new Event('change', { bubbles: true })); }
-	if (wlmCb && savedState.__wlm === false) { wlmCb.checked = false; wlmCb.dispatchEvent(new Event('change', { bubbles: true })); }
-	if (wlaCb && savedState.__wla === false) { wlaCb.checked = false; wlaCb.dispatchEvent(new Event('change', { bubbles: true })); }
-	if (banCb && savedState.__ban === false) { banCb.checked = false; banCb.dispatchEvent(new Event('change', { bubbles: true })); }
-	if (knownCb && savedState.__known === false) { knownCb.checked = false; knownCb.dispatchEvent(new Event('change', { bubbles: true })); }
+	['wl', 'wlm', 'wla', 'ban', 'known'].forEach(function(key) {
+		var cb = container.querySelector('.' + key + '-include-cb');
+		var checked = savedState['__' + key];
+		if (cb && typeof checked === 'boolean' && cb.checked !== checked) {
+			cb.checked = checked;
+			cb.dispatchEvent(new Event('change', { bubbles: true }));
+		}
+	});
 	// テキスト入力のフィルターを再適用（multi-change は既に applyFilter を起動済み）
 	if (needApply) {
 		var firstInput = container.querySelector('.filter-input[data-filter]:not(.filter-source-hidden)');
@@ -3162,7 +3173,7 @@ function renderSsl(container, data) {
 					sslBtnState('is-ok');
 					var rc = document.getElementById('async-ssl-renew');
 					if (rc) rc.innerHTML = '<p class="section-loading">読み込み中...</p>';
-					loadSection('ssl', 'async-ssl', renderSsl);
+					loadSection('ssl', 'async-ssl', renderSsl, { related: ['async-ssl-renew'] });
 				} else {
 					renewBtn.textContent = '更新失敗';
 					sslBtnState('is-err');

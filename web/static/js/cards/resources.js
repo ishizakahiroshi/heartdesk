@@ -3,9 +3,8 @@
 
 	function resourcesWrap(el, data) {
 		renderResources(el, data);
-		loadSection('ssl', 'async-ssl', renderSsl);
-		var diskUrl = getAppBase() + '/?api=disk' + (HD_AGENT_ID ? '&agent=' + encodeURIComponent(HD_AGENT_ID) : '');
-		fetch(diskUrl).then(function(r) { return r.json(); }).then(function(d) {
+		loadSection('ssl', 'async-ssl', renderSsl, { related: ['async-ssl-renew'] });
+		loadSection('disk', 'res-async-disk-detail', function(_, d) {
 			renderDiskResources(d);
 			var dbListEl = document.getElementById('db-list-display');
 			if (dbListEl && d.db_list && d.db_list.length > 0) {
@@ -16,7 +15,7 @@
 				}
 				dbListEl.innerHTML = dbHtml;
 			}
-		}).catch(function() {});
+		}, { related: ['res-async-db', 'res-async-nginx'] });
 	}
 
 	CardRegistry.register('Resources', {

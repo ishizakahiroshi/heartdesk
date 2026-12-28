@@ -492,20 +492,31 @@
 			if (typeof HD_AGENT_ID !== 'undefined' && HD_AGENT_ID) {
 				url += '&agent=' + encodeURIComponent(HD_AGENT_ID);
 			}
+			var request = {};
+			rc.request = request;
+			function finishRefresh() {
+				if (btn) { btn.classList.remove('spinning', 'error'); btn.disabled = false; btn.textContent = '更新'; }
+			}
 			fetch(url, { credentials: 'same-origin' })
 				.then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
 				.then(function(data) {
+					if (rc.request !== request) return;
 					var section = document.getElementById(rc.sectionId);
-					if (section) {
+					if (section && card._refreshConfig === rc && document.getElementById(cardId) === card) {
 						var contentEl = section.classList.contains('async-content') ? section : section.querySelector('.async-content');
-						if (contentEl) rc.renderFn(contentEl, data);
+						if (contentEl) {
+							contentEl._sectionRequest = request;
+							rc.renderFn(contentEl, data);
+						}
 					}
-					if (typeof touchLastUpdated === 'function') touchLastUpdated();
-					if (btn) { btn.classList.remove('spinning', 'error'); btn.disabled = false; btn.textContent = '更新'; }
+					finishRefresh();
 				})
 				.catch(function(err) {
+					if (rc.request !== request) return;
+					if (card._refreshConfig !== rc) return finishRefresh();
 					console.error('[card_refresh] async-content failed:', cardId, err);
 					if (btn) {
+						btn.classList.remove('spinning');
 						btn.classList.add('error');
 						btn.textContent = '失敗';
 						setTimeout(function() { btn.classList.remove('error'); btn.textContent = '更新'; btn.disabled = false; }, 1500);
